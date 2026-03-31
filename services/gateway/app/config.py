@@ -23,3 +23,10 @@ class GatewaySettings(BaseAppSettings):
 
     # Internal URL of the auth service (not on the frontend network).
     auth_service_url: str = "http://auth:8001"
+
+    # MinIO — object storage for DICOM files (originals, anonymised, processed).
+    # Defaults match MinIO's built-in dev credentials; production overrides via env.
+    minio_endpoint: str = "minio:9000"
+    minio_access_key: str = "minioadmin"
+    minio_secret_key: str = "minioadmin"
+    minio_secure: bool = False

@@ -1,6 +1,8 @@
 """Tests for gateway JWT middleware."""
 
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock, MagicMock
 
 import jwt
 import pytest
@@ -28,14 +30,36 @@ def _make_token(
     return jwt.encode(payload, secret, algorithm="HS256")
 
 
+def _make_mock_pool():
+    """Minimal pool mock so /studies doesn't raise RuntimeError in auth tests."""
+    mock_conn = AsyncMock()
+    mock_conn.fetch.return_value = []
+    mock_conn.fetchrow.return_value = None
+    mock_conn.execute.return_value = "UPDATE 0"
+
+    pool = MagicMock()
+
+    @asynccontextmanager
+    async def _acquire():
+        yield mock_conn
+
+    pool.acquire = _acquire
+    return pool
+
+
 @pytest.fixture
 def app(monkeypatch):
     monkeypatch.setenv("JWT_SECRET", JWT_SECRET)
     monkeypatch.setenv("FRONTEND_ORIGIN", "http://localhost:3001")
     monkeypatch.setenv("AUTH_SERVICE_URL", "http://auth:8001")
+    from app import db, minio_client, redis_client
     from app.main import create_app
 
-    return create_app()
+    application = create_app()
+    application.dependency_overrides[db.get_pool] = _make_mock_pool
+    application.dependency_overrides[minio_client.get_client] = lambda: MagicMock()
+    application.dependency_overrides[redis_client.get_client] = lambda: MagicMock()
+    return application
 
 
 @pytest.mark.asyncio
@@ -43,8 +67,8 @@ async def test_valid_token_passes(app):
     token = _make_token()
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         resp = await client.get("/studies", headers={"Authorization": f"Bearer {token}"})
-    # Stub returns 501, not 401 — meaning auth passed
-    assert resp.status_code == 501
+    # Real endpoint returns 200 (empty list) — meaning auth passed
+    assert resp.status_code == 200
 
 
 @pytest.mark.asyncio
@@ -123,11 +147,10 @@ async def test_readonly_role_denied_on_admin_endpoint(app):
     """A readonly-role token must receive 403 on endpoints guarded by require_admin."""
     token = _make_token(role="readonly")
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        # /studies endpoints use get_current_user (not require_admin yet in Phase 1 stubs),
-        # but we can test require_admin directly via the dependency.
-        # For now, confirm the token itself is valid (returns 501, not 401).
+        # /studies endpoints use get_current_user (not require_admin) — readonly can list.
+        # Confirm the token is valid: auth passes and returns 200 (not 401).
         resp = await client.get("/studies", headers={"Authorization": f"Bearer {token}"})
-    assert resp.status_code == 501  # auth passed — readonly can list studies
+    assert resp.status_code == 200  # auth passed — readonly can list studies
 
 
 @pytest.mark.asyncio

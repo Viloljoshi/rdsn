@@ -21,7 +21,6 @@ import hashlib
 import io
 import json
 import logging
-import threading
 import uuid
 
 import psycopg2
@@ -70,7 +69,13 @@ def _update_anonymised(
     sha256_original: str,
     sha256_anonymised: str,
 ) -> None:
-    """Set status=anonymised and record alias_id + SHA-256 checksums."""
+    """Set status=anonymised and record alias_id + SHA-256 checksums.
+
+    Raises RuntimeError if the UPDATE matched 0 rows — indicates a concurrent
+    state change moved the study out of 'anonymising' unexpectedly. Leaving the
+    job in anon_jobs_processing ensures operator visibility rather than a
+    silent no-op that loses the alias/checksum data.
+    """
     with conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -93,6 +98,12 @@ def _update_anonymised(
                     StudyStatus.anonymising,
                 ),
             )
+            if cur.rowcount != 1:
+                raise RuntimeError(
+                    f"_update_anonymised wrote 0 rows for study {study_uid!r} "
+                    f"(org={org_id!r}) — expected status='anonymising', "
+                    "may have been modified concurrently"
+                )
 
 
 # ── Orphan recovery ───────────────────────────────────────────────────────────

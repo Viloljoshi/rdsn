@@ -373,6 +373,7 @@ source = { virtual = "services/gateway" }
 dependencies = [
     { name = "asyncpg" },
     { name = "httpx" },
+    { name = "minio" },
     { name = "pyjwt", extra = ["crypto"] },
     { name = "python-multipart" },
     { name = "redis" },
@@ -384,6 +385,7 @@ dependencies = [
 requires-dist = [
     { name = "asyncpg", specifier = ">=0.29" },
     { name = "httpx", specifier = ">=0.27" },
+    { name = "minio", specifier = ">=7.2" },
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.9" },
     { name = "python-multipart", specifier = ">=0.0.9" },
     { name = "redis", specifier = ">=5" },

@@ -19,6 +19,7 @@ import pydicom
 import pytest
 from pydicom.dataset import Dataset, FileDataset, FileMetaDataset
 from pydicom.sequence import Sequence
+from pydicom.tag import Tag
 from pydicom.uid import ExplicitVRLittleEndian, generate_uid
 
 from anon_engine.anonymise import _PHI_TAGS, anonymise, extract_phi
@@ -95,30 +96,30 @@ def _make_dicom_bytes(
 
 
 def test_patient_name_absent_after_anonymise():
-    """PatientName tag is removed by anonymise()."""
+    """PatientName tag (0010,0010) is removed by anonymise()."""
     raw = _make_dicom_bytes()
     result_bytes, _ = anonymise(raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID)
 
     ds = pydicom.dcmread(io.BytesIO(result_bytes))
-    assert not hasattr(ds, "PatientName") or str(ds.PatientName) == ""
+    assert Tag(0x0010, 0x0010) not in ds, "PatientName tag still present after anonymise()"
 
 
 def test_patient_id_absent_after_anonymise():
-    """PatientID tag is removed by anonymise()."""
+    """PatientID tag (0010,0020) is removed by anonymise()."""
     raw = _make_dicom_bytes()
     result_bytes, _ = anonymise(raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID)
 
     ds = pydicom.dcmread(io.BytesIO(result_bytes))
-    assert not hasattr(ds, "PatientID") or str(ds.PatientID) == ""
+    assert Tag(0x0010, 0x0020) not in ds, "PatientID tag still present after anonymise()"
 
 
 def test_patient_birth_date_absent_after_anonymise():
-    """PatientBirthDate tag is removed by anonymise()."""
+    """PatientBirthDate tag (0010,0030) is removed by anonymise()."""
     raw = _make_dicom_bytes()
     result_bytes, _ = anonymise(raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID)
 
     ds = pydicom.dcmread(io.BytesIO(result_bytes))
-    assert not hasattr(ds, "PatientBirthDate") or str(ds.PatientBirthDate) == ""
+    assert Tag(0x0010, 0x0030) not in ds, "PatientBirthDate tag still present after anonymise()"
 
 
 def test_all_phi_tags_absent_after_anonymise():
@@ -222,17 +223,25 @@ def test_missing_phi_tag_no_error():
 
 
 def test_phi_tags_in_sequences_removed():
-    """ds.walk() recursion strips PHI tags nested inside sequence items."""
+    """ds.walk() recursion strips PHI tags nested inside sequence items.
+
+    The sequence itself (RequestAttributesSequence) must survive — walk()
+    removes PHI *elements* within items, not the sequence container.
+    """
     raw = _make_dicom_bytes(include_sequence_with_phi=True)
 
     result_bytes, _ = anonymise(raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID)
 
     ds = pydicom.dcmread(io.BytesIO(result_bytes))
-    if hasattr(ds, "RequestAttributesSequence"):
-        for seq_item in ds.RequestAttributesSequence:
-            assert not hasattr(seq_item, "PatientName"), (
-                "PatientName still present inside sequence item"
-            )
+    # The sequence container must survive — only PHI elements inside are stripped
+    assert hasattr(ds, "RequestAttributesSequence"), (
+        "RequestAttributesSequence was removed entirely; "
+        "walk() should strip PHI elements within items, not the sequence itself"
+    )
+    for seq_item in ds.RequestAttributesSequence:
+        assert Tag(0x0010, 0x0010) not in seq_item, (
+            "PatientName (0010,0010) still present inside sequence item"
+        )
 
 
 # ── Private alias block ───────────────────────────────────────────────────────
@@ -263,6 +272,17 @@ def test_alias_added_after_remove_private_tags():
     # DICOM_PLATFORM alias block present
     block = ds.private_block(0x0009, "DICOM_PLATFORM")
     assert block[0x01].value == _ALIAS_PATIENT_ID
+
+
+# ── Error handling ────────────────────────────────────────────────────────────
+
+
+def test_anonymise_raises_on_invalid_dicom():
+    """anonymise() raises an exception when passed non-DICOM bytes."""
+    garbage = b"this is not a dicom file at all"
+
+    with pytest.raises(Exception):
+        anonymise(garbage, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID)
 
 
 # ── SHA-256 checksums ─────────────────────────────────────────────────────────
