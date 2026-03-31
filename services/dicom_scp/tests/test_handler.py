@@ -6,7 +6,8 @@ real Valkey + storescu) is deferred to the demo smoke test (Unit 12a).
 """
 
 import json
-from unittest.mock import MagicMock, call, patch
+import uuid
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -170,6 +171,7 @@ def test_encode_failure_returns_cannot_understand(settings, minio_mock, redis_mo
     assert result == STATUS_CANNOT_UNDERSTAND
     minio_mock.put_object.assert_not_called()
     redis_mock.rpush.assert_not_called()
+    db_factory_mock.assert_not_called()
 
 
 def test_minio_failure_returns_out_of_resources(settings, minio_mock, redis_mock, db_factory_mock):
@@ -182,6 +184,7 @@ def test_minio_failure_returns_out_of_resources(settings, minio_mock, redis_mock
 
     assert result == STATUS_OUT_OF_RESOURCES
     redis_mock.rpush.assert_not_called()
+    db_factory_mock.assert_not_called()
 
 
 def test_oversized_file_returns_out_of_resources(settings, minio_mock, redis_mock, db_factory_mock):
@@ -196,6 +199,7 @@ def test_oversized_file_returns_out_of_resources(settings, minio_mock, redis_moc
     assert result == STATUS_OUT_OF_RESOURCES
     minio_mock.put_object.assert_not_called()
     redis_mock.rpush.assert_not_called()
+    db_factory_mock.assert_not_called()
 
 
 def test_db_failure_does_not_prevent_success(settings, minio_mock, redis_mock, db_factory_mock):
@@ -242,8 +246,13 @@ def test_missing_study_uid_uses_fallback_uuid(settings, minio_mock, redis_mock, 
     assert key.endswith(".dcm")
     # The fallback UID is a valid UUID (36-char form) + ".dcm"
     fallback_uid = key[len(f"{ORG_ID}/"):-4]  # strip prefix and ".dcm"
-    import uuid
     uuid.UUID(fallback_uid)  # raises ValueError if not a valid UUID
+    # Verify the Valkey payload also carries the fallback UID (not the original)
+    redis_mock.rpush.assert_called_once()
+    _, payload_str = redis_mock.rpush.call_args[0]
+    payload = json.loads(payload_str)
+    assert payload["study_uid"] == fallback_uid
+    assert payload["s3_key"] == key
 
 
 def test_exact_size_limit_is_accepted(settings, minio_mock, redis_mock, db_factory_mock):

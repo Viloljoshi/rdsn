@@ -11,6 +11,7 @@ handle_store runs concurrently. Dependencies must be thread-safe:
     psycopg2 connections are NOT thread-safe and must not be shared across threads.
 """
 
+import contextlib
 import io
 import json
 import logging
@@ -102,19 +103,20 @@ def make_store_handler(
         # ── 5. Upsert studies row ────────────────────────────────────────────
         # Idempotent: duplicate C-STORE for the same study_uid updates updated_at only.
         # A new per-call connection is used — psycopg2 connections are not thread-safe.
+        # contextlib.closing ensures conn.close() is called even if execute() raises.
         try:
-            conn = db_factory()
-            with conn:
-                with conn.cursor() as cur:
-                    cur.execute(
-                        """
-                        INSERT INTO studies (org_id, study_instance_uid, status)
-                        VALUES (%s, %s, %s)
-                        ON CONFLICT (org_id, study_instance_uid)
-                        DO UPDATE SET updated_at = now()
-                        """,
-                        (settings.org_id, study_uid, StudyStatus.received.value),
-                    )
+            with contextlib.closing(db_factory()) as conn:
+                with conn:
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            """
+                            INSERT INTO studies (org_id, study_instance_uid, status)
+                            VALUES (%s, %s, %s)
+                            ON CONFLICT (org_id, study_instance_uid)
+                            DO UPDATE SET updated_at = now()
+                            """,
+                            (settings.org_id, study_uid, StudyStatus.received),
+                        )
             logger.info("Upserted studies row: org=%s study=%s", settings.org_id, study_uid)
         except Exception as exc:
             # File is safely written to MinIO — DB state can be reconciled by
@@ -126,8 +128,9 @@ def make_store_handler(
             )
 
         # ── 6. Enqueue anonymisation job ─────────────────────────────────────
-        # RPUSH to anon_jobs (left end). The Anon Engine worker uses BLMOVE
-        # (anon_jobs → anon_jobs_processing) which pops from the left.
+        # RPUSH appends to the right/tail of anon_jobs. The Anon Engine worker uses
+        # BLMOVE(anon_jobs, anon_jobs_processing, LEFT, RIGHT) — pops from the left/head,
+        # giving FIFO ordering. Do NOT switch to LPUSH without changing the consumer.
         job_payload = json.dumps({
             "org_id": settings.org_id,
             "study_uid": study_uid,
