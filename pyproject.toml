@@ -1,0 +1,24 @@
+# uv workspace root — NOT a package itself, only a workspace coordinator.
+# Requires uv >= 0.4.0 — [dependency-groups] in a workspace root without [project]
+# is not supported in older versions.
+# Pin uv in CI: uv >= 0.4.0 (or specify in .tool-versions / mise.toml)
+
+[tool.uv.workspace]
+members = ["packages/*", "services/*"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "httpx>=0.27",
+    "ruff>=0.6",
+    "mypy>=1.11",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+addopts = "--import-mode=importlib"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"

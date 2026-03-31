@@ -1,0 +1,54 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  # Prometheus self-monitoring
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # API Gateway — FastAPI service with prometheus-fastapi-instrumentator
+  - job_name: gateway
+    static_configs:
+      - targets: ["gateway:8000"]
+    metrics_path: /metrics
+
+  # ---------------------------------------------------------------------------
+  # Phase 2+ service stubs — add targets here as services are introduced.
+  # Each new service must:
+  #   1. Join the `monitoring` Docker network in docker-compose.yml
+  #   2. Expose /metrics via make_instrumentator() from shared.metrics
+  #   3. Add a scrape job below
+  # Services that only join `backend` will appear as DOWN — easy to miss.
+  # ---------------------------------------------------------------------------
+
+  # - job_name: auth
+  #   static_configs:
+  #     - targets: ["auth:8001"]
+  #   metrics_path: /metrics
+
+  # - job_name: anon-engine
+  #   static_configs:
+  #     - targets: ["anon-engine:8002"]
+  #   metrics_path: /metrics
+
+  # - job_name: restore-engine
+  #   static_configs:
+  #     - targets: ["restore-engine:8003"]
+  #   metrics_path: /metrics
+
+  # - job_name: secure-ledger
+  #   static_configs:
+  #     - targets: ["secure-ledger:8004"]
+  #   metrics_path: /metrics
+
+  # - job_name: audit-log
+  #   static_configs:
+  #     - targets: ["audit-log:8005"]
+  #   metrics_path: /metrics
+
+  # - job_name: dicom-adapter
+  #   static_configs:
+  #     - targets: ["dicom-adapter:8006"]
+  #   metrics_path: /metrics

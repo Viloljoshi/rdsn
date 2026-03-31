@@ -1,0 +1,14 @@
+[project]
+name = "gateway"
+version = "0.1.0"
+description = "FastAPI API Gateway for DICOM Platform"
+requires-python = ">=3.12"
+dependencies = [
+    "shared",
+    "uvicorn[standard]>=0.30",
+    "asyncpg>=0.29",
+    "redis>=5",
+]
+
+[tool.uv.sources]
+shared = { workspace = true }
