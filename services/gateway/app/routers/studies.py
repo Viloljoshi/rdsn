@@ -11,32 +11,35 @@ from ..dependencies import get_current_user
 
 router = APIRouter(prefix="/studies", dependencies=[Depends(get_current_user)])
 
-_NOT_IMPLEMENTED = JSONResponse(
-    status_code=501,
-    content={"error": {"code": "not_implemented", "message": "This endpoint is not yet implemented"}},
-)
+
+def _not_implemented() -> JSONResponse:
+    """Return a fresh 501 response per call — avoids shared mutable state."""
+    return JSONResponse(
+        status_code=501,
+        content={"error": {"code": "not_implemented", "message": "This endpoint is not yet implemented"}},
+    )
 
 
 @router.get("")
 async def list_studies():
-    return _NOT_IMPLEMENTED
+    return _not_implemented()
 
 
 @router.get("/{alias_id}")
 async def get_study(alias_id: str):
-    return _NOT_IMPLEMENTED
+    return _not_implemented()
 
 
 @router.get("/{alias_id}/anonymised")
 async def download_anonymised(alias_id: str):
-    return _NOT_IMPLEMENTED
+    return _not_implemented()
 
 
 @router.post("/{alias_id}/restore")
 async def upload_restore(alias_id: str):
-    return _NOT_IMPLEMENTED
+    return _not_implemented()
 
 
 @router.get("/{alias_id}/restored")
 async def download_restored(alias_id: str):
-    return _NOT_IMPLEMENTED
+    return _not_implemented()

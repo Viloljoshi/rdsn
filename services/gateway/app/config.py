@@ -15,7 +15,8 @@ class GatewaySettings(BaseAppSettings):
     redis_url: str = "redis://valkey:6379/0"
 
     # JWT verification — must match the value in the auth service.
-    jwt_secret: str = "change_me_in_production_use_32_byte_random_hex"
+    # No default — gateway refuses to start if JWT_SECRET is not set.
+    jwt_secret: str
 
     # CORS — dashboard origin (comma-separated for multiple origins).
     frontend_origin: str = "http://localhost:3001"

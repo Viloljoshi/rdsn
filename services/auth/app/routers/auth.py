@@ -4,12 +4,15 @@ Only two users exist: admin and readonly. Both belong to org_id="demo-org".
 Password hashes are loaded from env vars (never hardcoded in source).
 """
 
+import logging
 from datetime import datetime, timedelta, timezone
 
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
 from pwdlib import PasswordHash
+
+logger = logging.getLogger(__name__)
 
 from ..config import AuthSettings
 
@@ -75,7 +78,10 @@ def login(
 
     try:
         valid = _password_hash.verify(form.password, hash_to_verify)
-    except Exception:
+    except Exception as exc:
+        # Hash string is invalid (e.g. corrupted env var). Log and deny — do
+        # not surface the exception detail to the caller.
+        logger.warning("Password verification raised unexpected error", exc_info=exc)
         valid = False
 
     if not user or not valid:
@@ -86,4 +92,8 @@ def login(
         )
 
     token = _issue_token(form.username, user, settings)
-    return {"access_token": token, "token_type": "bearer"}
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "expires_in": settings.token_expire_minutes * 60,
+    }

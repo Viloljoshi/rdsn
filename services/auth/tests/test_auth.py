@@ -5,8 +5,6 @@ import pytest
 from fastapi.testclient import TestClient
 from pwdlib import PasswordHash
 
-from app.main import create_app
-
 _ph = PasswordHash.recommended()
 
 ADMIN_PASSWORD = "test_admin_password_123"
@@ -21,6 +19,8 @@ def client(monkeypatch):
     monkeypatch.setenv("AUTH_ADMIN_PASSWORD_HASH", _ph.hash(ADMIN_PASSWORD))
     monkeypatch.setenv("AUTH_READONLY_PASSWORD_HASH", _ph.hash(READONLY_PASSWORD))
     monkeypatch.setenv("DEMO_ORG_ID", "demo-org")
+    # Lazy import — module-level AuthSettings() only runs after env vars are set.
+    from app.main import create_app
     return TestClient(create_app())
 
 
@@ -33,6 +33,19 @@ def test_admin_login_returns_token(client):
     body = resp.json()
     assert "access_token" in body
     assert body["token_type"] == "bearer"
+
+
+def test_token_response_includes_expires_in(client):
+    """Token response must include expires_in for RFC 6749 compliance."""
+    resp = client.post(
+        "/auth/token",
+        data={"username": "admin", "password": ADMIN_PASSWORD},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert "expires_in" in body
+    assert isinstance(body["expires_in"], int)
+    assert body["expires_in"] > 0
 
 
 def test_admin_token_claims(client):
@@ -85,3 +98,29 @@ def test_missing_fields_returns_422(client):
 def test_health_live(client):
     resp = client.get("/health/live")
     assert resp.status_code == 200
+
+
+def test_empty_admin_hash_raises_at_startup(monkeypatch):
+    """AuthSettings must reject empty password hashes — prevents silent auth bypass."""
+    import pydantic
+
+    monkeypatch.setenv("JWT_SECRET", JWT_SECRET)
+    monkeypatch.setenv("AUTH_ADMIN_PASSWORD_HASH", "")
+    monkeypatch.setenv("AUTH_READONLY_PASSWORD_HASH", _ph.hash(READONLY_PASSWORD))
+    from app.config import AuthSettings
+
+    with pytest.raises(pydantic.ValidationError, match="AUTH_ADMIN_PASSWORD_HASH"):
+        AuthSettings()
+
+
+def test_empty_readonly_hash_raises_at_startup(monkeypatch):
+    """AuthSettings must reject empty readonly password hash."""
+    import pydantic
+
+    monkeypatch.setenv("JWT_SECRET", JWT_SECRET)
+    monkeypatch.setenv("AUTH_ADMIN_PASSWORD_HASH", _ph.hash(ADMIN_PASSWORD))
+    monkeypatch.setenv("AUTH_READONLY_PASSWORD_HASH", "")
+    from app.config import AuthSettings
+
+    with pytest.raises(pydantic.ValidationError, match="AUTH_READONLY_PASSWORD_HASH"):
+        AuthSettings()

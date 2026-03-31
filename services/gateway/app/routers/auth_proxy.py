@@ -9,34 +9,50 @@ endpoint — attaching a JWT dependency here would make login impossible).
 """
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from ..config import GatewaySettings
 
 router = APIRouter()
 
+# Headers from the upstream auth response that are safe to forward to the client.
+# Explicitly allowlisted — never blindly forward hop-by-hop headers.
+_FORWARD_RESPONSE_HEADERS = frozenset(
+    {"content-type", "www-authenticate", "retry-after", "x-request-id"}
+)
+
+
+def _get_settings() -> GatewaySettings:
+    return GatewaySettings()
+
 
 @router.post("/auth/token")
-async def proxy_auth_token(request: Request) -> Response:
+async def proxy_auth_token(
+    request: Request,
+    settings: GatewaySettings = Depends(_get_settings),
+) -> Response:
     """Forward the login request to the internal auth service verbatim."""
-    settings = GatewaySettings()
     body = await request.body()
-    headers = {
-        "Content-Type": request.headers.get("Content-Type", "application/x-www-form-urlencoded"),
-    }
+    # Hardcode Content-Type — /auth/token only accepts form-encoded bodies.
+    # Forwarding the client's Content-Type would allow content-type confusion
+    # that leaks auth service internals via 422 validation errors.
     async with httpx.AsyncClient() as client:
         try:
             upstream = await client.post(
                 f"{settings.auth_service_url}/auth/token",
                 content=body,
-                headers=headers,
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
                 timeout=10.0,
             )
         except httpx.RequestError as exc:
             raise HTTPException(status_code=503, detail="Auth service unavailable") from exc
 
+    forward_headers = {
+        k: v for k, v in upstream.headers.items()
+        if k.lower() in _FORWARD_RESPONSE_HEADERS
+    }
     return Response(
         content=upstream.content,
         status_code=upstream.status_code,
-        headers={"Content-Type": upstream.headers.get("Content-Type", "application/json")},
+        headers=forward_headers,
     )

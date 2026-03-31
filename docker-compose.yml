@@ -235,6 +235,12 @@ services:
     networks:
       - backend
       - monitoring
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8001/health/live || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
     restart: unless-stopped
 
   gateway:
@@ -264,4 +270,6 @@ services:
         condition: service_healthy
       minio-init:
         condition: service_completed_successfully
+      auth:
+        condition: service_healthy
     restart: unless-stopped

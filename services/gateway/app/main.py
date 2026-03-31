@@ -56,9 +56,11 @@ def create_app() -> FastAPI:
 
     # CORS must be added before other middleware and before routing.
     # allow_credentials=True forbids wildcard origins — must be explicit list.
+    # frontend_origin supports comma-separated values for multi-origin setups.
+    origins = [o.strip() for o in settings.frontend_origin.split(",")]
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[settings.frontend_origin],
+        allow_origins=origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type"],
