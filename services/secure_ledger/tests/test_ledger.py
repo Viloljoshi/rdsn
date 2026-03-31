@@ -99,6 +99,15 @@ async def test_readiness_healthy(client, mock_conn):
     assert response.json()["status"] == "ok"
 
 
+@pytest.mark.asyncio
+async def test_readiness_db_down(client, mock_conn):
+    """DB probe failure returns 503 — gates dependent service startup."""
+    mock_conn.execute.side_effect = Exception("connection refused")
+    response = await client.get("/health/ready")
+    assert response.status_code == 503
+    assert response.json()["status"] == "degraded"
+
+
 # ── Happy path ────────────────────────────────────────────────────────────────
 
 
@@ -144,8 +153,6 @@ async def test_store_encrypts_and_inserts(client, mock_conn):
 @pytest.mark.asyncio
 async def test_store_then_lookup_roundtrip(client, mock_conn):
     """POST /store then GET /lookup returns the original phi_payload."""
-    from shared.crypto import encrypt_phi
-
     alias_id = uuid4()
     original_phi = {"PatientName": "Doe^John", "PatientID": "MRN-001"}
 
@@ -189,7 +196,7 @@ async def test_lookup_nonexistent_alias_returns_404(client, mock_conn):
 
 
 @pytest.mark.asyncio
-async def test_store_unknown_org_returns_404(client):
+async def test_store_unknown_org_returns_404(client, mock_conn):
     """POST /store with an unknown org_id returns 404 (no key configured)."""
     response = await client.post(
         "/internal/ledger/store",
@@ -200,6 +207,7 @@ async def test_store_unknown_org_returns_404(client):
         },
     )
     assert response.status_code == 404
+    mock_conn.execute.assert_not_awaited()  # key check must short-circuit before DB
 
 
 @pytest.mark.asyncio
@@ -311,3 +319,46 @@ def test_wrong_length_org_key_raises_at_startup(monkeypatch):
     from app.config import LedgerSettings
     with pytest.raises(pydantic.ValidationError, match="32 bytes"):
         LedgerSettings()
+
+
+@pytest.mark.asyncio
+async def test_nonce_tamper_returns_500(client, mock_conn):
+    """A bit-flip in the stored nonce also triggers GCM InvalidTag — column is verified."""
+    alias_id = uuid4()
+    phi = {"PatientName": "Doe^Jane"}
+
+    await client.post(
+        "/internal/ledger/store",
+        json={"alias_id": str(alias_id), "org_id": ORG_ID, "phi_payload": phi},
+    )
+
+    _, _, _, stored_ciphertext, stored_nonce = mock_conn.execute.call_args[0]
+    # Flip the first byte of the nonce (distinct from ciphertext tamper test)
+    tampered_nonce = bytes([stored_nonce[0] ^ 0xFF]) + stored_nonce[1:]
+
+    mock_conn.fetchrow.return_value = {
+        "encrypted_phi": stored_ciphertext,
+        "nonce": tampered_nonce,
+    }
+
+    response = await client.get(f"/internal/ledger/{ORG_ID}/{alias_id}")
+
+    assert response.status_code == 500
+
+
+@pytest.mark.asyncio
+async def test_store_idempotent(client, mock_conn):
+    """A second POST with the same alias_id returns 201 without error (ON CONFLICT DO NOTHING)."""
+    alias_id = uuid4()
+    phi = {"PatientName": "Doe^John"}
+
+    for _ in range(2):
+        response = await client.post(
+            "/internal/ledger/store",
+            json={"alias_id": str(alias_id), "org_id": ORG_ID, "phi_payload": phi},
+        )
+        assert response.status_code == 201
+        assert response.json()["alias_id"] == str(alias_id)
+
+    # Both calls hit the DB — application code does not de-duplicate
+    assert mock_conn.execute.await_count == 2

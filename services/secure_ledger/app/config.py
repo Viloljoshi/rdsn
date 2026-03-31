@@ -32,11 +32,12 @@ class LedgerSettings(BaseAppSettings):
     @model_validator(mode="after")
     def _validate_org_keys(self) -> "LedgerSettings":
         """Decode and validate all org keys at startup (fail-fast on wrong length)."""
-        for field_name, value in self.__dict__.items():
+        for field_name in type(self).model_fields:
             if not field_name.startswith("ledger_org_key_"):
                 continue
+            value = getattr(self, field_name)
             try:
-                key_bytes = base64.b64decode(value)
+                key_bytes = base64.b64decode(value, validate=True)
             except Exception as exc:
                 env_var = field_name.upper()
                 raise ValueError(
@@ -62,4 +63,4 @@ class LedgerSettings(BaseAppSettings):
         value: str | None = getattr(self, field_name, None)
         if value is None:
             return None
-        return base64.b64decode(value)
+        return base64.b64decode(value, validate=True)

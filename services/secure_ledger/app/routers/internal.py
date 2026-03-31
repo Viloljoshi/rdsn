@@ -9,6 +9,7 @@ No authentication on these endpoints — isolation is provided by the
 header can be added in Phase 11 for defence-in-depth.
 """
 
+import asyncio
 import json
 import logging
 from uuid import UUID
@@ -72,17 +73,23 @@ async def store_phi(
     plaintext = json.dumps(body.phi_payload, ensure_ascii=False).encode("utf-8")
     ciphertext, nonce = encrypt_phi(plaintext, key)
 
-    async with pool.acquire() as conn:
-        await conn.execute(
-            """
-            INSERT INTO alias_mappings (alias_id, org_id, encrypted_phi, nonce)
-            VALUES ($1, $2, $3, $4)
-            ON CONFLICT (alias_id) DO NOTHING
-            """,
-            body.alias_id,
-            body.org_id,
-            ciphertext,
-            nonce,
+    try:
+        async with pool.acquire(timeout=5.0) as conn:
+            await conn.execute(
+                """
+                INSERT INTO alias_mappings (alias_id, org_id, encrypted_phi, nonce)
+                VALUES ($1, $2, $3, $4)
+                ON CONFLICT (alias_id) DO NOTHING
+                """,
+                body.alias_id,
+                body.org_id,
+                ciphertext,
+                nonce,
+            )
+    except asyncio.TimeoutError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Database unavailable — try again shortly.",
         )
 
     logger.info(
@@ -110,15 +117,21 @@ async def lookup_phi(
             detail=f"Unknown org_id: {org_id!r}.",
         )
 
-    async with pool.acquire() as conn:
-        row = await conn.fetchrow(
-            """
-            SELECT encrypted_phi, nonce
-            FROM alias_mappings
-            WHERE alias_id = $1 AND org_id = $2
-            """,
-            alias_id,
-            org_id,
+    try:
+        async with pool.acquire(timeout=5.0) as conn:
+            row = await conn.fetchrow(
+                """
+                SELECT encrypted_phi, nonce
+                FROM alias_mappings
+                WHERE alias_id = $1 AND org_id = $2
+                """,
+                alias_id,
+                org_id,
+            )
+    except asyncio.TimeoutError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Database unavailable — try again shortly.",
         )
 
     if row is None:

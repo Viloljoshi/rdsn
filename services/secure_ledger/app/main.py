@@ -33,6 +33,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         settings.database_url,
         min_size=2,
         max_size=10,
+        connection_timeout=10,  # fail fast if Postgres is unreachable at startup
     )
     yield
     await app.state.db_pool.close()
