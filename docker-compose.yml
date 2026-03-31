@@ -317,3 +317,31 @@ services:
       auth:
         condition: service_healthy
     restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Secure Ledger — internal AES-256-GCM PHI ↔ alias_id store (Phase 6)
+  # Only on the backend network — not reachable from the frontend.
+  # ---------------------------------------------------------------------------
+  secure-ledger:
+    build:
+      context: .
+      dockerfile: services/secure_ledger/Dockerfile
+      target: runtime
+    environment:
+      ENV: ${ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DATABASE_URL: postgresql://${LEDGER_DB_USER}:${LEDGER_DB_PASSWORD}@db-ledger/alias_ledger
+      LEDGER_ORG_KEY_DEMO_ORG: ${LEDGER_ORG_KEY_DEMO_ORG}
+    networks:
+      - backend
+      - monitoring
+    depends_on:
+      db-ledger:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8004/health/live', timeout=5)\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
