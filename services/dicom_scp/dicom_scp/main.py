@@ -18,14 +18,12 @@ import psycopg2
 import redis
 from minio import Minio
 from pynetdicom import AE, AllStoragePresentationContexts, evt
+from pynetdicom.sop_class import Verification
 
 from shared.logging import configure_logging
 
 from .config import DicomScpSettings
 from .handler import make_store_handler
-
-settings = DicomScpSettings()
-configure_logging(level=settings.log_level, service_name=settings.service_name)
 
 logger = logging.getLogger(__name__)
 
@@ -37,14 +35,23 @@ def _build_ae_and_handlers(settings: DicomScpSettings, minio_client, redis_clien
     # Accept all standard Storage SOP Classes with all supported transfer syntaxes.
     # Demo scope: no AE Title allowlist — any PACS can C-STORE.
     ae.supported_contexts = AllStoragePresentationContexts
+    # Add Verification SOP Class so C-ECHO association requests are accepted.
+    # Required for PACS connectivity tests and the Docker healthcheck probe.
+    ae.add_supported_context(Verification)
 
-    handler = make_store_handler(settings, minio_client, redis_client, db_factory)
-    handlers = [(evt.EVT_C_STORE, handler)]
+    store_handler = make_store_handler(settings, minio_client, redis_client, db_factory)
+    handlers = [
+        (evt.EVT_C_STORE, store_handler),
+        (evt.EVT_C_ECHO, lambda event: 0x0000),  # Always acknowledge C-ECHO
+    ]
 
     return ae, handlers
 
 
 def main() -> None:
+    settings = DicomScpSettings()
+    configure_logging(level=settings.log_level, service_name=settings.service_name)
+
     logger.info(
         "DICOM SCP starting on port %d (AE Title: %s, org: %s)",
         settings.dicom_port,

@@ -31,7 +31,9 @@ class DicomScpSettings(BaseAppSettings):
     minio_secure: bool = False
 
     # Valkey / Redis — format: redis://:PASSWORD@host:port/db
-    redis_url: str = "redis://:@valkey:6379/0"
+    # No default — service refuses to start if REDIS_URL is not set.
+    # Password must be alphanumeric only (no /+=$@! — see .env.example note).
+    redis_url: str
 
     # PostgreSQL — format: postgresql://user:pass@host/db
     database_url: str

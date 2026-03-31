@@ -32,6 +32,7 @@ def settings(monkeypatch):
     monkeypatch.setenv("MINIO_ACCESS_KEY", "minioadmin")
     monkeypatch.setenv("MINIO_SECRET_KEY", "miniopassword")
     monkeypatch.setenv("DATABASE_URL", "postgresql://user:pass@localhost/test")
+    monkeypatch.setenv("REDIS_URL", "redis://:testpassword@localhost:6379/0")
     return DicomScpSettings(
         org_id=ORG_ID,
         dicom_max_file_mb=10,
@@ -276,3 +277,29 @@ def test_one_byte_over_limit_is_rejected(settings, minio_mock, redis_mock, db_fa
     result = handler(event)
 
     assert result == STATUS_OUT_OF_RESOURCES
+
+
+# ── UID validation ─────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("bad_uid", [
+    "../anonymised/malicious",      # path traversal attempt
+    "uid with spaces",              # spaces not in DICOM charset
+    "uid\x00null",                  # null byte — psycopg2 TEXT rejects this
+    "uid\u2603snowman",             # unicode outside ASCII
+    "a" * 65,                       # too long (>64 chars)
+    "",                             # empty string
+])
+def test_invalid_study_uid_returns_cannot_understand(
+    bad_uid, settings, minio_mock, redis_mock, db_factory_mock
+):
+    """StudyInstanceUIDs containing invalid characters are rejected before MinIO/DB."""
+    handler = make_store_handler(settings, minio_mock, redis_mock, db_factory_mock)
+    event = _make_event(study_uid=bad_uid)
+
+    result = handler(event)
+
+    assert result == STATUS_CANNOT_UNDERSTAND
+    minio_mock.put_object.assert_not_called()
+    redis_mock.rpush.assert_not_called()
+    db_factory_mock.assert_not_called()

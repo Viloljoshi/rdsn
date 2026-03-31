@@ -15,12 +15,18 @@ import contextlib
 import io
 import json
 import logging
+import re
 import uuid
 from collections.abc import Callable
 
 from shared.study_status import StudyStatus
 
 logger = logging.getLogger(__name__)
+
+# DICOM UID character set: digits and dots only, 1–64 characters (PS3.5 sect. 9.1).
+# Enforced here so adversarial UIDs (containing /, .., \x00, unicode) are rejected
+# before reaching the MinIO key or the database TEXT column.
+_DICOM_UID_RE = re.compile(r"^[0-9.]{1,64}$")
 
 # DICOM C-STORE status codes
 STATUS_SUCCESS = 0x0000
@@ -72,16 +78,27 @@ def make_store_handler(
             )
             return STATUS_OUT_OF_RESOURCES
 
-        # ── 3. Extract StudyInstanceUID ──────────────────────────────────────
+        # ── 3. Extract and validate StudyInstanceUID ─────────────────────────
         try:
-            study_uid = str(event.dataset.StudyInstanceUID)
-        except Exception:
+            raw_uid = str(event.dataset.StudyInstanceUID)
+        except AttributeError:
             study_uid = str(uuid.uuid4())
             logger.warning(
-                "StudyInstanceUID missing or unreadable in C-STORE dataset; "
+                "StudyInstanceUID missing from C-STORE dataset; "
                 "generated fallback UID: %s",
                 study_uid,
             )
+        else:
+            if not _DICOM_UID_RE.match(raw_uid):
+                # Adversarial or malformed UID — reject rather than propagate
+                # invalid characters into the MinIO key or DB column.
+                logger.warning(
+                    "StudyInstanceUID contains invalid characters; "
+                    "rejecting C-STORE. UID repr: %r",
+                    raw_uid[:80],
+                )
+                return STATUS_CANNOT_UNDERSTAND
+            study_uid = raw_uid
 
         # ── 4. Write raw bytes to MinIO originals/ ───────────────────────────
         # Key format: {org_id}/{study_uid}.dcm  (within the "originals" bucket)

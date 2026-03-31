@@ -264,7 +264,7 @@ services:
       DATABASE_URL: postgresql://${LEDGER_DB_USER}:${LEDGER_DB_PASSWORD}@db-ledger/alias_ledger
       REDIS_URL: redis://:${VALKEY_PASSWORD}@valkey:6379/0
     ports:
-      - "11112:11112"
+      - "127.0.0.1:11112:11112"  # bound to localhost — PACS on same host; open firewall for remote PACS
     networks:
       - frontend
       - backend
@@ -277,6 +277,14 @@ services:
         condition: service_healthy
       minio-init:
         condition: service_completed_successfully
+    healthcheck:
+      # TCP connect to port 11112 — confirms pynetdicom is bound and accepting connections.
+      # Uses Python from the runtime image; no extra tooling required.
+      test: ["CMD-SHELL", "python -c \"import socket,sys; s=socket.socket(); s.settimeout(5); r=s.connect_ex(('localhost',11112)); s.close(); sys.exit(r)\""]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
     restart: unless-stopped
 
   gateway:
