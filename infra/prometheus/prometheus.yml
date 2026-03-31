@@ -28,10 +28,10 @@ scrape_configs:
   #     - targets: ["auth:8001"]
   #   metrics_path: /metrics
 
-  # - job_name: anon-engine
-  #   static_configs:
-  #     - targets: ["anon-engine:8002"]
-  #   metrics_path: /metrics
+  - job_name: anon-engine
+    static_configs:
+      - targets: ["anon-engine:8002"]
+    metrics_path: /metrics
 
   # - job_name: restore-engine
   #   static_configs:

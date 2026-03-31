@@ -319,6 +319,43 @@ services:
     restart: unless-stopped
 
   # ---------------------------------------------------------------------------
+  # anon-engine — Anonymisation Engine worker (Phase 7)
+  # Consumes anon_jobs from Valkey, strips PHI, writes to MinIO anonymised/,
+  # calls secure-ledger to store encrypted PHI, updates studies.status.
+  # No published port — all communication is internal (backend + storage networks).
+  # Prometheus metrics exposed on port 8002 (monitoring network only).
+  # ---------------------------------------------------------------------------
+  anon-engine:
+    build:
+      context: .
+      dockerfile: services/anon_engine/Dockerfile
+      target: runtime
+    environment:
+      ENV: ${ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      ORG_ID: ${DEMO_ORG_ID:-demo-org}
+      DATABASE_URL: postgresql://${LEDGER_DB_USER}:${LEDGER_DB_PASSWORD}@db-ledger/alias_ledger
+      REDIS_URL: redis://:${VALKEY_PASSWORD}@valkey:6379/0
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+      SECURE_LEDGER_URL: http://secure-ledger:8004
+    networks:
+      - backend
+      - storage
+      - monitoring
+    depends_on:
+      db-ledger:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+      secure-ledger:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
   # Secure Ledger — internal AES-256-GCM PHI ↔ alias_id store (Phase 6)
   # Only on the backend network — not reachable from the frontend.
   # ---------------------------------------------------------------------------
