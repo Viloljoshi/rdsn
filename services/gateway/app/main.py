@@ -13,13 +13,16 @@ from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from shared.logging import configure_logging
 from shared.metrics import make_instrumentator
 from shared.middleware import RequestContextMiddleware
 
 from .config import GatewaySettings
+from .routers.auth_proxy import router as auth_proxy_router
 from .routers.health import health_router
+from .routers.studies import router as studies_router
 
 settings = GatewaySettings()
 
@@ -51,8 +54,23 @@ def create_app() -> FastAPI:
     instrumentator.instrument(app)
     instrumentator.expose(app, include_in_schema=False)
 
+    # CORS must be added before other middleware and before routing.
+    # allow_credentials=True forbids wildcard origins — must be explicit list.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[settings.frontend_origin],
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
     app.add_middleware(RequestContextMiddleware)
+
+    # Unprotected routers (no JWT required)
     app.include_router(health_router)
+    app.include_router(auth_proxy_router)
+
+    # Protected routers (JWT required via router-level dependency)
+    app.include_router(studies_router)
 
     return app
 

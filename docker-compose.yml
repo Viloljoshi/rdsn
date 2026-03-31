@@ -247,6 +247,9 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DATABASE_URL: postgresql://${LEDGER_DB_USER}:${LEDGER_DB_PASSWORD}@db-ledger/alias_ledger
       REDIS_URL: redis://:${VALKEY_PASSWORD}@valkey:6379/0
+      JWT_SECRET: ${JWT_SECRET}
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:3001}
+      AUTH_SERVICE_URL: http://auth:8001
     ports:
       - "8000:8000"
     networks:

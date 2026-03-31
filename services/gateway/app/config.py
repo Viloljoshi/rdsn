@@ -13,3 +13,12 @@ class GatewaySettings(BaseAppSettings):
     service_name: str = "gateway"
     database_url: str = "postgresql://ledger_user:ledger_password_changeme@db-ledger/alias_ledger"
     redis_url: str = "redis://valkey:6379/0"
+
+    # JWT verification — must match the value in the auth service.
+    jwt_secret: str = "change_me_in_production_use_32_byte_random_hex"
+
+    # CORS — dashboard origin (comma-separated for multiple origins).
+    frontend_origin: str = "http://localhost:3001"
+
+    # Internal URL of the auth service (not on the frontend network).
+    auth_service_url: str = "http://auth:8001"

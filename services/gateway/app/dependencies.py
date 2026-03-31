@@ -1,0 +1,56 @@
+"""FastAPI dependency providers for JWT authentication and RBAC.
+
+Usage:
+    # Protect a router (all routes require valid JWT):
+    router = APIRouter(dependencies=[Depends(get_current_user)])
+
+    # Require admin role on a specific route:
+    @router.delete("/studies/{alias_id}", dependencies=[Depends(require_admin)])
+
+    # Inject the user dict into a handler:
+    @router.get("/studies")
+    def list_studies(user: dict = Depends(get_current_user)):
+        org_id = user["org_id"]
+"""
+
+import jwt
+from fastapi import Depends, HTTPException, status
+from fastapi.security import OAuth2PasswordBearer
+
+from .config import GatewaySettings
+
+_oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/token")
+
+
+def _get_settings() -> GatewaySettings:
+    return GatewaySettings()
+
+
+def get_current_user(
+    token: str = Depends(_oauth2_scheme),
+    settings: GatewaySettings = Depends(_get_settings),
+) -> dict:
+    """Decode and validate a Bearer JWT.
+
+    Returns the decoded payload dict with keys: sub, org_id, role, exp, iat.
+    Raises 401 on any JWT error (expired, invalid signature, malformed).
+    """
+    try:
+        payload = jwt.decode(token, settings.jwt_secret, algorithms=["HS256"])
+    except jwt.InvalidTokenError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=str(exc),
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+    return payload
+
+
+def require_admin(user: dict = Depends(get_current_user)) -> dict:
+    """Dependency that requires admin role. Returns the user dict on success."""
+    if user.get("role") != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin role required",
+        )
+    return user
