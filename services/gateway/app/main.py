@@ -19,8 +19,8 @@ from shared.logging import configure_logging
 from shared.metrics import make_instrumentator
 from shared.middleware import RequestContextMiddleware
 
-from .config import GatewaySettings
 from . import db, minio_client, redis_client
+from .config import GatewaySettings
 from .routers.auth_proxy import router as auth_proxy_router
 from .routers.health import health_router
 from .routers.studies import router as studies_router
@@ -45,6 +45,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     redis_client.init(settings.redis_url)
     yield
     await db.close_pool()
+    if redis_client._client is not None:
+        redis_client._client.close()
 
 
 def create_app() -> FastAPI:

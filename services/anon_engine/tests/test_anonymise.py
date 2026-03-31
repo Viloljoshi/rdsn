@@ -278,10 +278,10 @@ def test_alias_added_after_remove_private_tags():
 
 
 def test_anonymise_raises_on_invalid_dicom():
-    """anonymise() raises an exception when passed non-DICOM bytes."""
+    """anonymise() raises InvalidDicomError when passed non-DICOM bytes."""
     garbage = b"this is not a dicom file at all"
 
-    with pytest.raises(Exception):
+    with pytest.raises(pydicom.errors.InvalidDicomError):
         anonymise(garbage, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID)
 
 

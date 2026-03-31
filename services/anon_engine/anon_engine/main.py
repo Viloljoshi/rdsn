@@ -100,8 +100,8 @@ def _update_anonymised(
             )
             if cur.rowcount != 1:
                 raise RuntimeError(
-                    f"_update_anonymised wrote 0 rows for study {study_uid!r} "
-                    f"(org={org_id!r}) — expected status='anonymising', "
+                    f"_update_anonymised expected 1 updated row for study {study_uid!r} "
+                    f"(org={org_id!r}) but got {cur.rowcount} — expected status='anonymising', "
                     "may have been modified concurrently"
                 )
 

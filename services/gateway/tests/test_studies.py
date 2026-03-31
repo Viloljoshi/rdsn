@@ -8,8 +8,7 @@ request cycle, so delivered-status assertions work without extra sleeps.
 import json
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
-from io import BytesIO
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import jwt
 import pytest
@@ -108,7 +107,6 @@ def app(monkeypatch, mock_conn, mock_minio, mock_redis):
 # ── GET /studies ──────────────────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_list_studies_returns_alias_id_not_study_uid(app, mock_conn):
     """GET /studies returns alias_id only — study_instance_uid must NOT be present."""
     mock_conn.fetch.return_value = [_study_row()]
@@ -126,7 +124,6 @@ async def test_list_studies_returns_alias_id_not_study_uid(app, mock_conn):
     assert "study_instance_uid" not in study
 
 
-@pytest.mark.asyncio
 async def test_list_studies_returns_401_without_token(app):
     """GET /studies without Authorization returns 401."""
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -134,7 +131,6 @@ async def test_list_studies_returns_401_without_token(app):
     assert resp.status_code == 401
 
 
-@pytest.mark.asyncio
 async def test_list_studies_empty_org(app, mock_conn):
     """GET /studies returns empty list when org has no studies."""
     mock_conn.fetch.return_value = []
@@ -147,7 +143,6 @@ async def test_list_studies_empty_org(app, mock_conn):
     assert resp.json()["studies"] == []
 
 
-@pytest.mark.asyncio
 async def test_list_studies_pagination_params(app, mock_conn):
     """GET /studies?page=2&limit=5 passes correct offset to the query."""
     mock_conn.fetch.return_value = []
@@ -171,7 +166,6 @@ async def test_list_studies_pagination_params(app, mock_conn):
 # ── GET /studies/{alias_id} ───────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_get_study_returns_detail(app, mock_conn):
     """GET /studies/{alias_id} returns study detail without study_instance_uid."""
     mock_conn.fetchrow.return_value = _study_row()
@@ -190,7 +184,6 @@ async def test_get_study_returns_detail(app, mock_conn):
     assert "study_instance_uid" not in data
 
 
-@pytest.mark.asyncio
 async def test_get_study_cross_org_returns_404(app, mock_conn):
     """GET /studies/{alias_id} belonging to a different org returns 404 (not 403)."""
     mock_conn.fetchrow.return_value = None  # org_id mismatch → no row found
@@ -205,7 +198,6 @@ async def test_get_study_cross_org_returns_404(app, mock_conn):
     assert resp.json()["error"]["code"] == "study_not_found"
 
 
-@pytest.mark.asyncio
 async def test_get_study_not_found_returns_404(app, mock_conn):
     """GET /studies/{alias_id} for non-existent alias returns 404."""
     mock_conn.fetchrow.return_value = None
@@ -222,7 +214,6 @@ async def test_get_study_not_found_returns_404(app, mock_conn):
 # ── GET /studies/{alias_id}/anonymised ───────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_download_anonymised_returns_dicom_bytes(app, mock_conn, mock_minio):
     """GET /studies/{alias_id}/anonymised streams DICOM bytes with correct headers."""
     mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID}
@@ -247,7 +238,6 @@ async def test_download_anonymised_returns_dicom_bytes(app, mock_conn, mock_mini
     assert f'filename="{ALIAS_ID}.dcm"' in resp.headers["content-disposition"]
 
 
-@pytest.mark.asyncio
 async def test_download_anonymised_triggers_delivered_background_task(app, mock_conn, mock_minio):
     """Background task fires after download and marks study as 'delivered'."""
     mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID}
@@ -273,7 +263,6 @@ async def test_download_anonymised_triggers_delivered_background_task(app, mock_
     assert "delivered" in call_sql.lower() or "delivered" in str(mock_conn.execute.call_args)
 
 
-@pytest.mark.asyncio
 async def test_second_download_after_delivered_succeeds(app, mock_conn, mock_minio):
     """Re-downloading a study already in 'delivered' status succeeds without error."""
     # Study already delivered — fetchrow returns the row (org ownership check passes)
@@ -299,7 +288,6 @@ async def test_second_download_after_delivered_succeeds(app, mock_conn, mock_min
     assert resp.content == b"DICOM_AGAIN"
 
 
-@pytest.mark.asyncio
 async def test_download_anonymised_study_not_found(app, mock_conn):
     """GET /{alias_id}/anonymised returns 404 when study not in caller's org."""
     mock_conn.fetchrow.return_value = None
@@ -315,7 +303,6 @@ async def test_download_anonymised_study_not_found(app, mock_conn):
     assert resp.json()["error"]["code"] == "study_not_found"
 
 
-@pytest.mark.asyncio
 async def test_download_anonymised_file_missing_in_minio(app, mock_conn, mock_minio):
     """GET /{alias_id}/anonymised returns 404 when MinIO object does not exist."""
     mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID}
@@ -341,7 +328,6 @@ async def test_download_anonymised_file_missing_in_minio(app, mock_conn, mock_mi
 # ── POST /studies/{alias_id}/restore ─────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_restore_upload_returns_202_and_enqueues_job(app, mock_conn, mock_minio, mock_redis):
     """POST /studies/{alias_id}/restore returns 202, transitions to 'restoring', enqueues job."""
     mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID, "status": "anonymised"}
@@ -379,8 +365,9 @@ async def test_restore_upload_returns_202_and_enqueues_job(app, mock_conn, mock_
     assert "actor" in job
 
 
-@pytest.mark.asyncio
-async def test_restore_upload_from_delivered_status_succeeds(app, mock_conn, mock_minio, mock_redis):
+async def test_restore_upload_from_delivered_status_succeeds(
+    app, mock_conn, mock_minio, mock_redis
+):
     """POST /studies/{alias_id}/restore from 'delivered' status (also valid) returns 202."""
     mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID, "status": "delivered"}
     mock_conn.execute.return_value = "UPDATE 1"
@@ -397,7 +384,6 @@ async def test_restore_upload_from_delivered_status_succeeds(app, mock_conn, moc
     assert resp.status_code == 202
 
 
-@pytest.mark.asyncio
 async def test_restore_upload_returns_409_for_received_status(app, mock_conn):
     """POST /studies/{alias_id}/restore for a 'received' study returns 409 Conflict."""
     mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID, "status": "received"}
@@ -414,7 +400,6 @@ async def test_restore_upload_returns_409_for_received_status(app, mock_conn):
     assert resp.json()["error"]["code"] == "invalid_status"
 
 
-@pytest.mark.asyncio
 async def test_restore_upload_returns_409_for_anonymising_status(app, mock_conn):
     """POST /studies/{alias_id}/restore for an 'anonymising' study returns 409 Conflict."""
     mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID, "status": "anonymising"}
@@ -431,7 +416,6 @@ async def test_restore_upload_returns_409_for_anonymising_status(app, mock_conn)
     assert resp.json()["error"]["code"] == "invalid_status"
 
 
-@pytest.mark.asyncio
 async def test_restore_upload_not_found_returns_404(app, mock_conn):
     """POST /studies/{alias_id}/restore for non-existent study returns 404."""
     mock_conn.fetchrow.return_value = None
@@ -448,7 +432,6 @@ async def test_restore_upload_not_found_returns_404(app, mock_conn):
     assert resp.json()["error"]["code"] == "study_not_found"
 
 
-@pytest.mark.asyncio
 async def test_restore_upload_returns_401_without_token(app):
     """POST /studies/{alias_id}/restore without Authorization returns 401."""
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:

@@ -20,7 +20,6 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Query, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 from minio import Minio
 from minio.error import S3Error
-
 from shared.study_status import StudyStatus
 
 from .. import db, minio_client, redis_client
@@ -35,7 +34,7 @@ router = APIRouter(prefix="/studies", dependencies=[Depends(get_current_user)])
 _VALID_RESTORE_STATUSES = {StudyStatus.anonymised, StudyStatus.delivered}
 
 
-def _err(code: str, message: str) -> dict:
+def _err(code: str, message: str) -> dict[str, object]:
     return {"error": {"code": code, "message": message}}
 
 
@@ -203,7 +202,10 @@ async def download_anonymised(
     return StreamingResponse(
         io.BytesIO(data),
         media_type="application/dicom",
-        headers={"Content-Disposition": f'attachment; filename="{alias_id}.dcm"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{alias_id}.dcm"',
+            "Content-Length": str(len(data)),
+        },
     )
 
 
@@ -214,7 +216,7 @@ async def upload_restore(
     user: dict = Depends(get_current_user),
     pool: asyncpg.Pool = Depends(db.get_pool),
     minio: Minio = Depends(minio_client.get_client),
-    redis: redis.Redis = Depends(redis_client.get_client),
+    rdb: redis.Redis = Depends(redis_client.get_client),
 ):
     """Accept a processed DICOM upload and enqueue a restore job.
 
@@ -245,8 +247,8 @@ async def upload_restore(
             status_code=409,
             content=_err(
                 "invalid_status",
-                f"Study must be in 'anonymised' or 'delivered' state to restore "
-                f"(current status: {row['status']})",
+                "Study is not in a state that allows restore. "
+                "Only studies with status 'anonymised' or 'delivered' can be restored.",
             ),
         )
 
@@ -290,7 +292,7 @@ async def upload_restore(
     job = json.dumps(
         {"org_id": org_id, "alias_id": alias_id, "s3_key": s3_key, "actor": actor}
     )
-    redis.lpush("restore_jobs", job)
+    rdb.lpush("restore_jobs", job)
     logger.info("Enqueued restore_job: org=%s alias_id=%s", org_id, alias_id)
 
     return JSONResponse(

@@ -22,6 +22,10 @@ from .config import GatewaySettings
 _oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/token")
 
 
+from functools import lru_cache
+
+
+@lru_cache(maxsize=1)
 def _get_settings() -> GatewaySettings:
     return GatewaySettings()
 
