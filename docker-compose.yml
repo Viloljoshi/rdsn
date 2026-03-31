@@ -216,6 +216,27 @@ services:
   # ---------------------------------------------------------------------------
   # gateway — FastAPI API Gateway (the only externally-accessible service)
   # ---------------------------------------------------------------------------
+  # ---------------------------------------------------------------------------
+  # auth — JWT issuance service (demo-scoped: two hardcoded users)
+  # Internal only — no published port. Gateway proxies /auth/token to this.
+  # ---------------------------------------------------------------------------
+  auth:
+    build:
+      context: .
+      dockerfile: services/auth/Dockerfile
+      target: runtime
+    environment:
+      ENV: ${ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      JWT_SECRET: ${JWT_SECRET}
+      AUTH_ADMIN_PASSWORD_HASH: ${AUTH_ADMIN_PASSWORD_HASH}
+      AUTH_READONLY_PASSWORD_HASH: ${AUTH_READONLY_PASSWORD_HASH}
+      DEMO_ORG_ID: ${DEMO_ORG_ID:-demo-org}
+    networks:
+      - backend
+      - monitoring
+    restart: unless-stopped
+
   gateway:
     build:
       context: .
