@@ -243,6 +243,42 @@ services:
       start_period: 15s
     restart: unless-stopped
 
+  # ---------------------------------------------------------------------------
+  # dicom-scp — DICOM C-STORE ingest service (port 11112)
+  # Accepts DICOM files from any PACS/storescu, writes to MinIO originals/,
+  # upserts a studies row, and enqueues an anon_job to Valkey.
+  # Exposed on the frontend network so external PACS simulators can reach it.
+  # ---------------------------------------------------------------------------
+  dicom-scp:
+    build:
+      context: .
+      dockerfile: services/dicom_scp/Dockerfile
+      target: runtime
+    environment:
+      ENV: ${ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      ORG_ID: ${DEMO_ORG_ID:-demo-org}
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+      DATABASE_URL: postgresql://${LEDGER_DB_USER}:${LEDGER_DB_PASSWORD}@db-ledger/alias_ledger
+      REDIS_URL: redis://:${VALKEY_PASSWORD}@valkey:6379/0
+    ports:
+      - "11112:11112"
+    networks:
+      - frontend
+      - backend
+      - storage
+      - monitoring
+    depends_on:
+      db-ledger:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
   gateway:
     build:
       context: .
