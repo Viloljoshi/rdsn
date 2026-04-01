@@ -359,6 +359,73 @@ services:
     restart: unless-stopped
 
   # ---------------------------------------------------------------------------
+  # audit-log — Audit Log Service (Phase 10)
+  # Append-only audit event store backed by db-audit.
+  # Internal only — no published port. Gateway proxies /audit-events to this.
+  # ---------------------------------------------------------------------------
+  audit-log:
+    build:
+      context: .
+      dockerfile: services/audit_log/Dockerfile
+      target: runtime
+    environment:
+      ENV: ${ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DATABASE_URL: postgresql://${AUDIT_DB_USER}:${AUDIT_DB_PASSWORD}@db-audit/audit_log
+    networks:
+      - backend
+      - monitoring
+    depends_on:
+      db-audit:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8005/health/ready', timeout=4)\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # restore-engine — Restore Engine worker (Phase 9)
+  # Consumes restore_jobs from Valkey, re-injects PHI from Secure Ledger,
+  # writes restored DICOM to MinIO processed/, updates study status.
+  # Prometheus metrics on port 8003 (monitoring network only).
+  # ---------------------------------------------------------------------------
+  restore-engine:
+    build:
+      context: .
+      dockerfile: services/restore_engine/Dockerfile
+      target: runtime
+    environment:
+      ENV: ${ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      ORG_ID: ${DEMO_ORG_ID:-demo-org}
+      DATABASE_URL: postgresql://${LEDGER_DB_USER}:${LEDGER_DB_PASSWORD}@db-ledger/alias_ledger
+      REDIS_URL: redis://:${VALKEY_PASSWORD}@valkey:6379/0
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+      SECURE_LEDGER_URL: http://secure-ledger:8004
+      AUDIT_LOG_URL: http://audit-log:8005
+    networks:
+      - backend
+      - storage
+      - monitoring
+    depends_on:
+      db-ledger:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+      secure-ledger:
+        condition: service_healthy
+      audit-log:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
   # Secure Ledger — internal AES-256-GCM PHI ↔ alias_id store (Phase 6)
   # Only on the backend network — not reachable from the frontend.
   # ---------------------------------------------------------------------------

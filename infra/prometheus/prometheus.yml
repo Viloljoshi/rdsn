@@ -33,20 +33,20 @@ scrape_configs:
       - targets: ["anon-engine:8002"]
     metrics_path: /metrics
 
-  # - job_name: restore-engine
-  #   static_configs:
-  #     - targets: ["restore-engine:8003"]
-  #   metrics_path: /metrics
+  - job_name: restore-engine
+    static_configs:
+      - targets: ["restore-engine:8003"]
+    metrics_path: /metrics
 
   # - job_name: secure-ledger
   #   static_configs:
   #     - targets: ["secure-ledger:8004"]
   #   metrics_path: /metrics
 
-  # - job_name: audit-log
-  #   static_configs:
-  #     - targets: ["audit-log:8005"]
-  #   metrics_path: /metrics
+  - job_name: audit-log
+    static_configs:
+      - targets: ["audit-log:8005"]
+    metrics_path: /metrics
 
   # - job_name: dicom-adapter
   #   static_configs:

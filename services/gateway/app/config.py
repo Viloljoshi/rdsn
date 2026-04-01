@@ -30,3 +30,6 @@ class GatewaySettings(BaseAppSettings):
     minio_access_key: str = "minioadmin"
     minio_secret_key: str = "minioadmin"
     minio_secure: bool = False
+
+    # Internal URL of the audit log service.
+    audit_log_url: str = "http://audit-log:8005"

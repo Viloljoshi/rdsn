@@ -21,6 +21,7 @@ from shared.middleware import RequestContextMiddleware
 
 from . import db, minio_client, redis_client
 from .config import GatewaySettings
+from .routers.audit import router as audit_router
 from .routers.auth_proxy import router as auth_proxy_router
 from .routers.health import health_router
 from .routers.studies import router as studies_router
@@ -84,6 +85,7 @@ def create_app() -> FastAPI:
 
     # Protected routers (JWT required via router-level dependency)
     app.include_router(studies_router)
+    app.include_router(audit_router)
 
     return app
 
