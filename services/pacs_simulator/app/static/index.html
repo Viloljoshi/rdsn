@@ -170,9 +170,14 @@
       <div class="panel-title">Send DICOM Files</div>
       <div id="drop-zone">
         <div class="icon">📂</div>
-        <strong>Drop .dcm files here</strong>
-        <p>or click to browse</p>
+        <strong>Drop .dcm files or a folder here</strong>
+        <p style="margin-top:8px;display:flex;gap:8px;justify-content:center">
+          <button class="btn btn-slate" id="browse-files-btn">Browse Files</button>
+          <button class="btn btn-slate" id="browse-folder-btn">Browse Folder</button>
+        </p>
+        <div id="drop-feedback" style="min-height:1.2em;margin-top:4px;font-size:0.8125rem"></div>
         <input type="file" id="file-input" multiple accept=".dcm" />
+        <input type="file" id="folder-input" webkitdirectory multiple />
       </div>
     </div>
 
@@ -198,14 +203,19 @@
 // ── Drag-and-drop ───────────────────────────────────────────────────────────
 const dropZone = document.getElementById('drop-zone');
 const fileInput = document.getElementById('file-input');
+const folderInput = document.getElementById('folder-input');
 
-dropZone.addEventListener('click', () => fileInput.click());
+document.getElementById('browse-files-btn').addEventListener('click', e => { e.stopPropagation(); fileInput.click(); });
+document.getElementById('browse-folder-btn').addEventListener('click', e => { e.stopPropagation(); folderInput.click(); });
 dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('drag-over'); });
 dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
-dropZone.addEventListener('drop', e => {
+dropZone.addEventListener('drop', async e => {
   e.preventDefault();
   dropZone.classList.remove('drag-over');
-  sendFiles(Array.from(e.dataTransfer.files));
+  const items = Array.from(e.dataTransfer.items);
+  const files = await collectDcmFiles(items);
+  showCollectionFeedback(files.length);
+  if (files.length > 0) sendFiles(files);
 });
 fileInput.addEventListener('change', () => {
   if (fileInput.files.length) {
@@ -213,6 +223,55 @@ fileInput.addEventListener('change', () => {
     fileInput.value = '';
   }
 });
+folderInput.addEventListener('change', () => {
+  if (folderInput.files.length) {
+    const files = Array.from(folderInput.files).filter(f => f.name.toLowerCase().endsWith('.dcm'));
+    showCollectionFeedback(files.length);
+    if (files.length > 0) sendFiles(files);
+    folderInput.value = '';
+  }
+});
+
+// ── Collection feedback ──────────────────────────────────────────────────────
+function showCollectionFeedback(count) {
+  const fb = document.getElementById('drop-feedback');
+  fb.innerHTML = count === 0
+    ? '<span style="color:#f87171">No .dcm files found</span>'
+    : `<span style="color:#a5b4fc">Found ${count} file${count === 1 ? '' : 's'} \u2014 queuing\u2026</span>`;
+  setTimeout(() => { fb.textContent = ''; }, 3000);
+}
+
+// ── Folder traversal ─────────────────────────────────────────────────────────
+async function collectDcmFiles(dataTransferItems) {
+  const entries = dataTransferItems
+    .map(item => item.webkitGetAsEntry && item.webkitGetAsEntry())
+    .filter(Boolean);
+  const files = [];
+  for (const entry of entries) {
+    await traverseEntry(entry, files);
+  }
+  return files.filter(f => f.name.toLowerCase().endsWith('.dcm'));
+}
+
+function traverseEntry(entry, acc) {
+  if (entry.isFile) {
+    return new Promise(resolve => entry.file(file => { acc.push(file); resolve(); }, resolve));
+  }
+  if (entry.isDirectory) {
+    return readAllEntries(entry.createReader(), acc);
+  }
+  return Promise.resolve();
+}
+
+async function readAllEntries(reader, acc) {
+  for (;;) {
+    const batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+    if (!batch.length) break;
+    for (const child of batch) {
+      await traverseEntry(child, acc);
+    }
+  }
+}
 
 async function sendFiles(files) {
   for (const file of files) {
