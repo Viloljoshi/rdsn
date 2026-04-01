@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PACS Simulator — DICOM Demo Client</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #0f1117;
+      color: #e2e8f0;
+      min-height: 100vh;
+      padding: 24px;
+    }
+
+    h1 {
+      font-size: 1.25rem;
+      font-weight: 600;
+      color: #f8fafc;
+      margin-bottom: 24px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    h1 .dot { width: 10px; height: 10px; border-radius: 50%; background: #22c55e; display: inline-block; }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 24px;
+    }
+    @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+
+    .panel {
+      background: #1e2130;
+      border: 1px solid #2d3148;
+      border-radius: 12px;
+      padding: 20px;
+    }
+    .panel-title {
+      font-size: 0.75rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #94a3b8;
+      margin-bottom: 16px;
+    }
+
+    /* ── Drop zone ─────────────────────────────────────────────────────── */
+    #drop-zone {
+      border: 2px dashed #3b4263;
+      border-radius: 8px;
+      padding: 36px 20px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+      color: #64748b;
+      font-size: 0.875rem;
+    }
+    #drop-zone.drag-over { border-color: #6366f1; background: #1e2045; color: #a5b4fc; }
+    #drop-zone:hover { border-color: #4f5a8a; }
+    #drop-zone .icon { font-size: 2rem; margin-bottom: 8px; }
+    #drop-zone p { margin-top: 4px; }
+    #file-input { display: none; }
+
+    /* ── Queue table ───────────────────────────────────────────────────── */
+    .queue-list { margin-top: 16px; display: flex; flex-direction: column; gap: 6px; min-height: 40px; }
+    .queue-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: #161827;
+      border-radius: 6px;
+      padding: 8px 12px;
+      font-size: 0.8125rem;
+    }
+    .queue-item .filename { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #cbd5e1; }
+    .queue-empty { color: #475569; font-size: 0.8125rem; text-align: center; padding: 12px 0; }
+
+    /* ── Studies table ─────────────────────────────────────────────────── */
+    .studies-table { width: 100%; border-collapse: collapse; font-size: 0.8125rem; }
+    .studies-table th {
+      text-align: left; padding: 6px 8px; color: #64748b;
+      font-weight: 500; font-size: 0.75rem; border-bottom: 1px solid #2d3148;
+    }
+    .studies-table td { padding: 8px 8px; border-bottom: 1px solid #1a1f30; vertical-align: middle; }
+    .studies-table tr:last-child td { border-bottom: none; }
+    .alias { font-family: monospace; font-size: 0.75rem; color: #94a3b8; }
+    .ts { color: #475569; font-size: 0.75rem; font-family: monospace; }
+    .studies-empty { color: #475569; font-size: 0.8125rem; text-align: center; padding: 20px 0; }
+    .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+    /* ── Status badges ─────────────────────────────────────────────────── */
+    .badge {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 2px 8px; border-radius: 999px;
+      font-size: 0.7rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;
+      white-space: nowrap;
+    }
+    .badge-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+
+    .badge-queued    { background: #1e2533; color: #94a3b8; }
+    .badge-queued    .badge-dot { background: #64748b; }
+    .badge-sending   { background: #1e2a3a; color: #60a5fa; }
+    .badge-sending   .badge-dot { background: #3b82f6; animation: pulse 1s infinite; }
+    .badge-done      { background: #162433; color: #34d399; }
+    .badge-done      .badge-dot { background: #10b981; }
+    .badge-failed    { background: #2a1a1a; color: #f87171; }
+    .badge-failed    .badge-dot { background: #ef4444; }
+
+    .badge-received   { background: #1e2533; color: #94a3b8; }
+    .badge-received   .badge-dot { background: #64748b; }
+    .badge-anonymising{ background: #1e2a3a; color: #60a5fa; }
+    .badge-anonymising .badge-dot { background: #3b82f6; animation: pulse 1s infinite; }
+    .badge-anonymised { background: #162433; color: #34d399; }
+    .badge-anonymised .badge-dot { background: #10b981; }
+    .badge-delivered  { background: #162433; color: #6ee7b7; }
+    .badge-delivered  .badge-dot { background: #059669; }
+    .badge-restoring  { background: #2a2010; color: #fbbf24; }
+    .badge-restoring  .badge-dot { background: #f59e0b; animation: pulse 1s infinite; }
+    .badge-restored   { background: #1e1a2e; color: #c084fc; }
+    .badge-restored   .badge-dot { background: #a855f7; }
+    .badge-unknown    { background: #1e2533; color: #94a3b8; }
+    .badge-unknown    .badge-dot { background: #475569; }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.35; }
+    }
+
+    /* ── Buttons ───────────────────────────────────────────────────────── */
+    .btn {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 4px 10px; border-radius: 6px; border: none;
+      font-size: 0.75rem; font-weight: 500; cursor: pointer;
+      transition: opacity 0.15s;
+      text-decoration: none;
+    }
+    .btn:hover { opacity: 0.85; }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .btn-indigo { background: #4f46e5; color: #fff; }
+    .btn-slate  { background: #334155; color: #e2e8f0; }
+    .btn-amber  { background: #d97706; color: #fff; }
+    .btn-purple { background: #7c3aed; color: #fff; }
+
+    .spinner {
+      width: 12px; height: 12px;
+      border: 2px solid rgba(255,255,255,0.25);
+      border-top-color: #fff;
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+      flex-shrink: 0;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .error-text { color: #f87171; font-size: 0.7rem; margin-top: 4px; }
+  </style>
+</head>
+<body>
+
+<h1><span class="dot"></span> PACS Simulator</h1>
+
+<div class="layout">
+
+  <!-- ── Left: Send panel ──────────────────────────────────────────── -->
+  <div>
+    <div class="panel">
+      <div class="panel-title">Send DICOM Files</div>
+      <div id="drop-zone">
+        <div class="icon">📂</div>
+        <strong>Drop .dcm files here</strong>
+        <p>or click to browse</p>
+        <input type="file" id="file-input" multiple accept=".dcm" />
+      </div>
+    </div>
+
+    <div class="panel" style="margin-top:16px">
+      <div class="panel-title">Send Queue</div>
+      <div class="queue-list" id="queue-list">
+        <div class="queue-empty">No files queued yet.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Right: Studies panel ──────────────────────────────────────── -->
+  <div class="panel">
+    <div class="panel-title">Studies</div>
+    <div id="studies-container">
+      <div class="studies-empty">Loading studies…</div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// ── Drag-and-drop ───────────────────────────────────────────────────────────
+const dropZone = document.getElementById('drop-zone');
+const fileInput = document.getElementById('file-input');
+
+dropZone.addEventListener('click', () => fileInput.click());
+dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('drag-over'); });
+dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
+dropZone.addEventListener('drop', e => {
+  e.preventDefault();
+  dropZone.classList.remove('drag-over');
+  sendFiles(Array.from(e.dataTransfer.files));
+});
+fileInput.addEventListener('change', () => {
+  if (fileInput.files.length) {
+    sendFiles(Array.from(fileInput.files));
+    fileInput.value = '';
+  }
+});
+
+async function sendFiles(files) {
+  for (const file of files) {
+    const fd = new FormData();
+    fd.append('file', file);
+    try {
+      await fetch('/api/send', { method: 'POST', body: fd });
+    } catch (err) {
+      console.error('Send error', err);
+    }
+  }
+}
+
+// ── Queue polling ────────────────────────────────────────────────────────────
+function renderQueue(items) {
+  const el = document.getElementById('queue-list');
+  if (!items.length) {
+    el.innerHTML = '<div class="queue-empty">No files queued yet.</div>';
+    return;
+  }
+  el.innerHTML = items.map(item => {
+    const badge = `<span class="badge badge-${item.status}"><span class="badge-dot"></span>${item.status}</span>`;
+    const err = item.error ? `<div class="error-text" title="${escHtml(item.error)}">⚠ ${escHtml(item.error.substring(0,60))}</div>` : '';
+    return `<div class="queue-item">
+      <div class="filename">${escHtml(item.filename)}${err}</div>
+      ${badge}
+    </div>`;
+  }).join('');
+}
+
+setInterval(async () => {
+  try {
+    const r = await fetch('/api/queue');
+    if (r.ok) renderQueue(await r.json());
+  } catch (_) {}
+}, 3000);
+
+// ── Studies polling ──────────────────────────────────────────────────────────
+// Track in-flight restore requests to show spinner state.
+const restoreInFlight = new Set();
+
+function statusBadge(status) {
+  const s = (status || 'unknown').toLowerCase();
+  return `<span class="badge badge-${s}"><span class="badge-dot"></span>${s}</span>`;
+}
+
+function fmtTime(iso) {
+  if (!iso) return '—';
+  try {
+    return new Date(iso).toLocaleTimeString();
+  } catch (_) { return iso; }
+}
+
+function renderStudies(data) {
+  const studies = data.studies || [];
+  const el = document.getElementById('studies-container');
+  if (!studies.length) {
+    el.innerHTML = '<div class="studies-empty">No studies yet. Drop a .dcm file to send one.</div>';
+    return;
+  }
+
+  const rows = studies.map(s => {
+    const alias = (s.alias_id || '').substring(0, 8);
+    const status = (s.status || '').toLowerCase();
+    const ts = fmtTime(s.updated_at);
+
+    let actions = '';
+
+    if (status === 'anonymised' || status === 'delivered') {
+      const inFlight = restoreInFlight.has(s.alias_id);
+      const sendBackBtn = `<button
+        class="btn btn-indigo"
+        onclick="sendBack('${s.alias_id}', this)"
+        ${inFlight ? 'disabled' : ''}>
+        ${inFlight ? '<span class="spinner"></span> Sending…' : 'Send Back →'}
+      </button>`;
+      const dlBtn = `<a class="btn btn-slate" href="/api/studies/${s.alias_id}/anonymised" download>
+        ↓ Anonymised
+      </a>`;
+      actions = sendBackBtn + dlBtn;
+    } else if (status === 'restored') {
+      actions = `<a class="btn btn-purple" href="/api/studies/${s.alias_id}/anonymised" download>
+        ↓ Anonymised
+      </a>`;
+    }
+
+    return `<tr>
+      <td class="alias" title="${escHtml(s.alias_id || '')}">${escHtml(alias)}…</td>
+      <td>${statusBadge(status)}</td>
+      <td class="ts">${escHtml(ts)}</td>
+      <td><div class="actions">${actions}</div></td>
+    </tr>`;
+  }).join('');
+
+  el.innerHTML = `<table class="studies-table">
+    <thead><tr>
+      <th>Alias ID</th>
+      <th>Status</th>
+      <th>Updated</th>
+      <th>Actions</th>
+    </tr></thead>
+    <tbody>${rows}</tbody>
+  </table>`;
+}
+
+setInterval(async () => {
+  try {
+    const r = await fetch('/api/studies');
+    if (r.ok) renderStudies(await r.json());
+  } catch (_) {}
+}, 4000);
+
+// Initial load
+(async () => {
+  try {
+    const r = await fetch('/api/studies');
+    if (r.ok) renderStudies(await r.json());
+  } catch (_) {}
+})();
+
+// ── Send Back action ─────────────────────────────────────────────────────────
+async function sendBack(aliasId, btn) {
+  if (restoreInFlight.has(aliasId)) return;
+  restoreInFlight.add(aliasId);
+  // Immediately show spinner by re-rendering (next poll will also show it).
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span> Sending…';
+
+  try {
+    const r = await fetch(`/api/studies/${aliasId}/restore`, { method: 'POST' });
+    if (!r.ok) {
+      const body = await r.json().catch(() => ({ error: r.statusText }));
+      alert(`Send Back failed: ${body.error || r.statusText}`);
+    }
+    // Optimistically update the badge for this study (next poll will confirm).
+  } catch (err) {
+    alert(`Send Back error: ${err}`);
+  } finally {
+    restoreInFlight.delete(aliasId);
+  }
+}
+
+// ── Utility ──────────────────────────────────────────────────────────────────
+function escHtml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+</script>
+</body>
+</html>

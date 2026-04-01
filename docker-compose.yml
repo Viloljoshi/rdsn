@@ -236,7 +236,7 @@ services:
       - backend
       - monitoring
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:8001/health/live || exit 1"]
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8001/health/live', timeout=4)\" || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -258,6 +258,7 @@ services:
       ENV: ${ENV:-development}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       ORG_ID: ${DEMO_ORG_ID:-demo-org}
+      DICOM_AE_TITLE: ${DICOM_AE_TITLE:-DICOM_SCP}
       MINIO_ENDPOINT: minio:9000
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
@@ -300,6 +301,7 @@ services:
       JWT_SECRET: ${JWT_SECRET}
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:3001}
       AUTH_SERVICE_URL: http://auth:8001
+      AUDIT_LOG_URL: http://audit-log:8005
       MINIO_ENDPOINT: minio:9000
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
@@ -319,6 +321,16 @@ services:
         condition: service_completed_successfully
       auth:
         condition: service_healthy
+      secure-ledger:
+        condition: service_healthy
+      audit-log:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health/live', timeout=4)\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
     restart: unless-stopped
 
   # ---------------------------------------------------------------------------
@@ -451,4 +463,63 @@ services:
       timeout: 5s
       retries: 5
       start_period: 15s
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Admin Dashboard — Next.js 15 SPA on port 3001 (Phase 11)
+  # Served on the frontend network so browsers can reach it directly.
+  # All API calls are made from the browser to the gateway (port 8000).
+  # NEXT_PUBLIC_API_URL is baked into the bundle at build time.
+  # ---------------------------------------------------------------------------
+  dashboard:
+    build:
+      context: services/dashboard
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    ports:
+      - "3001:3001"
+    networks:
+      - frontend
+      - monitoring
+    depends_on:
+      gateway:
+        condition: service_healthy
+    healthcheck:
+      # node is always present in the node:22-alpine runtime image.
+      test: ["CMD-SHELL", "node -e \"require('http').get('http://localhost:3001/', r => process.exit(r.statusCode < 400 ? 0 : 1)).on('error', () => process.exit(1))\""]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # PACS Simulator — demo client app on port 3002 (opt-in, not started by default)
+  # Start explicitly: docker compose --profile pacs_simulator up pacs-simulator
+  # Provides drag-and-drop DICOM C-STORE sending + live studies panel + Send Back.
+  # All REST calls proxied server-side; browser only talks to pacs-simulator:3002.
+  # ---------------------------------------------------------------------------
+  pacs-simulator:
+    profiles: [pacs_simulator]
+    build:
+      context: .
+      dockerfile: services/pacs_simulator/Dockerfile
+      target: runtime
+    environment:
+      GATEWAY_URL: http://gateway:8000
+      DICOM_SCP_HOST: dicom-scp
+      DICOM_SCP_PORT: 11112
+      DICOM_AE_TITLE: ${DICOM_AE_TITLE:-DICOM_SCP}
+      ADMIN_USERNAME: admin
+      ADMIN_PASSWORD: ${AUTH_ADMIN_PASSWORD:-admin}
+    ports:
+      - "3002:3002"
+    networks:
+      - frontend
+    depends_on:
+      gateway:
+        condition: service_healthy
+      dicom-scp:
+        condition: service_healthy
     restart: unless-stopped

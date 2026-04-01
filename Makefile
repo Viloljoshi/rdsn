@@ -2,7 +2,7 @@ SHELL := /bin/bash
 COMPOSE_PROJECT_NAME ?= dicom-platform
 export COMPOSE_PROJECT_NAME
 
-.PHONY: help up down destroy logs test migrate lint
+.PHONY: help up down destroy demo-reset logs test migrate lint
 
 # Default target
 .DEFAULT_GOAL := help
@@ -30,13 +30,26 @@ destroy:
 		(echo "Aborted." && exit 1)
 	docker compose down -v
 
+## demo-reset: Destroy all volumes and bring the full stack up clean (pre-demo prep)
+demo-reset:
+	FORCE=1 $(MAKE) destroy
+	$(MAKE) up
+
 ## logs: Tail logs for all services (use `make logs service=gateway` for one)
 logs:
 	docker compose logs -f $(service)
 
-## test: Run the full test suite
+## test: Run the full test suite (each service in its own pytest session to avoid app-package namespace collisions)
 test:
-	uv run pytest packages/ services/ -v
+	uv run pytest packages/ -v
+	uv run pytest services/auth -v
+	uv run pytest services/gateway -v
+	uv run pytest services/dicom_scp -v
+	uv run pytest services/anon_engine -v
+	uv run pytest services/secure_ledger -v
+	uv run pytest services/restore_engine -v
+	uv run pytest services/audit_log -v
+	uv run pytest services/pacs_simulator -v
 
 ## migrate: Placeholder — Alembic migrations are Phase 2 scope
 migrate:
