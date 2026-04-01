@@ -16,6 +16,7 @@ Usage::
 import io
 import logging
 import threading
+import time
 import uuid
 from collections import deque
 
@@ -40,9 +41,6 @@ _STORAGE_CLASSES = [
     CTImageStorage,
     MRImageStorage,
     SecondaryCaptureImageStorage,
-    "1.2.840.10008.5.1.4.1.1.4",    # MR Image Storage (alias)
-    "1.2.840.10008.5.1.4.1.1.2",    # CT Image Storage (alias)
-    "1.2.840.10008.5.1.4.1.1.7",    # Secondary Capture
     "1.2.840.10008.5.1.4.1.1.6.1",  # US Image Storage
     "1.2.840.10008.5.1.4.1.1.128",  # PET Image Storage
     "1.2.840.10008.5.1.4.1.1.481.1",# RT Image Storage
@@ -144,14 +142,19 @@ def _worker() -> None:
         with _lock:
             if _pending:
                 item = _pending.popleft()
+                item["status"] = "sending"
 
         if item is None:
-            threading.Event().wait(timeout=0.5)
+            time.sleep(0.5)
             continue
 
-        item["status"] = "sending"
         logger.debug("Sending %s", item["filename"])
-        _send_dicom(item)
+        try:
+            _send_dicom(item)
+        except Exception:
+            item["status"] = "failed"
+            item["error"] = "Unexpected worker error — see logs"
+            logger.exception("Unexpected error sending %s", item["filename"])
 
 
 # Start the background worker thread once at module import.

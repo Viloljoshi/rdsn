@@ -514,7 +514,7 @@ services:
       ADMIN_USERNAME: admin
       ADMIN_PASSWORD: ${AUTH_ADMIN_PASSWORD:-admin}
     ports:
-      - "3002:3002"
+      - "127.0.0.1:3002:3002"
     networks:
       - frontend
     depends_on:

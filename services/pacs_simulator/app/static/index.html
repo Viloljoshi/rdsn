@@ -213,9 +213,14 @@ dropZone.addEventListener('drop', async e => {
   e.preventDefault();
   dropZone.classList.remove('drag-over');
   const items = Array.from(e.dataTransfer.items);
-  const files = await collectDcmFiles(items);
-  showCollectionFeedback(files.length);
-  if (files.length > 0) sendFiles(files);
+  try {
+    const files = await collectDcmFiles(items);
+    showCollectionFeedback(files.length);
+    if (files.length > 0) sendFiles(files);
+  } catch (err) {
+    console.error('Folder traversal error:', err);
+    showCollectionFeedback(0);
+  }
 });
 fileInput.addEventListener('change', () => {
   if (fileInput.files.length) {
@@ -233,12 +238,14 @@ folderInput.addEventListener('change', () => {
 });
 
 // ── Collection feedback ──────────────────────────────────────────────────────
+let _feedbackTimer = null;
 function showCollectionFeedback(count) {
   const fb = document.getElementById('drop-feedback');
   fb.innerHTML = count === 0
     ? '<span style="color:#f87171">No .dcm files found</span>'
     : `<span style="color:#a5b4fc">Found ${count} file${count === 1 ? '' : 's'} \u2014 queuing\u2026</span>`;
-  setTimeout(() => { fb.textContent = ''; }, 3000);
+  clearTimeout(_feedbackTimer);
+  _feedbackTimer = setTimeout(() => { fb.textContent = ''; }, 3000);
 }
 
 // ── Folder traversal ─────────────────────────────────────────────────────────
@@ -255,7 +262,10 @@ async function collectDcmFiles(dataTransferItems) {
 
 function traverseEntry(entry, acc) {
   if (entry.isFile) {
-    return new Promise(resolve => entry.file(file => { acc.push(file); resolve(); }, resolve));
+    return new Promise(resolve => entry.file(
+      file => { acc.push(file); resolve(); },
+      err => { console.warn('Could not read file entry, skipping:', err); resolve(); }
+    ));
   }
   if (entry.isDirectory) {
     return readAllEntries(entry.createReader(), acc);

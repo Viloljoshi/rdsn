@@ -19,7 +19,7 @@ import logging
 import os
 
 import requests
-from flask import Flask, Response, jsonify, request, send_from_directory
+from flask import Flask, Response, jsonify, make_response, request, send_from_directory
 
 from . import auth, config, queue
 
@@ -66,7 +66,7 @@ def create_app() -> Flask:
     # Gateway proxy helpers
     # -------------------------------------------------------------------------
 
-    def _auth_headers() -> dict:
+    def _auth_headers() -> dict[str, str]:
         return {"Authorization": f"Bearer {auth.get_token()}"}
 
     def _proxy_get(path: str, params: dict | None = None) -> Response:
@@ -82,22 +82,29 @@ def create_app() -> Flask:
                 continue
             if not resp.ok:
                 return jsonify({"error": resp.text[:400]}), resp.status_code
-            return jsonify(resp.json())
+            try:
+                return jsonify(resp.json())
+            except ValueError:
+                return jsonify({"error": f"Gateway returned non-JSON response: {resp.text[:200]}"}), 502
         return jsonify({"error": "Authentication failed"}), 401
 
-    def _proxy_stream(path: str) -> tuple[bytes, int, dict] | Response:
-        """GET (streaming) from gateway; retry once on 401. Returns (bytes, status, headers)."""
+    def _proxy_stream(path: str) -> tuple[bytes, dict] | Response:
+        """GET (streaming) from gateway; retry once on 401.
+
+        Returns ``(bytes, headers)`` on success, or a ``Response`` with the
+        correct HTTP error status on failure.
+        """
         url = config.GATEWAY_URL + path
         for attempt in range(2):
             try:
                 resp = requests.get(url, headers=_auth_headers(), timeout=120, stream=True)
             except requests.RequestException as exc:
-                return jsonify({"error": f"Gateway unreachable: {exc}"}), 502, {}
+                return make_response(jsonify({"error": f"Gateway unreachable: {exc}"}), 502)
             if resp.status_code == 401 and attempt == 0:
                 auth.reauthenticate()
                 continue
             if not resp.ok:
-                return jsonify({"error": resp.text[:400]}), resp.status_code, {}
+                return make_response(jsonify({"error": resp.text[:400]}), resp.status_code)
             data = resp.content
             headers = {
                 "Content-Type": resp.headers.get("Content-Type", "application/octet-stream"),
@@ -105,8 +112,8 @@ def create_app() -> Flask:
                     "Content-Disposition", "attachment; filename=study.dcm"
                 ),
             }
-            return data, 200, headers
-        return jsonify({"error": "Authentication failed"}), 401, {}
+            return data, headers
+        return make_response(jsonify({"error": "Authentication failed"}), 401)
 
     # -------------------------------------------------------------------------
     # Studies proxy
@@ -124,27 +131,19 @@ def create_app() -> Flask:
     @app.route("/api/studies/<alias_id>/anonymised")
     def download_anonymised(alias_id: str) -> Response:
         result = _proxy_stream(f"/studies/{alias_id}/anonymised")
-        if isinstance(result, tuple) and len(result) == 3:
-            body, status, headers = result
-            if isinstance(body, Response):
-                return body
-            return Response(body, status=status, headers=headers)
-        return result  # type: ignore[return-value]
+        if not isinstance(result, tuple):
+            return result
+        body, headers = result
+        return Response(body, status=200, headers=headers)
 
     @app.route("/api/studies/<alias_id>/restore", methods=["POST"])
     def send_back(alias_id: str) -> Response:
         """Download anonymised DICOM from gateway and re-upload it as the restored file."""
         # Step 1: download anonymised bytes
         result = _proxy_stream(f"/studies/{alias_id}/anonymised")
-        if isinstance(result, tuple) and len(result) == 3:
-            body, status, _ = result
-            if isinstance(body, Response):
-                return body
-            if status != 200:
-                return Response(body, status=status)
-            dicom_bytes = body
-        else:
-            return result  # type: ignore[return-value]
+        if not isinstance(result, tuple):
+            return result
+        dicom_bytes, _ = result
 
         # Step 2: upload to restore endpoint
         url = config.GATEWAY_URL + f"/studies/{alias_id}/restore"
@@ -163,7 +162,10 @@ def create_app() -> Flask:
                 continue
             if not resp.ok:
                 return jsonify({"error": resp.text[:400]}), resp.status_code
-            return jsonify(resp.json()), resp.status_code
+            try:
+                return jsonify(resp.json()), resp.status_code
+            except ValueError:
+                return jsonify({"error": f"Restore response was not JSON: {resp.text[:200]}"}), 502
 
         return jsonify({"error": "Authentication failed"}), 401
 

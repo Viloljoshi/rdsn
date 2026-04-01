@@ -73,7 +73,12 @@ def _authenticate() -> str:
             f"Unexpected response from {url}: {response.status_code} {response.text[:200]}"
         )
 
-    data = response.json()
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise RuntimeError(
+            f"Gateway auth endpoint returned non-JSON response: {response.text[:200]}"
+        ) from exc
     token = data.get("access_token")
     if not token:
         raise RuntimeError(f"No access_token in gateway response: {data}")
