@@ -25,7 +25,9 @@ import redis
 from minio import Minio
 from prometheus_client import start_http_server
 
+from shared.event_publisher import publish_study_status
 from shared.logging import configure_logging
+from shared.queue_names import RESTORE_JOBS, RESTORE_JOBS_PROCESSING
 from shared.study_status import StudyStatus
 
 from .audit_client import AuditClient
@@ -105,7 +107,7 @@ def _update_restored(
 
 
 def _recover_orphaned_jobs(redis_client, db_factory, org_id: str) -> None:
-    processing = redis_client.lrange("restore_jobs_processing", 0, -1)
+    processing = redis_client.lrange(RESTORE_JOBS_PROCESSING, 0, -1)
     if not processing:
         return
 
@@ -126,15 +128,15 @@ def _recover_orphaned_jobs(redis_client, db_factory, org_id: str) -> None:
 
             if row is None:
                 logger.warning("Orphan: no DB row for alias_id=%s — re-queuing", alias_id)
-                redis_client.lpush("restore_jobs", raw_job)
-                redis_client.lrem("restore_jobs_processing", 1, raw_job)
+                redis_client.lpush(RESTORE_JOBS, raw_job)
+                redis_client.lrem(RESTORE_JOBS_PROCESSING, 1, raw_job)
             elif row[0] == StudyStatus.restored:
                 logger.info("Orphan: alias_id=%s already restored — removing from queue", alias_id)
-                redis_client.lrem("restore_jobs_processing", 1, raw_job)
+                redis_client.lrem(RESTORE_JOBS_PROCESSING, 1, raw_job)
             else:
                 logger.info("Orphan: alias_id=%s at status=%s — re-queuing", alias_id, row[0])
-                redis_client.lpush("restore_jobs", raw_job)
-                redis_client.lrem("restore_jobs_processing", 1, raw_job)
+                redis_client.lpush(RESTORE_JOBS, raw_job)
+                redis_client.lrem(RESTORE_JOBS_PROCESSING, 1, raw_job)
 
         except Exception:
             logger.exception("Orphan recovery failed for raw_job=%r", raw_job)
@@ -166,13 +168,27 @@ def _process_zip_restore(
 
     logger.info("Processing ZIP restore_job: org=%s alias_id=%s zip_s3_key=%s", org_id, alias_id, zip_s3_key)
 
+    # ── Look up study_instance_uid for event publishing ───────────────────────
+    try:
+        with contextlib.closing(db_factory()) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT study_instance_uid FROM studies WHERE org_id = %s AND alias_id = %s::uuid",
+                    (org_id, alias_id),
+                )
+                uid_row = cur.fetchone()
+        study_instance_uid_val = uid_row[0] if uid_row else None
+    except Exception:
+        logger.exception("Failed to look up study_instance_uid for alias_id=%s — will publish with None", alias_id)
+        study_instance_uid_val = None
+
     # ── Verify status is 'restoring' ─────────────────────────────────────────
     with contextlib.closing(db_factory()) as conn:
         is_restoring = _update_to_restoring(conn, org_id, alias_id)
 
     if not is_restoring:
         logger.info("alias_id=%s is not in 'restoring' state — skipping stale job", alias_id)
-        redis_client.lrem("restore_jobs_processing", 1, raw_job)
+        redis_client.lrem(RESTORE_JOBS_PROCESSING, 1, raw_job)
         return
 
     # ── Fetch sha256_original for logging ────────────────────────────────────
@@ -199,7 +215,7 @@ def _process_zip_restore(
             "status NOT advanced to 'restored'",
             alias_id,
         )
-        redis_client.lrem("restore_jobs_processing", 1, raw_job)
+        redis_client.lrem(RESTORE_JOBS_PROCESSING, 1, raw_job)
         return
 
     # ── Write each restored file to MinIO ────────────────────────────────────
@@ -235,6 +251,13 @@ def _process_zip_restore(
     with contextlib.closing(db_factory()) as conn:
         _update_restored(conn, org_id, alias_id, sha256_restored)
     logger.info("Study alias_id=%s restored (%d files)", alias_id, len(restored_files))
+    publish_study_status(
+        redis_client,
+        study_instance_uid=study_instance_uid_val,
+        alias_id=alias_id,
+        org_id=org_id,
+        status=StudyStatus.restored,
+    )
 
     # ── Record audit event ────────────────────────────────────────────────────
     audit_client.record(
@@ -247,7 +270,7 @@ def _process_zip_restore(
     )
 
     # ── Remove from processing queue ─────────────────────────────────────────
-    removed = redis_client.lrem("restore_jobs_processing", 1, raw_job)
+    removed = redis_client.lrem(RESTORE_JOBS_PROCESSING, 1, raw_job)
     if removed == 0:
         logger.warning("LREM found 0 matches for restore_job — may have been double-removed")
 
@@ -279,7 +302,7 @@ def _process_job(
             org_id,
             alias_id,
         )
-        redis_client.lrem("restore_jobs_processing", 1, raw_job)
+        redis_client.lrem(RESTORE_JOBS_PROCESSING, 1, raw_job)
     else:
         logger.error(
             "Unrecognised restore job payload — neither zip_s3_key nor s3_key found: "
@@ -287,7 +310,7 @@ def _process_job(
             org_id,
             alias_id,
         )
-        redis_client.lrem("restore_jobs_processing", 1, raw_job)
+        redis_client.lrem(RESTORE_JOBS_PROCESSING, 1, raw_job)
 
 
 # ── Main loop ─────────────────────────────────────────────────────────────────
@@ -306,8 +329,8 @@ def run_loop(
 
     while True:
         raw_job = redis_client.blmove(
-            "restore_jobs",
-            "restore_jobs_processing",
+            RESTORE_JOBS,
+            RESTORE_JOBS_PROCESSING,
             timeout=settings.blmove_timeout,
             src="LEFT",
             dest="RIGHT",
@@ -341,7 +364,7 @@ def main() -> None:
         secure=settings.minio_secure,
     )
 
-    redis_pool = redis.ConnectionPool.from_url(settings.redis_url, decode_responses=True)
+    redis_pool = redis.ConnectionPool.from_url(settings.redis_url, decode_responses=False)
     redis_client = redis.Redis(connection_pool=redis_pool)
 
     def db_factory():

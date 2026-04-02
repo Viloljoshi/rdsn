@@ -15,13 +15,14 @@ Usage (Gunicorn entry point):
     gunicorn app.main:app --bind 0.0.0.0:3002 --workers 1 --threads 4
 """
 
+import json
 import logging
 import os
 
 import requests
-from flask import Flask, Response, jsonify, make_response, request, send_from_directory
+from flask import Flask, Response, jsonify, make_response, request, send_from_directory, stream_with_context
 
-from . import auth, config, queue
+from . import auth, config, events as _events_mod, queue
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +32,9 @@ _STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 def create_app() -> Flask:
     app = Flask(__name__, static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = 600 * 1024 * 1024  # 600 MB
+
+    # Start Redis pub/sub subscriber (no-op if already running)
+    _events_mod.start_subscriber(config.REDIS_URL)
 
     # -------------------------------------------------------------------------
     # Frontend
@@ -53,7 +57,7 @@ def create_app() -> Flask:
         queued = 0
         for f in files:
             if f.filename:
-                queue.add_file(f.filename, f.read())
+                queue.add_study_file(f.filename, f.read())
                 queued += 1
 
         return jsonify({"queued": queued})
@@ -168,6 +172,42 @@ def create_app() -> Flask:
                 return jsonify({"error": f"Restore response was not JSON: {resp.text[:200]}"}), 502
 
         return jsonify({"error": "Authentication failed"}), 401
+
+    # -------------------------------------------------------------------------
+    # Server-Sent Events
+    # -------------------------------------------------------------------------
+
+    @app.route("/api/events")
+    def sse_stream() -> Response:
+        import queue as _queue_mod
+
+        def stream():
+            q = _queue_mod.Queue(maxsize=50)
+            with _events_mod._sse_lock:
+                _events_mod._sse_clients.append(q)
+            try:
+                while True:
+                    try:
+                        msg = q.get(timeout=15)
+                        data = json.loads(msg)
+                        event_type = data.get("type", "message")
+                        yield f"event: {event_type}\ndata: {msg}\n\n"
+                    except _queue_mod.Empty:
+                        yield ": keepalive\n\n"
+            except GeneratorExit:
+                pass
+            finally:
+                with _events_mod._sse_lock:
+                    try:
+                        _events_mod._sse_clients.remove(q)
+                    except ValueError:
+                        pass
+
+        return Response(
+            stream_with_context(stream()),
+            content_type="text/event-stream",
+            headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"},
+        )
 
     return app
 

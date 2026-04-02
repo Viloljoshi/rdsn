@@ -31,7 +31,7 @@ def client(app):
 
 def test_send_with_valid_file_returns_queued_count(client):
     """POST /api/send with one file returns {"queued": 1}."""
-    with patch("app.main.queue.add_file", return_value="some-id") as mock_add:
+    with patch("app.main.queue.add_study_file", return_value="some-id") as mock_add:
         resp = client.post(
             "/api/send",
             data={"file": (io.BytesIO(b"\x00" * 16), "study.dcm")},
@@ -52,7 +52,7 @@ def test_send_without_file_returns_400(client):
 
 def test_send_multiple_files_queues_all(client):
     """POST /api/send with multiple files queues each one."""
-    with patch("app.main.queue.add_file", return_value="id") as mock_add:
+    with patch("app.main.queue.add_study_file", return_value="id") as mock_add:
         resp = client.post(
             "/api/send",
             data={

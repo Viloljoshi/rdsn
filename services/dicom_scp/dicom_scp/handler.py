@@ -22,6 +22,7 @@ import uuid
 from collections.abc import Callable
 from collections import defaultdict
 
+from shared.event_publisher import publish_study_status
 from shared.queue_names import ANON_JOBS
 from shared.study_status import StudyStatus
 
@@ -165,13 +166,24 @@ def make_store_handler(
                             DO UPDATE SET
                                 files_received = studies.files_received + 1,
                                 last_file_received_at = now()
+                            RETURNING files_received
                             """,
                             (settings.org_id, study_uid, StudyStatus.receiving),
                         )
+                        upsert_row = cur.fetchone()
+                        is_first_file = upsert_row is not None and upsert_row[0] == 1
             logger.info(
                 "Upserted studies row (receiving): org=%s study=%s",
                 settings.org_id, study_uid,
             )
+            if is_first_file:
+                publish_study_status(
+                    redis_client,
+                    study_instance_uid=study_uid,
+                    alias_id=None,
+                    org_id=settings.org_id,
+                    status=StudyStatus.receiving,
+                )
         except Exception as exc:
             # File is safely written to MinIO — DB state can be reconciled later.
             # Do not return an error to the PACS sender; do not register in the
@@ -232,6 +244,13 @@ def _enqueue_studies(study_uids, redis_client, db_factory: Callable, org_id: str
                 )
                 continue
 
+            publish_study_status(
+                redis_client,
+                study_instance_uid=study_uid,
+                alias_id=None,
+                org_id=org_id,
+                status=StudyStatus.received,
+            )
             job_payload = json.dumps({"org_id": org_id, "study_uid": study_uid})
             redis_client.rpush(ANON_JOBS, job_payload)
             logger.info("Enqueued anon_job for study %s", study_uid)

@@ -36,6 +36,7 @@ import pydicom
 from pynetdicom import AE
 from pynetdicom.sop_class import Verification
 
+from shared.event_publisher import publish_study_status
 from shared.queue_names import DELIVER_JOBS, DELIVER_JOBS_PROCESSING
 from shared.study_status import StudyStatus
 
@@ -113,6 +114,7 @@ def _process_deliver_job(
     job = json.loads(raw_job)
     org_id = job["org_id"]
     alias_id = job["alias_id"]
+    study_instance_uid = job.get("study_instance_uid")
     destination_ae = job["destination_ae"]
     destination_host = job["destination_host"]
     destination_port = int(job["destination_port"])
@@ -221,7 +223,13 @@ def _process_deliver_job(
             logger.debug("C-STORE success: %s", object_name)
 
     finally:
-        assoc.release()
+        try:
+            assoc.release()
+        except Exception:
+            logger.exception(
+                "Deliver job: assoc.release() raised — "
+                "continuing with status update and LREM"
+            )
 
     # ── Advance status or log failure ─────────────────────────────────────────
     if success:
@@ -229,6 +237,13 @@ def _process_deliver_job(
         if updated:
             logger.info(
                 "Deliver job complete: alias_id=%s → status=delivered", alias_id
+            )
+            publish_study_status(
+                redis_client,
+                study_instance_uid=study_instance_uid,
+                alias_id=alias_id,
+                org_id=org_id,
+                status=StudyStatus.delivered,
             )
         else:
             logger.warning(

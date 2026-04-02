@@ -31,6 +31,7 @@ from minio import Minio
 from prometheus_client import start_http_server
 from pydicom.uid import generate_uid
 
+from shared.event_publisher import publish_study_status
 from shared.logging import configure_logging
 from shared.queue_names import ANON_JOBS, ANON_JOBS_PROCESSING
 from shared.study_status import StudyStatus
@@ -270,6 +271,14 @@ def _process_job(
         redis_client.lrem(ANON_JOBS_PROCESSING, 1, raw_job)
         return
 
+    publish_study_status(
+        redis_client,
+        study_instance_uid=study_uid,
+        alias_id=None,
+        org_id=org_id,
+        status=StudyStatus.anonymising,
+    )
+
     # ── Generate study-level aliases (once, shared by all files) ─────────────
     alias_id = str(uuid.uuid4())
     alias_study_uid = generate_uid()
@@ -291,6 +300,13 @@ def _process_job(
                 conn, org_id, study_uid, alias_id, alias_study_uid,
                 sha256_original, sha256_anonymised,
             )
+        publish_study_status(
+            redis_client,
+            study_instance_uid=study_uid,
+            alias_id=alias_id,
+            org_id=org_id,
+            status=StudyStatus.anonymised,
+        )
         redis_client.lrem(ANON_JOBS_PROCESSING, 1, raw_job)
         return
 
@@ -378,6 +394,13 @@ def _process_job(
             sha256_original, sha256_anonymised,
         )
     logger.info("Study %s anonymised → alias_id=%s", study_uid, alias_id)
+    publish_study_status(
+        redis_client,
+        study_instance_uid=study_uid,
+        alias_id=alias_id,
+        org_id=org_id,
+        status=StudyStatus.anonymised,
+    )
 
     # ── Remove from processing queue ─────────────────────────────────────────
     # Use the original raw_job bytes — never re-serialise (JSON key order may differ).

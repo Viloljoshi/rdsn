@@ -1,160 +1,321 @@
-"""Send queue — background thread that drains a deque of DICOM files via C-STORE.
-
-Each file added via ``add_file()`` is queued as a dict and sent sequentially
-(one active C-STORE association at a time) by a daemon thread started at import
-time. Status transitions: queued → sending → done | failed.
-
-The last MAX_HISTORY completed items are retained for display. Queued and
-sending items are always retained.
+"""Send queue — groups uploaded DICOM files by StudyInstanceUID and sends each
+study in a single C-STORE association via a background worker thread.
 
 Usage::
 
-    item_id = add_file("study.dcm", raw_bytes)
-    items = get_status()   # [{"id": ..., "filename": ..., "status": ..., "error": ...}]
+    study_uid = add_study_file("scan.dcm", raw_bytes)
+    items = get_status()   # newest first, without raw bytes
+
+Status lifecycle: queued → sending → done | failed
+
+The last MAX_HISTORY completed study entries are retained for display.
+Queued and sending entries are always retained.
 """
 
 import io
 import logging
 import threading
 import time
-import uuid
 from collections import deque
 
 import pydicom
 from pynetdicom import AE
-from pynetdicom.sop_class import CTImageStorage, MRImageStorage, SecondaryCaptureImageStorage
 
 from . import config
+
+# events module is added in Unit 3.  Import defensively so the queue works
+# even if the module is absent (e.g. during unit tests that don't mock it).
+try:
+    from . import events as _events_module
+except ImportError:  # pragma: no cover
+    _events_module = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 
 MAX_HISTORY = 50
 
-# Deque of pending items (not yet picked up by the worker thread).
-_pending: deque[dict] = deque()
-# All items ever added, in insertion order — used for status display.
-_all_items: list[dict] = []
-_lock = threading.Lock()
-
-# Broad list of storage SOP classes accepted by the SCP.
-_STORAGE_CLASSES = [
-    CTImageStorage,
-    MRImageStorage,
-    SecondaryCaptureImageStorage,
-    "1.2.840.10008.5.1.4.1.1.6.1",  # US Image Storage
-    "1.2.840.10008.5.1.4.1.1.128",  # PET Image Storage
-    "1.2.840.10008.5.1.4.1.1.481.1",# RT Image Storage
+# Transfer syntaxes offered to the remote SCP — covers uncompressed and common
+# compressed formats (mirrors deliver.py).
+_TRANSFER_SYNTAXES = [
+    "1.2.840.10008.1.2",        # Implicit VR Little Endian
+    "1.2.840.10008.1.2.1",      # Explicit VR Little Endian
+    "1.2.840.10008.1.2.2",      # Explicit VR Big Endian (retired but still seen)
+    "1.2.840.10008.1.2.4.50",   # JPEG Baseline (Process 1)
+    "1.2.840.10008.1.2.4.51",   # JPEG Extended (Process 2 & 4)
+    "1.2.840.10008.1.2.4.70",   # JPEG Lossless (Process 14)
+    "1.2.840.10008.1.2.4.80",   # JPEG-LS Lossless
+    "1.2.840.10008.1.2.4.81",   # JPEG-LS Near-Lossless
+    "1.2.840.10008.1.2.4.90",   # JPEG 2000 Lossless Only
+    "1.2.840.10008.1.2.4.91",   # JPEG 2000
+    "1.2.840.10008.1.2.5",      # RLE Lossless
 ]
 
-
-def add_file(filename: str, data: bytes) -> str:
-    """Add a DICOM file to the send queue. Returns the item's unique ID."""
-    item_id = str(uuid.uuid4())
-    item = {"id": item_id, "filename": filename, "data": data, "status": "queued", "error": None}
-    with _lock:
-        _pending.append(item)
-        _all_items.append(item)
-        _trim_history()
-    return item_id
+# Insertion-ordered map: study_uid → study entry dict.
+# Each entry: {study_uid, display_name, files, status, error, files_total, files_sent}
+_studies: dict[str, dict] = {}
+# UIDs of studies that are waiting to be picked up by the worker.
+_pending_studies: deque[str] = deque()
+_lock = threading.Lock()
 
 
-def get_status() -> list[dict]:
-    """Return a snapshot of all tracked items, newest first, without raw data."""
-    with _lock:
-        return [
-            {
-                "id": item["id"],
-                "filename": item["filename"],
-                "status": item["status"],
-                "error": item["error"],
-            }
-            for item in reversed(_all_items)
-        ]
+# ---------------------------------------------------------------------------
+# Internal helpers
+# ---------------------------------------------------------------------------
+
+def _broadcast(payload: dict) -> None:
+    """Fire-and-forget broadcast; never raises."""
+    try:
+        # Prefer the module injected at import time; tests may swap _events_module.
+        mod = _events_module
+        if mod is not None and hasattr(mod, "broadcast"):
+            mod.broadcast(payload)
+    except Exception:  # pragma: no cover
+        logger.debug("events.broadcast() failed — ignoring", exc_info=True)
+
+
+def _study_snapshot(entry: dict) -> dict:
+    """Return a copy of a study entry without the raw ``files`` bytes."""
+    return {k: v for k, v in entry.items() if k != "files"}
 
 
 def _trim_history() -> None:
-    """Keep only the last MAX_HISTORY completed items; always keep active ones.
+    """Drop oldest completed study entries beyond MAX_HISTORY.
 
-    Must be called with _lock held.
+    Must be called with ``_lock`` held.
     """
-    completed = [i for i in _all_items if i["status"] in ("done", "failed")]
-    excess = len(completed) - MAX_HISTORY
+    completed_uids = [
+        uid for uid, e in _studies.items() if e["status"] in ("done", "failed")
+    ]
+    excess = len(completed_uids) - MAX_HISTORY
     if excess > 0:
-        to_remove = set(id(c) for c in completed[:excess])
-        _all_items[:] = [i for i in _all_items if id(i) not in to_remove]
+        for uid in completed_uids[:excess]:
+            del _studies[uid]
 
 
-def _send_dicom(item: dict) -> None:
-    """Send a single DICOM file via C-STORE. Updates item status in place."""
+# ---------------------------------------------------------------------------
+# Public API
+# ---------------------------------------------------------------------------
+
+def add_study_file(filename: str, data: bytes) -> str:
+    """Queue ``data`` for C-STORE, grouped by StudyInstanceUID.
+
+    Returns the ``study_uid`` under which the file was registered.
+    """
+    # ── Parse DICOM and extract study UID ────────────────────────────────────
+    study_uid: str
+    display_name: str
     try:
-        dataset = pydicom.dcmread(io.BytesIO(item["data"]))
-    except Exception as exc:
-        item["status"] = "failed"
-        item["error"] = f"Cannot parse DICOM: {exc}"
-        logger.warning("Failed to parse DICOM %s: %s", item["filename"], exc)
-        return
+        ds = pydicom.dcmread(io.BytesIO(data), stop_before_pixels=True)
+        raw_uid = getattr(ds, "StudyInstanceUID", None)
+        study_uid = str(raw_uid) if raw_uid else f"file:{filename}"
+        pn = getattr(ds, "PatientName", None)
+        if pn:
+            display_name = str(pn)
+        else:
+            display_name = study_uid[-12:] if len(study_uid) > 12 else study_uid
+    except Exception:
+        study_uid = f"file:{filename}"
+        display_name = filename
 
+    with _lock:
+        if study_uid in _studies:
+            entry = _studies[study_uid]
+            if entry["status"] in ("queued", "sending"):
+                # Late-arriving file for an active study — append without re-queueing.
+                entry["files"].append(data)
+                entry["files_total"] += 1
+                _broadcast({
+                    "type": "queue_update",
+                    "study_uid": study_uid,
+                    "status": entry["status"],
+                    "files_total": entry["files_total"],
+                    "files_sent": entry["files_sent"],
+                })
+                return study_uid
+            # Study already completed (done/failed) — treat as a fresh submission.
+
+        entry = {
+            "study_uid": study_uid,
+            "display_name": display_name,
+            "files": [data],
+            "status": "queued",
+            "error": None,
+            "files_total": 1,
+            "files_sent": 0,
+        }
+        _studies[study_uid] = entry
+        _pending_studies.append(study_uid)
+        _trim_history()
+
+    _broadcast({
+        "type": "queue_update",
+        "study_uid": study_uid,
+        "status": "queued",
+        "files_total": 1,
+        "files_sent": 0,
+    })
+    return study_uid
+
+
+def get_status() -> list[dict]:
+    """Return all tracked study entries, newest first, without raw bytes."""
+    with _lock:
+        return [_study_snapshot(e) for e in reversed(list(_studies.values()))]
+
+
+def get_study_status(study_uid: str) -> dict | None:
+    """Return a copy of the study entry (without raw bytes), or None."""
+    with _lock:
+        entry = _studies.get(study_uid)
+        if entry is None:
+            return None
+        return _study_snapshot(entry)
+
+
+# ---------------------------------------------------------------------------
+# Worker
+# ---------------------------------------------------------------------------
+
+def _worker() -> None:
+    """Drain _pending_studies one study at a time, each in one association."""
+    while True:
+        study_uid: str | None = None
+        with _lock:
+            if _pending_studies:
+                study_uid = _pending_studies.popleft()
+
+        if study_uid is None:
+            time.sleep(0.5)
+            continue
+
+        _send_study(study_uid)
+
+
+def _send_study(study_uid: str) -> None:
+    """Send all files for *study_uid* in a single C-STORE association."""
+    # ── Mark as sending ───────────────────────────────────────────────────────
+    with _lock:
+        entry = _studies.get(study_uid)
+        if entry is None:
+            logger.warning("Worker: study_uid %s vanished from _studies", study_uid)
+            return
+        entry["status"] = "sending"
+        # Snapshot the file list at this moment.  New files arriving after this
+        # point will be picked up on the *next* time this study is dequeued
+        # (if status reverts to queued on re-submission after done/failed).
+        files_snapshot = list(entry["files"])
+
+    _broadcast({
+        "type": "queue_update",
+        "study_uid": study_uid,
+        "status": "sending",
+        "files_total": entry["files_total"],
+        "files_sent": entry["files_sent"],
+    })
+
+    # ── Build AE — add presentation contexts for every file in the batch ─────
     ae = AE(ae_title="PACS_SIM")
-    # Request all common storage presentation contexts.
-    for sop_class in _STORAGE_CLASSES:
-        ae.add_requested_context(sop_class)
-    # Also request the SOP class from the file itself.
-    sop_uid = getattr(dataset, "SOPClassUID", None)
-    if sop_uid:
-        ae.add_requested_context(str(sop_uid))
+    for raw in files_snapshot:
+        try:
+            ds = pydicom.dcmread(io.BytesIO(raw), stop_before_pixels=True)
+        except Exception:
+            continue
+        sop_uid = getattr(ds, "SOPClassUID", None)
+        if sop_uid:
+            ae.add_requested_context(str(sop_uid), _TRANSFER_SYNTAXES)
+            file_ts = getattr(getattr(ds, "file_meta", None), "TransferSyntaxUID", None)
+            if file_ts and str(file_ts) not in _TRANSFER_SYNTAXES:
+                ae.add_requested_context(str(sop_uid), [str(file_ts)])
 
+    # ── Open one association for the whole study ──────────────────────────────
     assoc = ae.associate(
         config.DICOM_SCP_HOST,
         config.DICOM_SCP_PORT,
         ae_title=config.DICOM_AE_TITLE,
     )
+
     if not assoc.is_established:
-        item["status"] = "failed"
-        item["error"] = (
+        _set_study_failed(
+            study_uid,
             f"Could not connect to {config.DICOM_SCP_HOST}:{config.DICOM_SCP_PORT} "
-            f"(AE title: {config.DICOM_AE_TITLE})"
+            f"(AE title: {config.DICOM_AE_TITLE})",
         )
-        logger.warning("C-STORE association failed for %s", item["filename"])
         return
 
+    success = True
+    error_msg: str | None = None
+
     try:
-        status = assoc.send_c_store(dataset)
-        if status and status.Status == 0x0000:
-            item["status"] = "done"
-            logger.info("C-STORE success: %s", item["filename"])
-        else:
-            code = status.Status if status else "no status"
-            item["status"] = "failed"
-            item["error"] = f"C-STORE returned status 0x{code:04X}" if isinstance(code, int) else str(code)
-            logger.warning("C-STORE non-success for %s: %s", item["filename"], item["error"])
-    except Exception as exc:
-        item["status"] = "failed"
-        item["error"] = str(exc)
-        logger.exception("C-STORE error for %s", item["filename"])
+        for idx, raw in enumerate(files_snapshot):
+            try:
+                ds = pydicom.dcmread(io.BytesIO(raw))
+            except Exception as exc:
+                success = False
+                error_msg = f"Cannot parse DICOM file {idx + 1}: {exc}"
+                logger.warning("Worker: %s — %s", study_uid, error_msg)
+                break
+
+            status = assoc.send_c_store(ds)
+            if status is None or (hasattr(status, "Status") and status.Status != 0x0000):
+                code = getattr(status, "Status", None)
+                error_msg = (
+                    f"C-STORE returned status 0x{code:04X}" if isinstance(code, int)
+                    else "C-STORE returned no status (connection lost)"
+                )
+                success = False
+                logger.warning("Worker: C-STORE non-success for %s: %s", study_uid, error_msg)
+                break
+
+            with _lock:
+                _studies[study_uid]["files_sent"] += 1
+
+            logger.debug("Worker: sent file %d/%d for study %s", idx + 1, len(files_snapshot), study_uid)
     finally:
-        assoc.release()
-
-
-def _worker() -> None:
-    """Drain the pending queue one item at a time."""
-    while True:
-        item = None
-        with _lock:
-            if _pending:
-                item = _pending.popleft()
-                item["status"] = "sending"
-
-        if item is None:
-            time.sleep(0.5)
-            continue
-
-        logger.debug("Sending %s", item["filename"])
         try:
-            _send_dicom(item)
+            assoc.release()
         except Exception:
-            item["status"] = "failed"
-            item["error"] = "Unexpected worker error — see logs"
-            logger.exception("Unexpected error sending %s", item["filename"])
+            logger.exception("Worker: assoc.release() raised for study %s — continuing", study_uid)
+
+    # ── Final status ──────────────────────────────────────────────────────────
+    if success:
+        with _lock:
+            entry = _studies[study_uid]
+            entry["status"] = "done"
+            files_total = entry["files_total"]
+            files_sent = entry["files_sent"]
+        _broadcast({
+            "type": "queue_update",
+            "study_uid": study_uid,
+            "status": "done",
+            "files_total": files_total,
+            "files_sent": files_sent,
+        })
+        logger.info("Worker: study %s sent successfully (%d file(s))", study_uid, len(files_snapshot))
+    else:
+        _set_study_failed(study_uid, error_msg or "Unknown error")
+
+    with _lock:
+        _trim_history()
+
+
+def _set_study_failed(study_uid: str, error: str) -> None:
+    """Mark study as failed and broadcast."""
+    with _lock:
+        entry = _studies.get(study_uid)
+        if entry is None:
+            return
+        entry["status"] = "failed"
+        entry["error"] = error
+        files_total = entry["files_total"]
+        files_sent = entry["files_sent"]
+    logger.warning("Worker: study %s FAILED — %s", study_uid, error)
+    _broadcast({
+        "type": "queue_update",
+        "study_uid": study_uid,
+        "status": "failed",
+        "files_total": files_total,
+        "files_sent": files_sent,
+    })
 
 
 # Start the background worker thread once at module import.

@@ -23,7 +23,8 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Query, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 from minio import Minio
 from minio.error import S3Error
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from shared.event_publisher import publish_study_status
 from shared.queue_names import DELIVER_JOBS, RESTORE_JOBS
 from shared.study_status import StudyStatus
 from stream_zip import ZIP_64, stream_zip
@@ -163,7 +164,13 @@ async def get_study(
     }
 
 
-async def _mark_delivered(pool: asyncpg.Pool, org_id: str, alias_id: str) -> None:
+async def _mark_delivered(
+    pool: asyncpg.Pool,
+    org_id: str,
+    alias_id: str,
+    rdb,
+    study_instance_uid: str | None,
+) -> None:
     """Background task: advance status to 'delivered' after a successful download.
 
     Uses a conditional UPDATE (WHERE status = 'anonymised') so repeated downloads
@@ -182,6 +189,13 @@ async def _mark_delivered(pool: asyncpg.Pool, org_id: str, alias_id: str) -> Non
                 alias_id,
                 StudyStatus.anonymised,
             )
+        publish_study_status(
+            rdb,
+            study_instance_uid=study_instance_uid,
+            alias_id=alias_id,
+            org_id=org_id,
+            status=StudyStatus.delivered,
+        )
     except Exception:
         logger.exception(
             "Failed to mark study delivered: org=%s alias_id=%s", org_id, alias_id
@@ -195,6 +209,7 @@ async def download_anonymised(
     user: dict = Depends(get_current_user),
     pool: asyncpg.Pool = Depends(db.get_pool),
     minio: Minio = Depends(minio_client.get_client),
+    rdb: redis.Redis = Depends(redis_client.get_client),
 ):
     """Stream all anonymised DICOM files as a ZIP archive.
 
@@ -212,7 +227,7 @@ async def download_anonymised(
 
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
-            "SELECT alias_id FROM studies WHERE org_id = $1 AND alias_id = $2::uuid",
+            "SELECT alias_id, study_instance_uid FROM studies WHERE org_id = $1 AND alias_id = $2::uuid",
             org_id,
             alias_id,
         )
@@ -223,8 +238,10 @@ async def download_anonymised(
             content=_err("study_not_found", "Study not found"),
         )
 
+    study_instance_uid = row["study_instance_uid"]
+
     prefix = f"{org_id}/{alias_id}/"
-    objects = list(minio.list_objects("anonymised", prefix=prefix))
+    objects = list(minio.list_objects("anonymised", prefix=prefix, recursive=True))
 
     if not objects:
         return JSONResponse(
@@ -246,7 +263,7 @@ async def download_anonymised(
                 _minio_chunks_generator(minio, "anonymised", key),
             )
 
-    background_tasks.add_task(_mark_delivered, pool, org_id, alias_id)
+    background_tasks.add_task(_mark_delivered, pool, org_id, alias_id, rdb, study_instance_uid)
 
     return StreamingResponse(
         stream_zip(_members()),
@@ -259,9 +276,9 @@ async def download_anonymised(
 
 
 class DeliverRequest(BaseModel):
-    destination_ae: str
+    destination_ae: str = Field(..., max_length=16)
     destination_host: str
-    destination_port: int
+    destination_port: int = Field(..., ge=1, le=65535)
 
 
 @router.post("/{alias_id}/deliver")
@@ -287,7 +304,7 @@ async def deliver_study(
 
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
-            "SELECT alias_id, status FROM studies WHERE org_id = $1 AND alias_id = $2::uuid",
+            "SELECT alias_id, status, study_instance_uid FROM studies WHERE org_id = $1 AND alias_id = $2::uuid",
             org_id,
             alias_id,
         )
@@ -312,13 +329,14 @@ async def deliver_study(
         {
             "org_id": org_id,
             "alias_id": alias_id,
+            "study_instance_uid": row["study_instance_uid"],
             "destination_ae": body.destination_ae,
             "destination_host": body.destination_host,
             "destination_port": body.destination_port,
             "actor": actor,
         }
     )
-    rdb.lpush(DELIVER_JOBS, job)
+    rdb.rpush(DELIVER_JOBS, job)
     logger.info("Enqueued deliver_job: org=%s alias_id=%s", org_id, alias_id)
 
     return JSONResponse(
@@ -363,7 +381,7 @@ async def upload_restore(
 
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
-            "SELECT alias_id, status FROM studies WHERE org_id = $1 AND alias_id = $2::uuid",
+            "SELECT alias_id, status, study_instance_uid FROM studies WHERE org_id = $1 AND alias_id = $2::uuid",
             org_id,
             alias_id,
         )
@@ -393,8 +411,19 @@ async def upload_restore(
 
     s3_key = f"processed/{org_id}/{alias_id}/restore.zip"
 
-    # Advance status to 'restoring' BEFORE writing to MinIO so that a DB failure
-    # never leaves an orphaned file with no corresponding DB record.
+    # Write to MinIO BEFORE advancing DB status. If MinIO fails the DB is
+    # untouched and the caller can retry. A stale orphaned ZIP (upload succeeded
+    # but DB update then failed) is self-healing: the next upload overwrites it.
+    minio.put_object(
+        "processed",
+        s3_key,
+        file.file,
+        length=size,
+        content_type="application/zip",
+    )
+    logger.info("Uploaded restore ZIP: %s/%s (%d bytes)", "processed", s3_key, size)
+
+    # Advance status to 'restoring' now that the ZIP is safely in storage.
     async with pool.acquire() as conn:
         rowcount_str = await conn.execute(
             """
@@ -417,14 +446,13 @@ async def upload_restore(
             content=_err("status_changed", "Study status changed — please retry"),
         )
 
-    minio.put_object(
-        "processed",
-        s3_key,
-        file.file,
-        length=size,
-        content_type="application/zip",
+    publish_study_status(
+        rdb,
+        study_instance_uid=row["study_instance_uid"],
+        alias_id=alias_id,
+        org_id=org_id,
+        status=StudyStatus.restoring,
     )
-    logger.info("Uploaded restore ZIP: %s/%s (%d bytes)", "processed", s3_key, size)
 
     job = json.dumps(
         {
@@ -434,7 +462,7 @@ async def upload_restore(
             "actor": actor,
         }
     )
-    rdb.lpush(RESTORE_JOBS, job)
+    rdb.rpush(RESTORE_JOBS, job)
     logger.info("Enqueued restore_job: org=%s alias_id=%s", org_id, alias_id)
 
     return JSONResponse(

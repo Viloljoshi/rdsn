@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PACS Simulator — DICOM Demo Client</title>
+  <title>PACS Simulator — RadiantShield</title>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -295,7 +295,7 @@ async function sendFiles(files) {
   }
 }
 
-// ── Queue polling ────────────────────────────────────────────────────────────
+// ── Queue rendering ──────────────────────────────────────────────────────────
 function renderQueue(items) {
   const el = document.getElementById('queue-list');
   if (!items.length) {
@@ -305,23 +305,25 @@ function renderQueue(items) {
   el.innerHTML = items.map(item => {
     const badge = `<span class="badge badge-${item.status}"><span class="badge-dot"></span>${item.status}</span>`;
     const err = item.error ? `<div class="error-text" title="${escHtml(item.error)}">⚠ ${escHtml(item.error.substring(0,60))}</div>` : '';
-    return `<div class="queue-item">
+    return `<div class="queue-item" data-study-uid="${escHtml(item.study_uid || '')}">
       <div class="filename">${escHtml(item.filename)}${err}</div>
       ${badge}
     </div>`;
   }).join('');
 }
 
-setInterval(async () => {
+async function loadQueue() {
   try {
     const r = await fetch('/api/queue');
     if (r.ok) renderQueue(await r.json());
   } catch (_) {}
-}, 3000);
+}
 
-// ── Studies polling ──────────────────────────────────────────────────────────
+// ── Studies rendering ────────────────────────────────────────────────────────
 // Track in-flight restore requests to show spinner state.
 const restoreInFlight = new Set();
+// Track pending restore confirmations (waiting for 'restored' SSE event).
+const _pendingRestores = new Set();
 
 function statusBadge(status) {
   const s = (status || 'unknown').toLowerCase();
@@ -352,11 +354,12 @@ function renderStudies(data) {
 
     if (status === 'anonymised' || status === 'delivered') {
       const inFlight = restoreInFlight.has(s.alias_id);
+      const isPending = _pendingRestores.has(s.alias_id);
       const sendBackBtn = `<button
         class="btn btn-indigo"
         onclick="sendBack('${s.alias_id}', this)"
-        ${inFlight ? 'disabled' : ''}>
-        ${inFlight ? '<span class="spinner"></span> Sending…' : 'Send Back →'}
+        ${inFlight || isPending ? 'disabled' : ''}>
+        ${inFlight ? '<span class="spinner"></span> Sending…' : isPending ? 'restoring…' : 'Send Back →'}
       </button>`;
       const dlBtn = `<a class="btn btn-slate" href="/api/studies/${s.alias_id}/anonymised" download>
         ↓ Anonymised
@@ -368,9 +371,9 @@ function renderStudies(data) {
       </a>`;
     }
 
-    return `<tr>
+    return `<tr data-alias-id="${escHtml(s.alias_id || '')}">
       <td class="alias" title="${escHtml(s.alias_id || '')}">${escHtml(alias)}…</td>
-      <td>${statusBadge(status)}</td>
+      <td class="study-status-cell">${statusBadge(status)}</td>
       <td class="ts">${escHtml(ts)}</td>
       <td><div class="actions">${actions}</div></td>
     </tr>`;
@@ -387,26 +390,22 @@ function renderStudies(data) {
   </table>`;
 }
 
-setInterval(async () => {
+async function loadStudies() {
   try {
     const r = await fetch('/api/studies');
     if (r.ok) renderStudies(await r.json());
   } catch (_) {}
-}, 4000);
+}
 
 // Initial load
-(async () => {
-  try {
-    const r = await fetch('/api/studies');
-    if (r.ok) renderStudies(await r.json());
-  } catch (_) {}
-})();
+loadStudies();
+loadQueue();
 
 // ── Send Back action ─────────────────────────────────────────────────────────
 async function sendBack(aliasId, btn) {
-  if (restoreInFlight.has(aliasId)) return;
+  if (restoreInFlight.has(aliasId) || _pendingRestores.has(aliasId)) return;
   restoreInFlight.add(aliasId);
-  // Immediately show spinner by re-rendering (next poll will also show it).
+  // Immediately show spinner.
   btn.disabled = true;
   btn.innerHTML = '<span class="spinner"></span> Sending…';
 
@@ -415,14 +414,89 @@ async function sendBack(aliasId, btn) {
     if (!r.ok) {
       const body = await r.json().catch(() => ({ error: r.statusText }));
       alert(`Send Back failed: ${body.error || r.statusText}`);
+      restoreInFlight.delete(aliasId);
+      btn.disabled = false;
+      btn.innerHTML = 'Send Back →';
+      return;
     }
-    // Optimistically update the badge for this study (next poll will confirm).
+    // Move to pending: disable button and show "restoring…" until SSE confirms.
+    restoreInFlight.delete(aliasId);
+    _pendingRestores.add(aliasId);
+    btn.innerHTML = 'restoring…';
   } catch (err) {
     alert(`Send Back error: ${err}`);
-  } finally {
     restoreInFlight.delete(aliasId);
+    btn.disabled = false;
+    btn.innerHTML = 'Send Back →';
   }
 }
+
+// ── Real-time SSE updates ─────────────────────────────────────────────────────
+function handleStudyStatusEvent(evt) {
+  // If alias_id is absent, we can't match a row — refresh the full list.
+  if (!evt.alias_id) {
+    loadStudies();
+    return;
+  }
+
+  const row = document.querySelector(`tr[data-alias-id="${CSS.escape(evt.alias_id)}"]`);
+  if (!row) {
+    // Study not in DOM yet — reload the full list.
+    loadStudies();
+    return;
+  }
+
+  const status = (evt.status || 'unknown').toLowerCase();
+
+  // Update status badge.
+  const statusCell = row.querySelector('.study-status-cell');
+  if (statusCell) statusCell.innerHTML = statusBadge(status);
+
+  // Handle restore confirmation (R11).
+  if (status === 'restored' && _pendingRestores.has(evt.alias_id)) {
+    _pendingRestores.delete(evt.alias_id);
+    // Re-render the actions cell: show download link only.
+    const actionsDiv = row.querySelector('.actions');
+    if (actionsDiv) {
+      actionsDiv.innerHTML = `<a class="btn btn-purple" href="/api/studies/${escHtml(evt.alias_id)}/anonymised" download>
+        ↓ Anonymised
+      </a>`;
+    }
+  }
+}
+
+function handleQueueUpdateEvent(evt) {
+  const uid = evt.study_uid || '';
+  const row = uid ? document.querySelector(`.queue-item[data-study-uid="${CSS.escape(uid)}"]`) : null;
+
+  if (!row) {
+    // Item not in DOM yet — reload the full queue.
+    loadQueue();
+    return;
+  }
+
+  const status = (evt.status || 'unknown').toLowerCase();
+  // Replace badge element inside the row.
+  const existingBadge = row.querySelector('.badge');
+  if (existingBadge) {
+    existingBadge.outerHTML = `<span class="badge badge-${status}"><span class="badge-dot"></span>${status}</span>`;
+  }
+}
+
+const evtSource = new EventSource('/api/events');
+
+evtSource.addEventListener('study_status', (e) => {
+  const evt = JSON.parse(e.data);
+  handleStudyStatusEvent(evt);
+});
+
+evtSource.addEventListener('queue_update', (e) => {
+  const evt = JSON.parse(e.data);
+  handleQueueUpdateEvent(evt);
+});
+
+// EventSource reconnects automatically per spec — no manual retry logic needed.
+evtSource.onerror = () => console.warn('SSE connection error — reconnecting...');
 
 // ── Utility ──────────────────────────────────────────────────────────────────
 function escHtml(s) {

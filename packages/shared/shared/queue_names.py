@@ -12,3 +12,5 @@ RESTORE_JOBS_PROCESSING = "restore_jobs_processing"
 
 DELIVER_JOBS = "deliver_jobs"
 DELIVER_JOBS_PROCESSING = "deliver_jobs_processing"
+
+STUDY_STATUS_CHANGED = "study_status_changed"
