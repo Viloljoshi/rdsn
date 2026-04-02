@@ -33,3 +33,7 @@ class GatewaySettings(BaseAppSettings):
 
     # Internal URL of the audit log service.
     audit_log_url: str = "http://audit-log:8005"
+
+    # PACS Simulator webhook URL — seeds platform_settings on first start.
+    # Leave empty to disable webhook delivery (non-demo environments).
+    pacs_webhook_url: str = ""

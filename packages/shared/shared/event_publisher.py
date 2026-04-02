@@ -25,6 +25,7 @@ def publish_study_status(
     alias_id: Optional[str],
     org_id: str,
     status: str,
+    webhook_url: Optional[str] = None,
 ) -> None:
     """POST a study status change event to the configured PACS_WEBHOOK_URL.
 
@@ -32,22 +33,26 @@ def publish_study_status(
     exception is logged at ERROR level and the function returns normally so
     that the caller's control flow is never interrupted.
 
-    If ``PACS_WEBHOOK_URL`` is unset or empty the function returns immediately
-    without making any network call.
+    If neither ``webhook_url`` nor ``PACS_WEBHOOK_URL`` env var is set/non-empty
+    the function returns immediately without making any network call.
 
     Args:
         study_instance_uid: DICOM Study Instance UID, or None.
         alias_id: Anonymised alias UUID, or None.
         org_id: Organisation identifier.
         status: Current study status string (e.g. ``"anonymised"``).
+        webhook_url: Explicit webhook target URL. If provided, overrides the
+            ``PACS_WEBHOOK_URL`` environment variable. Callers that manage their
+            own dynamic config (e.g. the gateway) should pass it here.
     """
-    url = os.environ.get("PACS_WEBHOOK_URL", "")
+    url = webhook_url or os.environ.get("PACS_WEBHOOK_URL", "")
     if not url:
         return
 
     try:
         payload = json.dumps(
             {
+                "type": "study_status",
                 "study_instance_uid": study_instance_uid,
                 "alias_id": alias_id,
                 "org_id": org_id,

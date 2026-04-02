@@ -31,6 +31,7 @@ def test_happy_path_posts_to_configured_url(monkeypatch):
     args, kwargs = mock_req_cls.call_args
     assert args[0] == "http://pacs-simulator:3002/api/webhook"
     body = json.loads(kwargs["data"])
+    assert body["type"] == "study_status"
     assert body["study_instance_uid"] == "1.2.3"
     assert body["alias_id"] == "uuid"
     assert body["org_id"] == "org"
@@ -136,6 +137,62 @@ def test_urlopen_exception_is_logged(monkeypatch):
         mock_logger.error.assert_called_once()
         _, kwargs = mock_logger.error.call_args
         assert kwargs.get("exc_info") is True
+
+
+def test_payload_includes_type_field(monkeypatch):
+    """Scenario 5: payload always contains type='study_status' for SSE routing."""
+    monkeypatch.setenv("PACS_WEBHOOK_URL", "http://pacs-simulator:3002/api/webhook")
+
+    with patch("shared.event_publisher.urllib.request.urlopen"), \
+         patch("shared.event_publisher.urllib.request.Request") as mock_req_cls:
+        mock_req_cls.return_value = MagicMock()
+        publish_study_status(
+            study_instance_uid="1.2.3",
+            alias_id="uuid",
+            org_id="org",
+            status="delivered",
+        )
+
+    body = json.loads(mock_req_cls.call_args.kwargs["data"])
+    assert body["type"] == "study_status"
+
+
+def test_webhook_url_param_overrides_env_var(monkeypatch):
+    """Scenario 6: explicit webhook_url param takes precedence over PACS_WEBHOOK_URL env var."""
+    monkeypatch.setenv("PACS_WEBHOOK_URL", "http://old-url:3002/api/webhook")
+    override_url = "http://new-url:3002/api/webhook"
+
+    with patch("shared.event_publisher.urllib.request.urlopen"), \
+         patch("shared.event_publisher.urllib.request.Request") as mock_req_cls:
+        mock_req_cls.return_value = MagicMock()
+        publish_study_status(
+            study_instance_uid="1.2.3",
+            alias_id="uuid",
+            org_id="org",
+            status="anonymised",
+            webhook_url=override_url,
+        )
+
+    args, _ = mock_req_cls.call_args
+    assert args[0] == override_url
+
+
+def test_webhook_url_param_empty_falls_back_to_env_var(monkeypatch):
+    """Scenario 6b: webhook_url=None falls back to PACS_WEBHOOK_URL env var."""
+    monkeypatch.setenv("PACS_WEBHOOK_URL", "http://pacs-simulator:3002/api/webhook")
+
+    with patch("shared.event_publisher.urllib.request.urlopen") as mock_open, \
+         patch("shared.event_publisher.urllib.request.Request") as mock_req_cls:
+        mock_req_cls.return_value = MagicMock()
+        publish_study_status(
+            study_instance_uid="1.2.3",
+            alias_id="uuid",
+            org_id="org",
+            status="anonymised",
+            webhook_url=None,
+        )
+
+    mock_open.assert_called_once()
 
 
 def test_positional_arg_raises_type_error():

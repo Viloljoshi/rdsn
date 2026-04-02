@@ -26,6 +26,7 @@ from minio.error import S3Error
 from pydantic import BaseModel, Field
 from shared.event_publisher import publish_study_status
 from shared.queue_names import DELIVER_JOBS, RESTORE_JOBS
+from .. import webhook_config
 from shared.study_status import StudyStatus
 from stream_zip import ZIP_64, stream_zip
 
@@ -194,6 +195,7 @@ async def _mark_delivered(
             alias_id=alias_id,
             org_id=org_id,
             status=StudyStatus.delivered,
+            webhook_url=webhook_config.get(),
         )
     except Exception:
         logger.exception(
@@ -450,6 +452,7 @@ async def upload_restore(
         alias_id=alias_id,
         org_id=org_id,
         status=StudyStatus.restoring,
+        webhook_url=webhook_config.get(),
     )
 
     job = json.dumps(

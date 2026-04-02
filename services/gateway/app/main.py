@@ -19,10 +19,11 @@ from shared.logging import configure_logging
 from shared.metrics import make_instrumentator
 from shared.middleware import RequestContextMiddleware
 
-from . import db, minio_client, redis_client
+from . import db, minio_client, redis_client, webhook_config
 from .config import GatewaySettings
 from .routers.audit import router as audit_router
 from .routers.auth_proxy import router as auth_proxy_router
+from .routers.config import router as config_router
 from .routers.health import health_router
 from .routers.studies import router as studies_router
 
@@ -36,7 +37,7 @@ instrumentator = make_instrumentator(service_name="gateway", subsystem="gateway"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    await db.create_pool(settings.database_url)
+    pool = await db.create_pool(settings.database_url)
     minio_client.init(
         settings.minio_endpoint,
         settings.minio_access_key,
@@ -44,6 +45,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         settings.minio_secure,
     )
     redis_client.init(settings.redis_url)
+    await webhook_config.seed_from_env(pool, settings.pacs_webhook_url)
     yield
     await db.close_pool()
     if redis_client._client is not None:
@@ -87,6 +89,7 @@ def create_app() -> FastAPI:
     # Protected routers (JWT required via router-level dependency)
     app.include_router(studies_router)
     app.include_router(audit_router)
+    app.include_router(config_router)
 
     return app
 
