@@ -5,10 +5,12 @@ StudyInstanceUID is PHI-correlatable and must never appear in any client-facing 
 """
 
 import logging
+from functools import lru_cache
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
+from ..config import GatewaySettings
 from ..dependencies import get_current_user
 
 logger = logging.getLogger(__name__)
@@ -18,27 +20,24 @@ router = APIRouter(tags=["audit"])
 _PHI_FIELDS = frozenset({"study_instance_uid"})
 
 
+@lru_cache(maxsize=1)
+def _settings() -> GatewaySettings:
+    return GatewaySettings()
+
+
 def _strip_phi(event: dict) -> dict:
     return {k: v for k, v in event.items() if k not in _PHI_FIELDS}
 
 
-@router.get("/audit-events", dependencies=[Depends(get_current_user)])
+@router.get("/audit-events")
 async def list_audit_events(
     user: dict = Depends(get_current_user),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
 ) -> dict:
     """Proxy audit events to the caller's org (from JWT). Strips PHI fields."""
-    from functools import lru_cache
-
-    from ..config import GatewaySettings
-
-    @lru_cache(maxsize=1)
-    def _settings() -> GatewaySettings:
-        return GatewaySettings()
-
     settings = _settings()
-    audit_log_url = getattr(settings, "audit_log_url", "http://audit-log:8005")
+    audit_log_url = settings.audit_log_url
     org_id = user["org_id"]
 
     try:

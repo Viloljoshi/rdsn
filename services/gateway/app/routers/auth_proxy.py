@@ -8,6 +8,8 @@ This router is intentionally NOT protected by JWT middleware (it's the login
 endpoint — attaching a JWT dependency here would make login impossible).
 """
 
+from functools import lru_cache
+
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
@@ -22,6 +24,7 @@ _FORWARD_RESPONSE_HEADERS = frozenset(
 )
 
 
+@lru_cache(maxsize=1)
 def _get_settings() -> GatewaySettings:
     return GatewaySettings()
 

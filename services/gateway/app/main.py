@@ -52,12 +52,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 def create_app() -> FastAPI:
     app = FastAPI(
-        title="DICOM Platform — API Gateway",
-        description="Central API gateway for the DICOM PHI/PII anonymisation platform.",
+        title="RadiantShield — API Gateway",
+        description="Central API gateway for the RadiantShield PHI/PII anonymisation platform.",
         version="0.1.0",
         lifespan=lifespan,
         docs_url=None if settings.env == "production" else "/docs",
         redoc_url=None if settings.env == "production" else "/redoc",
+        openapi_url="/openapi.json",
     )
 
     # instrument() registers metrics collectors; expose() adds the /metrics route.

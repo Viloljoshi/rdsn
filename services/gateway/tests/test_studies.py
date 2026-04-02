@@ -1,14 +1,16 @@
-"""Tests for the studies REST API endpoints (Unit 8).
+"""Tests for the studies REST API endpoints (Unit 8, extended in Unit 6).
 
 All DB, MinIO, and Redis calls are mocked via FastAPI dependency_overrides.
 Background tasks (mark_delivered) run synchronously within the ASGITransport
 request cycle, so delivered-status assertions work without extra sleeps.
 """
 
+import io
 import json
+import zipfile
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import jwt
 import pytest
@@ -56,15 +58,33 @@ def _study_row(
     status: str = "anonymised",
     sha256_anonymised: str = "abc123",
     sha256_restored: str | None = None,
+    files_received: int = 3,
 ) -> dict:
     return {
         "alias_id": alias_id,
         "status": status,
         "sha256_anonymised": sha256_anonymised,
         "sha256_restored": sha256_restored,
+        "files_received": files_received,
         "created_at": _NOW,
         "updated_at": _NOW,
     }
+
+
+def _make_minio_object(object_name: str) -> MagicMock:
+    """Create a mock MinIO Object with a given object_name."""
+    obj = MagicMock()
+    obj.object_name = object_name
+    return obj
+
+
+def _make_minio_stream_response(content: bytes) -> MagicMock:
+    """Create a mock urllib3 response that streams fixed content in one chunk."""
+    resp = MagicMock()
+    resp.stream.return_value = iter([content])
+    resp.close = MagicMock()
+    resp.release_conn = MagicMock()
+    return resp
 
 
 # ── Fixtures ──────────────────────────────────────────────────────────────────
@@ -163,6 +183,22 @@ async def test_list_studies_pagination_params(app, mock_conn):
     assert call_args.args[3] == 5   # offset arg
 
 
+async def test_list_studies_includes_files_received(app, mock_conn):
+    """GET /studies response includes files_received field for each study."""
+    mock_conn.fetch.return_value = [_study_row(files_received=7)]
+    token = _make_token()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.get("/studies", headers={"Authorization": f"Bearer {token}"})
+
+    assert resp.status_code == 200
+    data = resp.json()
+    assert len(data["studies"]) == 1
+    study = data["studies"][0]
+    assert "files_received" in study
+    assert study["files_received"] == 7
+
+
 # ── GET /studies/{alias_id} ───────────────────────────────────────────────────
 
 
@@ -182,6 +218,22 @@ async def test_get_study_returns_detail(app, mock_conn):
     assert data["status"] == "anonymised"
     assert data["sha256_anonymised"] == "abc123"
     assert "study_instance_uid" not in data
+
+
+async def test_get_study_returns_files_received(app, mock_conn):
+    """GET /studies/{alias_id} returns files_received field."""
+    mock_conn.fetchrow.return_value = _study_row(files_received=5)
+    token = _make_token()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.get(
+            f"/studies/{ALIAS_ID}", headers={"Authorization": f"Bearer {token}"}
+        )
+
+    assert resp.status_code == 200
+    data = resp.json()
+    assert "files_received" in data
+    assert data["files_received"] == 5
 
 
 async def test_get_study_cross_org_returns_404(app, mock_conn):
@@ -214,15 +266,13 @@ async def test_get_study_not_found_returns_404(app, mock_conn):
 # ── GET /studies/{alias_id}/anonymised ───────────────────────────────────────
 
 
-async def test_download_anonymised_returns_dicom_bytes(app, mock_conn, mock_minio):
-    """GET /studies/{alias_id}/anonymised streams DICOM bytes with correct headers."""
+async def test_download_anonymised_returns_zip_headers(app, mock_conn, mock_minio):
+    """GET /{alias_id}/anonymised returns Content-Type: application/zip with correct headers."""
     mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID}
 
-    minio_resp = MagicMock()
-    minio_resp.read.return_value = b"FAKE_DICOM_BYTES"
-    minio_resp.close = MagicMock()
-    minio_resp.release_conn = MagicMock()
-    mock_minio.get_object.return_value = minio_resp
+    obj = _make_minio_object(f"{ORG_ID}/{ALIAS_ID}/file1.dcm")
+    mock_minio.list_objects.return_value = [obj]
+    mock_minio.get_object.return_value = _make_minio_stream_response(b"FAKE_DCM_1")
 
     token = _make_token()
 
@@ -233,20 +283,69 @@ async def test_download_anonymised_returns_dicom_bytes(app, mock_conn, mock_mini
         )
 
     assert resp.status_code == 200
-    assert resp.content == b"FAKE_DICOM_BYTES"
-    assert resp.headers["content-type"] == "application/dicom"
-    assert f'filename="{ALIAS_ID}.dcm"' in resp.headers["content-disposition"]
+    assert resp.headers["content-type"] == "application/zip"
+    assert resp.headers["content-disposition"] == f'attachment; filename="study_{ALIAS_ID}.zip"'
+    assert resp.headers["x-accel-buffering"] == "no"
+
+
+async def test_download_anonymised_returns_valid_zip_with_all_files(app, mock_conn, mock_minio):
+    """GET /{alias_id}/anonymised returns a valid ZIP containing all anonymised files."""
+    mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID}
+
+    file1_content = b"DICOM_BYTES_FILE_ONE"
+    file2_content = b"DICOM_BYTES_FILE_TWO"
+
+    obj1 = _make_minio_object(f"{ORG_ID}/{ALIAS_ID}/file1.dcm")
+    obj2 = _make_minio_object(f"{ORG_ID}/{ALIAS_ID}/file2.dcm")
+    mock_minio.list_objects.return_value = [obj1, obj2]
+
+    stream_resp1 = _make_minio_stream_response(file1_content)
+    stream_resp2 = _make_minio_stream_response(file2_content)
+    mock_minio.get_object.side_effect = [stream_resp1, stream_resp2]
+
+    token = _make_token()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.get(
+            f"/studies/{ALIAS_ID}/anonymised",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert resp.status_code == 200
+
+    # Verify the response body is a valid ZIP containing both files
+    zf = zipfile.ZipFile(io.BytesIO(resp.content))
+    names = zf.namelist()
+    assert "file1.dcm" in names
+    assert "file2.dcm" in names
+    assert zf.read("file1.dcm") == file1_content
+    assert zf.read("file2.dcm") == file2_content
+
+
+async def test_download_anonymised_no_files_returns_404(app, mock_conn, mock_minio):
+    """GET /{alias_id}/anonymised returns 404 when list_objects returns no files."""
+    mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID}
+    mock_minio.list_objects.return_value = []
+
+    token = _make_token()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.get(
+            f"/studies/{ALIAS_ID}/anonymised",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert resp.status_code == 404
+    assert resp.json()["error"]["code"] == "file_not_found"
 
 
 async def test_download_anonymised_triggers_delivered_background_task(app, mock_conn, mock_minio):
     """Background task fires after download and marks study as 'delivered'."""
     mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID}
 
-    minio_resp = MagicMock()
-    minio_resp.read.return_value = b"DICOM"
-    minio_resp.close = MagicMock()
-    minio_resp.release_conn = MagicMock()
-    mock_minio.get_object.return_value = minio_resp
+    obj = _make_minio_object(f"{ORG_ID}/{ALIAS_ID}/file1.dcm")
+    mock_minio.list_objects.return_value = [obj]
+    mock_minio.get_object.return_value = _make_minio_stream_response(b"DICOM")
 
     token = _make_token()
 
@@ -270,11 +369,9 @@ async def test_second_download_after_delivered_succeeds(app, mock_conn, mock_min
     # execute returns UPDATE 0 (status not 'anonymised' anymore — idempotent no-op)
     mock_conn.execute.return_value = "UPDATE 0"
 
-    minio_resp = MagicMock()
-    minio_resp.read.return_value = b"DICOM_AGAIN"
-    minio_resp.close = MagicMock()
-    minio_resp.release_conn = MagicMock()
-    mock_minio.get_object.return_value = minio_resp
+    obj = _make_minio_object(f"{ORG_ID}/{ALIAS_ID}/file1.dcm")
+    mock_minio.list_objects.return_value = [obj]
+    mock_minio.get_object.return_value = _make_minio_stream_response(b"DICOM_AGAIN")
 
     token = _make_token()
 
@@ -285,7 +382,10 @@ async def test_second_download_after_delivered_succeeds(app, mock_conn, mock_min
         )
 
     assert resp.status_code == 200
-    assert resp.content == b"DICOM_AGAIN"
+    # Content is a streaming ZIP — verify it is a valid ZIP with the expected file
+    zf = zipfile.ZipFile(io.BytesIO(resp.content))
+    assert "file1.dcm" in zf.namelist()
+    assert zf.read("file1.dcm") == b"DICOM_AGAIN"
 
 
 async def test_download_anonymised_study_not_found(app, mock_conn):
@@ -303,26 +403,112 @@ async def test_download_anonymised_study_not_found(app, mock_conn):
     assert resp.json()["error"]["code"] == "study_not_found"
 
 
-async def test_download_anonymised_file_missing_in_minio(app, mock_conn, mock_minio):
-    """GET /{alias_id}/anonymised returns 404 when MinIO object does not exist."""
-    mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID}
+# ── POST /studies/{alias_id}/deliver ─────────────────────────────────────────
 
-    # S3Error(response, code, message, resource, request_id, host_id)
-    s3_error = S3Error(
-        MagicMock(), "NoSuchKey", "The specified key does not exist.", "", "", ""
-    )
-    mock_minio.get_object.side_effect = s3_error
 
+async def test_deliver_study_returns_202_when_anonymised(app, mock_conn, mock_redis):
+    """POST /studies/{id}/deliver with status='anonymised' returns 202 and pushes to deliver_jobs."""
+    mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID, "status": "anonymised"}
     token = _make_token()
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        resp = await client.get(
-            f"/studies/{ALIAS_ID}/anonymised",
+        resp = await client.post(
+            f"/studies/{ALIAS_ID}/deliver",
             headers={"Authorization": f"Bearer {token}"},
+            json={
+                "destination_ae": "REMOTE_PACS",
+                "destination_host": "192.168.1.100",
+                "destination_port": 11112,
+            },
+        )
+
+    assert resp.status_code == 202
+    assert resp.json()["message"] == "delivery queued"
+
+    mock_redis.lpush.assert_called_once()
+    queue_name, raw_job = mock_redis.lpush.call_args.args
+    assert queue_name == "deliver_jobs"
+    job = json.loads(raw_job)
+    assert job["alias_id"] == ALIAS_ID
+    assert job["org_id"] == ORG_ID
+    assert job["destination_ae"] == "REMOTE_PACS"
+    assert job["destination_host"] == "192.168.1.100"
+    assert job["destination_port"] == 11112
+    assert "actor" in job
+
+
+async def test_deliver_study_returns_202_when_already_delivered(app, mock_conn, mock_redis):
+    """POST /studies/{id}/deliver when status='delivered' returns 202 (re-delivery allowed)."""
+    mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID, "status": "delivered"}
+    token = _make_token()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post(
+            f"/studies/{ALIAS_ID}/deliver",
+            headers={"Authorization": f"Bearer {token}"},
+            json={
+                "destination_ae": "REMOTE_PACS",
+                "destination_host": "192.168.1.100",
+                "destination_port": 11112,
+            },
+        )
+
+    assert resp.status_code == 202
+    assert resp.json()["message"] == "delivery queued"
+
+
+async def test_deliver_study_returns_409_for_receiving_status(app, mock_conn):
+    """POST /studies/{id}/deliver when status='receiving' returns 409."""
+    mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID, "status": "receiving"}
+    token = _make_token()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post(
+            f"/studies/{ALIAS_ID}/deliver",
+            headers={"Authorization": f"Bearer {token}"},
+            json={
+                "destination_ae": "REMOTE_PACS",
+                "destination_host": "192.168.1.100",
+                "destination_port": 11112,
+            },
+        )
+
+    assert resp.status_code == 409
+    assert resp.json()["error"]["code"] == "invalid_status"
+
+
+async def test_deliver_study_not_found_returns_404(app, mock_conn):
+    """POST /studies/{id}/deliver for non-existent study returns 404."""
+    mock_conn.fetchrow.return_value = None
+    token = _make_token()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post(
+            f"/studies/{ALIAS_ID}/deliver",
+            headers={"Authorization": f"Bearer {token}"},
+            json={
+                "destination_ae": "REMOTE_PACS",
+                "destination_host": "192.168.1.100",
+                "destination_port": 11112,
+            },
         )
 
     assert resp.status_code == 404
-    assert resp.json()["error"]["code"] == "file_not_found"
+    assert resp.json()["error"]["code"] == "study_not_found"
+
+
+async def test_deliver_study_returns_401_without_token(app):
+    """POST /studies/{id}/deliver without Authorization returns 401."""
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post(
+            f"/studies/{ALIAS_ID}/deliver",
+            json={
+                "destination_ae": "REMOTE_PACS",
+                "destination_host": "192.168.1.100",
+                "destination_port": 11112,
+            },
+        )
+    assert resp.status_code == 401
 
 
 # ── POST /studies/{alias_id}/restore ─────────────────────────────────────────
@@ -334,13 +520,18 @@ async def test_restore_upload_returns_202_and_enqueues_job(app, mock_conn, mock_
     mock_conn.execute.return_value = "UPDATE 1"
 
     token = _make_token()
-    file_content = b"PROCESSED_DICOM"
+
+    # Build a minimal valid ZIP in memory for the upload
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, "w") as zf:
+        zf.writestr("file1.dcm", b"PROCESSED_DICOM_1")
+    zip_bytes = zip_buf.getvalue()
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         resp = await client.post(
             f"/studies/{ALIAS_ID}/restore",
             headers={"Authorization": f"Bearer {token}"},
-            files={"file": ("processed.dcm", file_content, "application/dicom")},
+            files={"file": ("restore.zip", zip_bytes, "application/zip")},
         )
 
     assert resp.status_code == 202
@@ -352,16 +543,16 @@ async def test_restore_upload_returns_202_and_enqueues_job(app, mock_conn, mock_
     mock_minio.put_object.assert_called_once()
     put_call = mock_minio.put_object.call_args
     assert put_call.args[0] == "processed"
-    assert ALIAS_ID in put_call.args[1]
+    assert put_call.args[1] == f"processed/{ORG_ID}/{ALIAS_ID}/restore.zip"
 
-    # Redis received the job
+    # Redis received the job on the restore_jobs queue
     mock_redis.lpush.assert_called_once()
     queue_name, raw_job = mock_redis.lpush.call_args.args
     assert queue_name == "restore_jobs"
     job = json.loads(raw_job)
     assert job["alias_id"] == ALIAS_ID
     assert job["org_id"] == ORG_ID
-    assert "s3_key" in job
+    assert job["zip_s3_key"] == f"processed/{ORG_ID}/{ALIAS_ID}/restore.zip"
     assert "actor" in job
 
 
@@ -374,14 +565,40 @@ async def test_restore_upload_from_delivered_status_succeeds(
 
     token = _make_token()
 
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, "w") as zf:
+        zf.writestr("file1.dcm", b"DICOM")
+    zip_bytes = zip_buf.getvalue()
+
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         resp = await client.post(
             f"/studies/{ALIAS_ID}/restore",
             headers={"Authorization": f"Bearer {token}"},
-            files={"file": ("processed.dcm", b"DICOM", "application/dicom")},
+            files={"file": ("restore.zip", zip_bytes, "application/zip")},
         )
 
     assert resp.status_code == 202
+
+
+async def test_restore_upload_returns_409_when_already_restoring(app, mock_conn):
+    """POST /studies/{alias_id}/restore when status='restoring' returns 409."""
+    mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID, "status": "restoring"}
+    token = _make_token()
+
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, "w") as zf:
+        zf.writestr("file1.dcm", b"DICOM")
+    zip_bytes = zip_buf.getvalue()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post(
+            f"/studies/{ALIAS_ID}/restore",
+            headers={"Authorization": f"Bearer {token}"},
+            files={"file": ("restore.zip", zip_bytes, "application/zip")},
+        )
+
+    assert resp.status_code == 409
+    assert resp.json()["error"]["code"] == "invalid_status"
 
 
 async def test_restore_upload_returns_409_for_received_status(app, mock_conn):
@@ -393,7 +610,7 @@ async def test_restore_upload_returns_409_for_received_status(app, mock_conn):
         resp = await client.post(
             f"/studies/{ALIAS_ID}/restore",
             headers={"Authorization": f"Bearer {token}"},
-            files={"file": ("processed.dcm", b"DICOM", "application/dicom")},
+            files={"file": ("restore.zip", b"FAKECONTENT", "application/zip")},
         )
 
     assert resp.status_code == 409
@@ -409,7 +626,7 @@ async def test_restore_upload_returns_409_for_anonymising_status(app, mock_conn)
         resp = await client.post(
             f"/studies/{ALIAS_ID}/restore",
             headers={"Authorization": f"Bearer {token}"},
-            files={"file": ("processed.dcm", b"DICOM", "application/dicom")},
+            files={"file": ("restore.zip", b"FAKECONTENT", "application/zip")},
         )
 
     assert resp.status_code == 409
@@ -425,7 +642,7 @@ async def test_restore_upload_not_found_returns_404(app, mock_conn):
         resp = await client.post(
             f"/studies/{ALIAS_ID}/restore",
             headers={"Authorization": f"Bearer {token}"},
-            files={"file": ("processed.dcm", b"DICOM", "application/dicom")},
+            files={"file": ("restore.zip", b"FAKECONTENT", "application/zip")},
         )
 
     assert resp.status_code == 404
@@ -437,6 +654,6 @@ async def test_restore_upload_returns_401_without_token(app):
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         resp = await client.post(
             f"/studies/{ALIAS_ID}/restore",
-            files={"file": ("processed.dcm", b"DICOM", "application/dicom")},
+            files={"file": ("restore.zip", b"FAKECONTENT", "application/zip")},
         )
     assert resp.status_code == 401
