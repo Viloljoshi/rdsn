@@ -71,3 +71,26 @@ CREATE TABLE alias_mappings (
 );
 
 CREATE INDEX alias_mappings_org_id_idx ON alias_mappings (org_id);
+
+-- -------------------------------------------------------------------------
+-- platform_settings
+--   Runtime-configurable key/value store for platform settings.
+--   Seeded by the gateway on startup from environment variables.
+-- -------------------------------------------------------------------------
+CREATE TABLE platform_settings (
+  key        TEXT        PRIMARY KEY,
+  value      TEXT        NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE OR REPLACE FUNCTION set_platform_settings_updated_at()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+  NEW.updated_at = now();
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER platform_settings_updated_at
+  BEFORE UPDATE ON platform_settings
+  FOR EACH ROW EXECUTE FUNCTION set_platform_settings_updated_at();
