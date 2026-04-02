@@ -4,7 +4,7 @@ All services import from here — never use bare strings for status values.
 The values must match the CHECK constraint in infra/postgres/ledger/init/01_schema.sql.
 
 Pipeline order:
-    received → anonymising → anonymised → delivered → restoring → restored
+    receiving → received → anonymising → anonymised → delivered → restoring → restored
 """
 
 from enum import Enum
@@ -17,6 +17,7 @@ class StudyStatus(str, Enum):
     without calling .value (e.g. json.dumps(StudyStatus.received) == '"received"').
     """
 
+    receiving = "receiving"
     received = "received"
     anonymising = "anonymising"
     anonymised = "anonymised"

@@ -6,6 +6,7 @@ from shared.study_status import StudyStatus
 
 
 def test_values_are_strings():
+    assert StudyStatus.receiving == "receiving"
     assert StudyStatus.received == "received"
     assert StudyStatus.anonymising == "anonymising"
     assert StudyStatus.anonymised == "anonymised"
@@ -27,6 +28,7 @@ def test_only_restored_is_terminal():
 
 def test_non_terminal_states():
     non_terminal = [
+        StudyStatus.receiving,
         StudyStatus.received,
         StudyStatus.anonymising,
         StudyStatus.anonymised,
@@ -37,8 +39,12 @@ def test_non_terminal_states():
         assert not status.is_terminal, f"{status} should not be terminal"
 
 
-def test_all_six_values_defined():
-    assert len(StudyStatus) == 6
+def test_all_seven_values_defined():
+    assert len(StudyStatus) == 7
+
+
+def test_receiving_constructs_from_string():
+    assert StudyStatus("receiving") == StudyStatus.receiving
 
 
 def test_can_construct_from_string():
