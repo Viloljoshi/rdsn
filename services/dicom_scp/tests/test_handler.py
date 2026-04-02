@@ -61,7 +61,7 @@ def redis_mock():
 
 @pytest.fixture
 def db_factory_mock():
-    """Return a db_factory mock whose cursor returns (True,) for xmax queries
+    """Return a db_factory mock whose cursor returns (1,) for fetchone (first file)
     and rowcount=1 for UPDATE queries by default."""
     conn = MagicMock()
     conn.__enter__ = MagicMock(return_value=conn)
@@ -70,6 +70,8 @@ def db_factory_mock():
     cursor.__enter__ = MagicMock(return_value=cursor)
     cursor.__exit__ = MagicMock(return_value=False)
     cursor.rowcount = 1
+    # fetchone returns (1,) → files_received=1 → is_first_file=True
+    cursor.fetchone.return_value = (1,)
     conn.cursor.return_value = cursor
     factory = MagicMock(return_value=conn)
     return factory
@@ -140,6 +142,7 @@ def test_happy_path_returns_success(settings, minio_mock, redis_mock, db_factory
     result = handler(event)
 
     assert result == STATUS_SUCCESS
+    # publish_study_status now uses HTTP POST (not Redis publish) — no redis.publish assertion
 
 
 def test_happy_path_writes_correct_minio_key(settings, minio_mock, redis_mock, db_factory_mock):
@@ -429,6 +432,7 @@ def test_released_enqueues_studies_for_association(
     payload = json.loads(payload_str)
     assert payload["org_id"] == ORG_ID
     assert payload["study_uid"] == STUDY_UID
+    # publish_study_status now uses HTTP POST (not Redis publish) — no redis.publish assertion
 
 
 def test_released_pops_assoc_from_registry(settings, redis_mock, db_factory_mock):
@@ -584,3 +588,4 @@ def test_enqueue_studies_queues_when_receiving(settings, redis_mock, db_factory_
     payload = json.loads(payload_str)
     assert payload["org_id"] == ORG_ID
     assert payload["study_uid"] == STUDY_UID
+    # publish_study_status now uses HTTP POST (not Redis publish) — no redis.publish assertion

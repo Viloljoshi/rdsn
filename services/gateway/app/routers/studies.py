@@ -190,7 +190,6 @@ async def _mark_delivered(
                 StudyStatus.anonymised,
             )
         publish_study_status(
-            rdb,
             study_instance_uid=study_instance_uid,
             alias_id=alias_id,
             org_id=org_id,
@@ -447,7 +446,6 @@ async def upload_restore(
         )
 
     publish_study_status(
-        rdb,
         study_instance_uid=row["study_instance_uid"],
         alias_id=alias_id,
         org_id=org_id,

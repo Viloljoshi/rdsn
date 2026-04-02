@@ -239,7 +239,6 @@ def _process_deliver_job(
                 "Deliver job complete: alias_id=%s → status=delivered", alias_id
             )
             publish_study_status(
-                redis_client,
                 study_instance_uid=study_instance_uid,
                 alias_id=alias_id,
                 org_id=org_id,

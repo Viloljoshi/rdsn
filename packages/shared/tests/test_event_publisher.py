@@ -6,17 +6,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from shared.event_publisher import publish_study_status
-from shared.queue_names import STUDY_STATUS_CHANGED
-
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-
-def _make_redis() -> MagicMock:
-    """Return a mock that behaves like a connected Redis client."""
-    return MagicMock()
 
 
 # ---------------------------------------------------------------------------
@@ -24,105 +13,132 @@ def _make_redis() -> MagicMock:
 # ---------------------------------------------------------------------------
 
 
-def test_happy_path_calls_publish_with_correct_args():
-    """Scenario 1: all fields present — publish is called with the right channel and payload."""
-    mock_redis = _make_redis()
+def test_happy_path_posts_to_configured_url(monkeypatch):
+    """Scenario 1: PACS_WEBHOOK_URL set — urlopen called with correct URL and JSON body."""
+    monkeypatch.setenv("PACS_WEBHOOK_URL", "http://pacs-simulator:3002/api/webhook")
 
-    publish_study_status(
-        mock_redis,
-        study_instance_uid="1.2.3",
-        alias_id="uuid",
-        org_id="org",
-        status="anonymised",
-    )
-
-    mock_redis.publish.assert_called_once()
-    channel, payload_str = mock_redis.publish.call_args.args
-    assert channel == STUDY_STATUS_CHANGED
-
-    payload = json.loads(payload_str)
-    assert payload["study_instance_uid"] == "1.2.3"
-    assert payload["alias_id"] == "uuid"
-    assert payload["org_id"] == "org"
-    assert payload["status"] == "anonymised"
-
-
-def test_null_alias_id_serialises_as_null():
-    """Scenario 2: alias_id=None must appear as JSON null, no exception raised."""
-    mock_redis = _make_redis()
-
-    publish_study_status(
-        mock_redis,
-        study_instance_uid="1.2.3",
-        alias_id=None,
-        org_id="org",
-        status="received",
-    )
-
-    _, payload_str = mock_redis.publish.call_args.args
-    payload = json.loads(payload_str)
-    assert payload["alias_id"] is None
-
-
-def test_null_study_instance_uid_serialises_as_null():
-    """Scenario 3: study_instance_uid=None must appear as JSON null, no exception raised."""
-    mock_redis = _make_redis()
-
-    publish_study_status(
-        mock_redis,
-        study_instance_uid=None,
-        alias_id="uuid",
-        org_id="org",
-        status="receiving",
-    )
-
-    _, payload_str = mock_redis.publish.call_args.args
-    payload = json.loads(payload_str)
-    assert payload["study_instance_uid"] is None
-
-
-def test_redis_exception_does_not_propagate():
-    """Scenario 4: if redis.publish raises, the function swallows the error."""
-    mock_redis = _make_redis()
-    mock_redis.publish.side_effect = Exception("conn error")
-
-    # Must not raise
-    publish_study_status(
-        mock_redis,
-        study_instance_uid="1.2.3",
-        alias_id="uuid",
-        org_id="org",
-        status="anonymised",
-    )
-
-
-def test_redis_exception_is_logged():
-    """Scenario 4 (extended): the exception must be logged at ERROR level."""
-    mock_redis = _make_redis()
-    mock_redis.publish.side_effect = Exception("conn error")
-
-    with patch("shared.event_publisher.logger") as mock_logger:
+    with patch("shared.event_publisher.urllib.request.urlopen") as mock_open, \
+         patch("shared.event_publisher.urllib.request.Request") as mock_req_cls:
+        mock_req_cls.return_value = MagicMock()
         publish_study_status(
-            mock_redis,
+            study_instance_uid="1.2.3",
+            alias_id="uuid",
+            org_id="org",
+            status="anonymised",
+        )
+
+    mock_req_cls.assert_called_once()
+    args, kwargs = mock_req_cls.call_args
+    assert args[0] == "http://pacs-simulator:3002/api/webhook"
+    body = json.loads(kwargs["data"])
+    assert body["study_instance_uid"] == "1.2.3"
+    assert body["alias_id"] == "uuid"
+    assert body["org_id"] == "org"
+    assert body["status"] == "anonymised"
+    assert kwargs["headers"]["Content-Type"] == "application/json"
+    mock_open.assert_called_once()
+
+
+def test_no_url_is_noop(monkeypatch):
+    """Scenario 2: PACS_WEBHOOK_URL unset — urlopen is never called."""
+    monkeypatch.delenv("PACS_WEBHOOK_URL", raising=False)
+
+    with patch("shared.event_publisher.urllib.request.urlopen") as mock_open:
+        publish_study_status(
+            study_instance_uid="1.2.3",
+            alias_id="uuid",
+            org_id="org",
+            status="anonymised",
+        )
+
+    mock_open.assert_not_called()
+
+
+def test_empty_url_is_noop(monkeypatch):
+    """Scenario 2b: PACS_WEBHOOK_URL set to empty string — urlopen is never called."""
+    monkeypatch.setenv("PACS_WEBHOOK_URL", "")
+
+    with patch("shared.event_publisher.urllib.request.urlopen") as mock_open:
+        publish_study_status(
+            study_instance_uid="1.2.3",
+            alias_id="uuid",
+            org_id="org",
+            status="anonymised",
+        )
+
+    mock_open.assert_not_called()
+
+
+def test_null_alias_id_serialises_as_null(monkeypatch):
+    """Scenario 3: alias_id=None must appear as JSON null, no exception raised."""
+    monkeypatch.setenv("PACS_WEBHOOK_URL", "http://pacs-simulator:3002/api/webhook")
+
+    with patch("shared.event_publisher.urllib.request.urlopen"), \
+         patch("shared.event_publisher.urllib.request.Request") as mock_req_cls:
+        mock_req_cls.return_value = MagicMock()
+        publish_study_status(
+            study_instance_uid="1.2.3",
+            alias_id=None,
+            org_id="org",
+            status="received",
+        )
+
+    body = json.loads(mock_req_cls.call_args.kwargs["data"])
+    assert body["alias_id"] is None
+
+
+def test_null_study_instance_uid_serialises_as_null(monkeypatch):
+    """Scenario 3b: study_instance_uid=None must appear as JSON null, no exception raised."""
+    monkeypatch.setenv("PACS_WEBHOOK_URL", "http://pacs-simulator:3002/api/webhook")
+
+    with patch("shared.event_publisher.urllib.request.urlopen"), \
+         patch("shared.event_publisher.urllib.request.Request") as mock_req_cls:
+        mock_req_cls.return_value = MagicMock()
+        publish_study_status(
+            study_instance_uid=None,
+            alias_id="uuid",
+            org_id="org",
+            status="receiving",
+        )
+
+    body = json.loads(mock_req_cls.call_args.kwargs["data"])
+    assert body["study_instance_uid"] is None
+
+
+def test_urlopen_exception_does_not_propagate(monkeypatch):
+    """Scenario 4: if urlopen raises, the function swallows the error."""
+    monkeypatch.setenv("PACS_WEBHOOK_URL", "http://pacs-simulator:3002/api/webhook")
+
+    with patch("shared.event_publisher.urllib.request.urlopen", side_effect=Exception("refused")), \
+         patch("shared.event_publisher.urllib.request.Request", return_value=MagicMock()):
+        # Must not raise
+        publish_study_status(
+            study_instance_uid="1.2.3",
+            alias_id="uuid",
+            org_id="org",
+            status="anonymised",
+        )
+
+
+def test_urlopen_exception_is_logged(monkeypatch):
+    """Scenario 4 (extended): the exception must be logged at ERROR level with exc_info."""
+    monkeypatch.setenv("PACS_WEBHOOK_URL", "http://pacs-simulator:3002/api/webhook")
+
+    with patch("shared.event_publisher.urllib.request.urlopen", side_effect=Exception("refused")), \
+         patch("shared.event_publisher.urllib.request.Request", return_value=MagicMock()), \
+         patch("shared.event_publisher.logger") as mock_logger:
+        publish_study_status(
             study_instance_uid="1.2.3",
             alias_id="uuid",
             org_id="org",
             status="anonymised",
         )
         mock_logger.error.assert_called_once()
+        _, kwargs = mock_logger.error.call_args
+        assert kwargs.get("exc_info") is True
 
 
-def test_payload_round_trip():
-    """Scenario 5: JSON deserialised from the published string equals the original dict."""
-    mock_redis = _make_redis()
-    expected = {
-        "study_instance_uid": "1.2.3",
-        "alias_id": "uuid",
-        "org_id": "org",
-        "status": "anonymised",
-    }
-
-    publish_study_status(mock_redis, **expected)
-
-    _, payload_str = mock_redis.publish.call_args.args
-    assert json.loads(payload_str) == expected
+def test_positional_arg_raises_type_error():
+    """Signature guard: publish_study_status accepts no positional arguments."""
+    with pytest.raises(TypeError):
+        publish_study_status("unexpected_positional")  # type: ignore[call-arg]

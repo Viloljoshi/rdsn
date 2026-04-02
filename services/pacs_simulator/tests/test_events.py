@@ -1,16 +1,16 @@
-"""Tests for app.events SSE broadcast logic and the /api/events route.
+"""Tests for app.events SSE broadcast logic, the /api/events route, and
+the POST /api/webhook endpoint.
 
 Strategy: test broadcast() and the stream generator directly — we do NOT hold
 open a live streaming HTTP connection inside pytest.  The Flask test client is
-used only to check the response headers/status of GET /api/events.
+used only to check the response headers/status of GET /api/events and the
+behaviour of POST /api/webhook.
 """
 
 import json
 import os
 import queue
 import threading
-import time
-from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -28,25 +28,17 @@ def reset_events_state():
     from app import events
     with events._sse_lock:
         events._sse_clients.clear()
-    # Reset the idempotency guard so start_subscriber tests are independent.
-    with events._started_lock:
-        events._started = False
     yield
-    # Clean up after test as well.
     with events._sse_lock:
         events._sse_clients.clear()
-    with events._started_lock:
-        events._started = False
 
 
 @pytest.fixture()
 def app():
-    """Create a Flask test app with the subscriber mocked out."""
-    with patch("app.events.start_subscriber"):
-        from app.main import create_app
-        application = create_app()
-        application.config["TESTING"] = True
-        return application
+    from app.main import create_app
+    application = create_app()
+    application.config["TESTING"] = True
+    return application
 
 
 @pytest.fixture()
@@ -60,9 +52,6 @@ def client(app):
 
 def test_sse_endpoint_returns_200_with_correct_content_type(client):
     """GET /api/events returns 200 text/event-stream."""
-    # We open the response without consuming the body so the generator is not
-    # driven to completion (it blocks on queue.get inside the stream).
-    # Using response_wrapper=None lets us check headers immediately.
     with client.get("/api/events", buffered=False) as resp:
         assert resp.status_code == 200
         assert "text/event-stream" in resp.content_type
@@ -91,22 +80,16 @@ def test_broadcast_appears_in_stream_generator():
 
 
 def test_stream_generator_formats_sse_frame():
-    """Stream generator yields correct SSE frame for a queued message.
-
-    We test the SSE formatting logic directly: given a JSON string already in
-    the queue, the generator produces the right ``event:`` / ``data:`` frame.
-    """
+    """Stream generator yields correct SSE frame for a queued message."""
     import queue as _queue_mod
     from app import events as _events_mod
 
     payload = {"type": "study_status", "status": "anonymised"}
     json_str = json.dumps(payload)
 
-    # Pre-populate the queue so the generator does not block.
     q = _queue_mod.Queue(maxsize=50)
     q.put_nowait(json_str)
 
-    # Replicate the generator logic from /api/events stream() using our queue.
     def stream(bound_q):
         with _events_mod._sse_lock:
             _events_mod._sse_clients.append(bound_q)
@@ -144,15 +127,13 @@ def test_stream_generator_yields_keepalive_on_empty_queue():
     import queue as _queue_mod
     from app import events as _events_mod
 
-    frames = []
-
     def stream():
         q = _queue_mod.Queue(maxsize=50)
         with _events_mod._sse_lock:
             _events_mod._sse_clients.append(q)
         try:
             try:
-                msg = q.get(timeout=0.05)  # very short timeout for test speed
+                msg = q.get(timeout=0.05)
                 data = json.loads(msg)
                 event_type = data.get("type", "message")
                 yield f"event: {event_type}\ndata: {msg}\n\n"
@@ -195,11 +176,11 @@ def test_client_disconnect_removes_queue_from_sse_clients():
                     pass
 
     gen = stream()
-    assert len(_events_mod._sse_clients) == initial_count  # not yet registered
-    next(gen)  # generator runs up to yield — queue is now registered
+    assert len(_events_mod._sse_clients) == initial_count
+    next(gen)
     assert len(_events_mod._sse_clients) == initial_count + 1
     with pytest.raises(StopIteration):
-        next(gen)  # generator exits → finally runs → queue removed
+        next(gen)
     assert len(_events_mod._sse_clients) == initial_count
 
 
@@ -224,24 +205,61 @@ def test_broadcast_delivers_to_all_clients():
         assert data["study_id"] == "xyz"
 
 
+def test_broadcast_no_clients_does_not_raise():
+    """broadcast() with no connected clients returns normally."""
+    from app import events
+    assert events._sse_clients == []
+    events.broadcast({"type": "study_status", "status": "received"})  # must not raise
+
+
 # ---------------------------------------------------------------------------
-# 6. start_subscriber idempotency
+# 6. POST /api/webhook — webhook receiver
 # ---------------------------------------------------------------------------
 
-def test_start_subscriber_is_idempotent():
-    """Calling start_subscriber twice only starts one daemon thread."""
+def test_webhook_returns_200_and_broadcasts(client):
+    """POST /api/webhook with valid JSON returns 200 and broadcasts to SSE clients."""
     from app import events
 
-    threads_before = {t.name for t in threading.enumerate()}
+    q = queue.Queue(maxsize=50)
+    with events._sse_lock:
+        events._sse_clients.append(q)
 
-    with patch("app.events._run_subscriber"):  # don't actually connect to Redis
-        with patch("threading.Thread") as mock_thread_cls:
-            mock_thread = MagicMock()
-            mock_thread_cls.return_value = mock_thread
+    payload = {
+        "type": "study_status",
+        "study_instance_uid": "1.2.3",
+        "alias_id": "abc",
+        "org_id": "demo-org",
+        "status": "anonymised",
+    }
+    resp = client.post("/api/webhook", json=payload)
 
-            events.start_subscriber("redis://localhost:6379/0")
-            events.start_subscriber("redis://localhost:6379/0")  # second call — no-op
+    assert resp.status_code == 200
+    assert resp.get_json()["ok"] is True
+    assert not q.empty()
+    data = json.loads(q.get_nowait())
+    assert data["status"] == "anonymised"
 
-    # Thread constructor called exactly once despite two invocations.
-    assert mock_thread_cls.call_count == 1
-    mock_thread.start.assert_called_once()
+
+def test_webhook_returns_400_on_empty_body(client):
+    """POST /api/webhook with no JSON body returns 400."""
+    resp = client.post("/api/webhook", data=b"", content_type="application/octet-stream")
+    assert resp.status_code == 400
+
+
+def test_webhook_integration_appears_on_sse_stream(client):
+    """Integration: POST /api/webhook → message visible in /api/events SSE queue."""
+    from app import events
+
+    # Register a client queue as if a browser had connected.
+    q = queue.Queue(maxsize=50)
+    with events._sse_lock:
+        events._sse_clients.append(q)
+
+    payload = {"type": "study_status", "status": "delivered", "alias_id": "xyz"}
+    client.post("/api/webhook", json=payload)
+
+    # The message should now be in the queue (ready to be flushed by the SSE generator).
+    assert not q.empty()
+    msg = json.loads(q.get_nowait())
+    assert msg["status"] == "delivered"
+    assert msg["alias_id"] == "xyz"

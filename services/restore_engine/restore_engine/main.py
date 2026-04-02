@@ -252,7 +252,6 @@ def _process_zip_restore(
         _update_restored(conn, org_id, alias_id, sha256_restored)
     logger.info("Study alias_id=%s restored (%d files)", alias_id, len(restored_files))
     publish_study_status(
-        redis_client,
         study_instance_uid=study_instance_uid_val,
         alias_id=alias_id,
         org_id=org_id,

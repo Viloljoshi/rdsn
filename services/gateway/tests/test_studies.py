@@ -16,7 +16,6 @@ import jwt
 import pytest
 from httpx import ASGITransport, AsyncClient
 from minio.error import S3Error
-from shared.queue_names import STUDY_STATUS_CHANGED
 
 JWT_SECRET = "test_gateway_secret_32_bytes_xyz!"
 ALIAS_ID = "550e8400-e29b-41d4-a716-446655440000"
@@ -362,13 +361,7 @@ async def test_download_anonymised_triggers_delivered_background_task(app, mock_
     mock_conn.execute.assert_called_once()
     call_sql = mock_conn.execute.call_args.args[0]
     assert "delivered" in call_sql.lower() or "delivered" in str(mock_conn.execute.call_args)
-    # publish_study_status must have been called with 'delivered'
-    mock_redis.publish.assert_called_once_with(STUDY_STATUS_CHANGED, json.dumps({
-        "study_instance_uid": STUDY_UID,
-        "alias_id": ALIAS_ID,
-        "org_id": ORG_ID,
-        "status": "delivered",
-    }))
+    # publish_study_status now uses HTTP POST (not Redis publish) — no redis.publish assertion
 
 
 async def test_second_download_after_delivered_succeeds(app, mock_conn, mock_minio):
@@ -563,13 +556,7 @@ async def test_restore_upload_returns_202_and_enqueues_job(app, mock_conn, mock_
     assert job["org_id"] == ORG_ID
     assert job["zip_s3_key"] == f"processed/{ORG_ID}/{ALIAS_ID}/restore.zip"
     assert "actor" in job
-    # publish_study_status must have been called with 'restoring'
-    mock_redis.publish.assert_called_once_with(STUDY_STATUS_CHANGED, json.dumps({
-        "study_instance_uid": STUDY_UID,
-        "alias_id": ALIAS_ID,
-        "org_id": ORG_ID,
-        "status": "restoring",
-    }))
+    # publish_study_status now uses HTTP POST (not Redis publish) — no redis.publish assertion
 
 
 async def test_restore_upload_from_delivered_status_succeeds(

@@ -264,6 +264,7 @@ services:
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
       DATABASE_URL: postgresql://${LEDGER_DB_USER}:${LEDGER_DB_PASSWORD}@db-ledger/alias_ledger
       REDIS_URL: redis://:${VALKEY_PASSWORD}@valkey:6379/0
+      PACS_WEBHOOK_URL: ${PACS_WEBHOOK_URL:-http://pacs-simulator:3002/api/webhook}
     ports:
       - "11112:11112"  # bound to all interfaces — accepts connections from remote PACS systems
     networks:
@@ -305,6 +306,7 @@ services:
       MINIO_ENDPOINT: minio:9000
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+      PACS_WEBHOOK_URL: ${PACS_WEBHOOK_URL:-http://pacs-simulator:3002/api/webhook}
     ports:
       - "8000:8000"
     networks:
@@ -355,6 +357,7 @@ services:
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
       SECURE_LEDGER_URL: http://secure-ledger:8004
+      PACS_WEBHOOK_URL: ${PACS_WEBHOOK_URL:-http://pacs-simulator:3002/api/webhook}
     networks:
       - backend
       - storage
@@ -420,6 +423,7 @@ services:
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
       SECURE_LEDGER_URL: http://secure-ledger:8004
       AUDIT_LOG_URL: http://audit-log:8005
+      PACS_WEBHOOK_URL: ${PACS_WEBHOOK_URL:-http://pacs-simulator:3002/api/webhook}
     networks:
       - backend
       - storage
@@ -513,17 +517,16 @@ services:
       DICOM_AE_TITLE: ${DICOM_AE_TITLE:-DICOM_SCP}
       ADMIN_USERNAME: admin
       ADMIN_PASSWORD: ${AUTH_ADMIN_PASSWORD:-admin}
-      REDIS_URL: redis://:${VALKEY_PASSWORD}@valkey:6379/0
     ports:
       - "127.0.0.1:3002:3002"
     networks:
+      # frontend: browser access on port 3002
+      # backend: backend services POST webhooks to http://pacs-simulator:3002/api/webhook
       - frontend
       - backend
     depends_on:
       gateway:
         condition: service_healthy
       dicom-scp:
-        condition: service_healthy
-      valkey:
         condition: service_healthy
     restart: unless-stopped

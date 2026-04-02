@@ -254,6 +254,8 @@ def test_status_advances_to_anonymised_after_all_files():
     # Verify the put_object calls happened before the status update
     # (Confirmed by the fact that _process_job only calls _update_anonymised after the loop)
     assert minio.put_object.call_count == 3
+    # publish_study_status now uses HTTP POST (not Redis publish) — no redis.publish assertion
+    # Status transitions are verified via DB execute calls above.
 
 
 # ── Edge case: 1-file study ───────────────────────────────────────────────────
@@ -310,6 +312,7 @@ def test_empty_study_advances_status_without_files():
         if "alias_study_uid" in c.args[0]
     ]
     assert len(anonymised_updates) == 1
+    # publish_study_status now uses HTTP POST (not Redis publish) — no redis.publish assertion
 
 
 # ── Error path: get_object fails on file 2 of 3 ──────────────────────────────

@@ -178,7 +178,6 @@ def make_store_handler(
             )
             if is_first_file:
                 publish_study_status(
-                    redis_client,
                     study_instance_uid=study_uid,
                     alias_id=None,
                     org_id=settings.org_id,
@@ -245,7 +244,6 @@ def _enqueue_studies(study_uids, redis_client, db_factory: Callable, org_id: str
                 continue
 
             publish_study_status(
-                redis_client,
                 study_instance_uid=study_uid,
                 alias_id=None,
                 org_id=org_id,

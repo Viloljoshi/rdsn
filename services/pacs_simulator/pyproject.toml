@@ -10,4 +10,8 @@ dependencies = [
     "pynetdicom>=2.1",
     "pydicom>=2.4",
     "redis>=5.0",
+    "shared",
 ]
+
+[tool.uv.sources]
+shared = { workspace = true }

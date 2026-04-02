@@ -272,7 +272,6 @@ def _process_job(
         return
 
     publish_study_status(
-        redis_client,
         study_instance_uid=study_uid,
         alias_id=None,
         org_id=org_id,
@@ -301,7 +300,6 @@ def _process_job(
                 sha256_original, sha256_anonymised,
             )
         publish_study_status(
-            redis_client,
             study_instance_uid=study_uid,
             alias_id=alias_id,
             org_id=org_id,
@@ -395,7 +393,6 @@ def _process_job(
         )
     logger.info("Study %s anonymised → alias_id=%s", study_uid, alias_id)
     publish_study_status(
-        redis_client,
         study_instance_uid=study_uid,
         alias_id=alias_id,
         org_id=org_id,

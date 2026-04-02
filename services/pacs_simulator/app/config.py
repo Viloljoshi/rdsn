@@ -22,7 +22,6 @@ DICOM_SCP_HOST: str = os.environ.get("DICOM_SCP_HOST", "dicom-scp")
 DICOM_SCP_PORT: int = int(os.environ.get("DICOM_SCP_PORT", "11112"))
 DICOM_AE_TITLE: str = os.environ.get("DICOM_AE_TITLE", "DICOM_SCP")
 ADMIN_USERNAME: str = os.environ.get("ADMIN_USERNAME", "admin")
-REDIS_URL: str = os.environ.get("REDIS_URL", "redis://valkey:6379/0")
 
 
 def get_admin_password() -> str:

@@ -341,11 +341,12 @@ def test_process_job_zip_dispatched():
 
     mock_redis = MagicMock()
 
-    # DB: returns restoring status; rowcount=1 satisfies _update_restored guard
+    # DB: returns study_instance_uid, restoring status, sha256_original; rowcount=1 satisfies _update_restored guard
     mock_conn = MagicMock()
     mock_cursor = MagicMock()
     mock_cursor.fetchone.side_effect = [
-        ("restoring",),   # _update_to_restoring
+        ("1.2.3.4.5",),    # study_instance_uid lookup (new)
+        ("restoring",),    # _update_to_restoring
         ("abc123",),       # _get_sha256_original
     ]
     mock_cursor.rowcount = 1
@@ -384,3 +385,4 @@ def test_process_job_zip_dispatched():
     for call in mock_minio.put_object.call_args_list:
         dest_key = call.args[1]
         assert f"processed/{org_id}/{alias_id}/restored/" in dest_key
+    # publish_study_status now uses HTTP POST (not Redis publish) — no redis.publish assertion

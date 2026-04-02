@@ -832,7 +832,9 @@ dependencies = [
     { name = "gunicorn" },
     { name = "pydicom" },
     { name = "pynetdicom" },
+    { name = "redis" },
     { name = "requests" },
+    { name = "shared" },
 ]
 
 [package.metadata]
@@ -841,7 +843,9 @@ requires-dist = [
     { name = "gunicorn", specifier = ">=22.0" },
     { name = "pydicom", specifier = ">=2.4" },
     { name = "pynetdicom", specifier = ">=2.1" },
+    { name = "redis", specifier = ">=5.0" },
     { name = "requests", specifier = ">=2.32" },
+    { name = "shared", editable = "packages/shared" },
 ]
 
 [[package]]

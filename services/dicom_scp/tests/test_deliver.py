@@ -157,6 +157,7 @@ class TestHappyPath:
         assert "delivered" in str(sql_args)
         # LREM called to remove job from processing queue
         redis.lrem.assert_called_once()
+        # publish_study_status now uses HTTP POST (not Redis publish) — no redis.publish assertion
 
     def test_ae_created_with_correct_ae_title(self, settings, sample_job):
         dicom_bytes = _make_fake_dicom_bytes()

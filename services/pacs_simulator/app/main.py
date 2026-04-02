@@ -7,6 +7,7 @@ Routes:
   GET  /api/studies                   — proxy to gateway GET /studies
   GET  /api/studies/<id>/anonymised   — proxy + stream anonymised DICOM download
   POST /api/studies/<id>/restore      — download anonymised then re-upload to /restore
+  POST /api/webhook                   — receive study status event; broadcast to SSE clients
 
 All gateway calls are made server-side. The browser only talks to this service.
 Token expiry (401) triggers one silent re-authentication before failing.
@@ -32,9 +33,6 @@ _STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 def create_app() -> Flask:
     app = Flask(__name__, static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = 600 * 1024 * 1024  # 600 MB
-
-    # Start Redis pub/sub subscriber (no-op if already running)
-    _events_mod.start_subscriber(config.REDIS_URL)
 
     # -------------------------------------------------------------------------
     # Frontend
@@ -65,6 +63,18 @@ def create_app() -> Flask:
     @app.route("/api/queue")
     def get_queue() -> Response:
         return jsonify(queue.get_status())
+
+    # -------------------------------------------------------------------------
+    # Webhook receiver (called by backend services via publish_study_status)
+    # -------------------------------------------------------------------------
+
+    @app.route("/api/webhook", methods=["POST"])
+    def receive_webhook() -> Response:
+        payload = request.get_json(silent=True)
+        if not payload:
+            return jsonify({"error": "expected JSON body"}), 400
+        _events_mod.broadcast(payload)
+        return jsonify({"ok": True})
 
     # -------------------------------------------------------------------------
     # Gateway proxy helpers
