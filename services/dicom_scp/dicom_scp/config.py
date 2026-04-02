@@ -38,6 +38,15 @@ class DicomScpSettings(BaseAppSettings):
     # PostgreSQL — format: postgresql://user:pass@host/db
     database_url: str
 
+    # Timer fallback — background thread that queues 'receiving' studies idle
+    # for longer than completion_timer_idle_threshold_minutes.
+    completion_timer_interval_seconds: int = 60
+    completion_timer_idle_threshold_minutes: int = 5
+
+    # Minimum number of files required to enqueue on EVT_ABORTED.
+    # Aborted associations with fewer files are not queued (likely connection probes).
+    min_files_for_enqueue_on_abort: int = 1
+
     @property
     def max_file_bytes(self) -> int:
         return self.dicom_max_file_mb * 1024 * 1024

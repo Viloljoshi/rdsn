@@ -1,7 +1,7 @@
 [project]
 name = "restore_engine"
 version = "0.1.0"
-description = "DICOM Platform — Restore Engine Worker"
+description = "RadiantShield — Restore Engine Worker"
 requires-python = ">=3.12"
 dependencies = [
     "shared",

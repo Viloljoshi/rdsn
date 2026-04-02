@@ -1,7 +1,7 @@
 [project]
 name = "dicom_scp"
 version = "0.1.0"
-description = "DICOM Platform — DICOM SCP Ingest Service"
+description = "RadiantShield — DICOM SCP Ingest Service"
 requires-python = ">=3.12"
 dependencies = [
     "shared",

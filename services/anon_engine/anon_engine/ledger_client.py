@@ -64,3 +64,9 @@ class LedgerClient:
     def close(self) -> None:
         """Release the underlying connection pool."""
         self._client.close()
+
+    def __enter__(self) -> "LedgerClient":
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self.close()

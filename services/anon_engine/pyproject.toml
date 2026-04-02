@@ -1,7 +1,7 @@
 [project]
 name = "anon_engine"
 version = "0.1.0"
-description = "DICOM Platform — Anonymisation Engine Worker"
+description = "RadiantShield — Anonymisation Engine Worker"
 requires-python = ">=3.12"
 dependencies = [
     "shared",

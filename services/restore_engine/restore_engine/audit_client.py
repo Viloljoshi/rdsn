@@ -38,3 +38,9 @@ class AuditClient:
 
     def close(self) -> None:
         self._client.close()
+
+    def __enter__(self) -> "AuditClient":
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self.close()

@@ -4,6 +4,12 @@ Standalone blocking worker. Consumes restore_jobs from Valkey via BLMOVE,
 re-injects original PHI into processed DICOM, writes the restored file to
 MinIO, and updates study status to 'restored'.
 
+Job payload (ZIP path — current pipeline):
+    {"org_id": ..., "alias_id": ..., "zip_s3_key": "processed/{org}/{alias}/restore.zip", "actor": ...}
+
+Legacy per-file payload (old pipeline — skip gracefully):
+    {"org_id": ..., "alias_id": ..., "s3_key": "...", "actor": ...}
+
 Usage (Docker CMD):
     python -m restore_engine.main
 """
@@ -25,7 +31,7 @@ from shared.study_status import StudyStatus
 from .audit_client import AuditClient
 from .config import RestoreEngineSettings
 from .ledger_client import LedgerClient
-from .restore import restore_phi
+from .restore import restore_phi, restore_phi_zip
 
 logger = logging.getLogger(__name__)
 
@@ -137,7 +143,8 @@ def _recover_orphaned_jobs(redis_client, db_factory, org_id: str) -> None:
 # ── Job processing ────────────────────────────────────────────────────────────
 
 
-def _process_job(
+def _process_zip_restore(
+    job: dict,
     raw_job: bytes,
     settings: RestoreEngineSettings,
     minio_client,
@@ -146,13 +153,18 @@ def _process_job(
     ledger_client: LedgerClient,
     audit_client: AuditClient,
 ) -> None:
-    job = json.loads(raw_job)
+    """Process a ZIP-based restore job.
+
+    Fetches the ZIP from MinIO, unpacks each .dcm entry, re-injects PHI,
+    writes restored files to processed/{org_id}/{alias_id}/restored/{name},
+    and advances status to 'restored' if at least one file succeeded.
+    """
     org_id = job["org_id"]
     alias_id = job["alias_id"]
-    s3_key = job["s3_key"]
+    zip_s3_key = job["zip_s3_key"]
     actor = job.get("actor", "unknown")
 
-    logger.info("Processing restore_job: org=%s alias_id=%s", org_id, alias_id)
+    logger.info("Processing ZIP restore_job: org=%s alias_id=%s zip_s3_key=%s", org_id, alias_id, zip_s3_key)
 
     # ── Verify status is 'restoring' ─────────────────────────────────────────
     with contextlib.closing(db_factory()) as conn:
@@ -167,10 +179,10 @@ def _process_job(
     with contextlib.closing(db_factory()) as conn:
         sha256_original = _get_sha256_original(conn, org_id, alias_id)
 
-    # ── Fetch processed DICOM from MinIO ─────────────────────────────────────
-    response = minio_client.get_object("processed", s3_key)
+    # ── Fetch ZIP from MinIO ──────────────────────────────────────────────────
+    response = minio_client.get_object("processed", zip_s3_key)
     try:
-        processed_bytes = response.read()
+        zip_bytes = response.read()
     finally:
         response.close()
         response.release_conn()
@@ -178,33 +190,51 @@ def _process_job(
     # ── Fetch original PHI from Secure Ledger ────────────────────────────────
     phi_tags = ledger_client.lookup(org_id=org_id, alias_id=alias_id)
 
-    # ── Re-inject PHI ─────────────────────────────────────────────────────────
-    restored_bytes = restore_phi(processed_bytes, phi_tags)
-    sha256_restored = hashlib.sha256(restored_bytes).hexdigest()
+    # ── Unpack ZIP and re-inject PHI into each file ───────────────────────────
+    restored_files = restore_phi_zip(zip_bytes, phi_tags)
+
+    if not restored_files:
+        logger.warning(
+            "ZIP restore for alias_id=%s produced 0 successfully restored files — "
+            "status NOT advanced to 'restored'",
+            alias_id,
+        )
+        redis_client.lrem("restore_jobs_processing", 1, raw_job)
+        return
+
+    # ── Write each restored file to MinIO ────────────────────────────────────
+    for entry_name, restored_bytes in restored_files:
+        dest_key = f"processed/{org_id}/{alias_id}/restored/{entry_name}"
+        minio_client.put_object(
+            "processed",
+            dest_key,
+            io.BytesIO(restored_bytes),
+            length=len(restored_bytes),
+            content_type="application/dicom",
+        )
+        logger.info("Written restored file to bucket=processed key=%s", dest_key)
+
+    # ── Compute manifest hash over all restored files ─────────────────────────
+    manifest_pairs = sorted(
+        [(name, hashlib.sha256(data).hexdigest()) for name, data in restored_files],
+        key=lambda t: t[0],
+    )
+    sha256_restored = hashlib.sha256(
+        json.dumps(manifest_pairs, sort_keys=True).encode()
+    ).hexdigest()
 
     logger.info(
-        "Restore checksums: alias_id=%s sha256_original=%s sha256_restored=%s",
+        "Restore checksums: alias_id=%s sha256_original=%s sha256_restored=%s files=%d",
         alias_id,
         sha256_original,
         sha256_restored,
+        len(restored_files),
     )
-
-    # ── Write restored file to MinIO ─────────────────────────────────────────
-    original_filename = s3_key.split("/")[-1]
-    restored_s3_key = f"processed/{org_id}/{alias_id}/restored_{original_filename}"
-    minio_client.put_object(
-        "processed",
-        restored_s3_key,
-        io.BytesIO(restored_bytes),
-        length=len(restored_bytes),
-        content_type="application/dicom",
-    )
-    logger.info("Written restored file: processed/%s", restored_s3_key)
 
     # ── Advance status to 'restored' ─────────────────────────────────────────
     with contextlib.closing(db_factory()) as conn:
         _update_restored(conn, org_id, alias_id, sha256_restored)
-    logger.info("Study alias_id=%s restored", alias_id)
+    logger.info("Study alias_id=%s restored (%d files)", alias_id, len(restored_files))
 
     # ── Record audit event ────────────────────────────────────────────────────
     audit_client.record(
@@ -213,13 +243,51 @@ def _process_job(
         alias_id=alias_id,
         actor=actor,
         outcome="success",
-        metadata={"sha256_restored": sha256_restored},
+        metadata={"sha256_restored": sha256_restored, "files_restored": len(restored_files)},
     )
 
     # ── Remove from processing queue ─────────────────────────────────────────
     removed = redis_client.lrem("restore_jobs_processing", 1, raw_job)
     if removed == 0:
         logger.warning("LREM found 0 matches for restore_job — may have been double-removed")
+
+
+def _process_job(
+    raw_job: bytes,
+    settings: RestoreEngineSettings,
+    minio_client,
+    redis_client,
+    db_factory,
+    ledger_client: LedgerClient,
+    audit_client: AuditClient,
+) -> None:
+    job = json.loads(raw_job)
+    org_id = job.get("org_id", "<unknown>")
+    alias_id = job.get("alias_id", "<unknown>")
+
+    # ── Dispatch: ZIP restore vs legacy per-file restore ─────────────────────
+    if "zip_s3_key" in job:
+        _process_zip_restore(
+            job, raw_job, settings, minio_client, redis_client,
+            db_factory, ledger_client, audit_client,
+        )
+    elif "s3_key" in job:
+        # Legacy per-file jobs belong to the old pipeline — skip gracefully.
+        logger.warning(
+            "Legacy per-file restore job skipped (s3_key present, zip_s3_key absent): "
+            "org=%s alias_id=%s",
+            org_id,
+            alias_id,
+        )
+        redis_client.lrem("restore_jobs_processing", 1, raw_job)
+    else:
+        logger.error(
+            "Unrecognised restore job payload — neither zip_s3_key nor s3_key found: "
+            "org=%s alias_id=%s",
+            org_id,
+            alias_id,
+        )
+        redis_client.lrem("restore_jobs_processing", 1, raw_job)
 
 
 # ── Main loop ─────────────────────────────────────────────────────────────────
@@ -273,7 +341,7 @@ def main() -> None:
         secure=settings.minio_secure,
     )
 
-    redis_pool = redis.ConnectionPool.from_url(settings.redis_url, decode_responses=False)
+    redis_pool = redis.ConnectionPool.from_url(settings.redis_url, decode_responses=True)
     redis_client = redis.Redis(connection_pool=redis_pool)
 
     def db_factory():

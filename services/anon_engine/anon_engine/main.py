@@ -21,15 +21,18 @@ import hashlib
 import io
 import json
 import logging
+import time
 import uuid
 
 import psycopg2
+import pydicom
 import redis
 from minio import Minio
 from prometheus_client import start_http_server
 from pydicom.uid import generate_uid
 
 from shared.logging import configure_logging
+from shared.queue_names import ANON_JOBS, ANON_JOBS_PROCESSING
 from shared.study_status import StudyStatus
 
 from .anonymise import anonymise
@@ -37,6 +40,11 @@ from .config import AnonEngineSettings
 from .ledger_client import LedgerClient
 
 logger = logging.getLogger(__name__)
+
+# How often (seconds) the periodic orphan scan runs inside the worker loop.
+_ORPHAN_SCAN_INTERVAL = 300  # 5 minutes
+# How long (minutes) a study must be stuck in 'anonymising' before re-queuing.
+_ORPHAN_ANONYMISING_MINUTES = 10
 
 
 # ── Database helpers ──────────────────────────────────────────────────────────
@@ -66,10 +74,11 @@ def _update_anonymised(
     org_id: str,
     study_uid: str,
     alias_id: str,
+    alias_study_uid: str,
     sha256_original: str,
     sha256_anonymised: str,
 ) -> None:
-    """Set status=anonymised and record alias_id + SHA-256 checksums.
+    """Set status=anonymised and record alias_id, alias_study_uid, + SHA-256 checksums.
 
     Raises RuntimeError if the UPDATE matched 0 rows — indicates a concurrent
     state change moved the study out of 'anonymising' unexpectedly. Leaving the
@@ -83,6 +92,7 @@ def _update_anonymised(
                 UPDATE studies
                 SET status = %s,
                     alias_id = %s::uuid,
+                    alias_study_uid = %s,
                     sha256_original = %s,
                     sha256_anonymised = %s,
                     updated_at = now()
@@ -91,6 +101,7 @@ def _update_anonymised(
                 (
                     StudyStatus.anonymised,
                     alias_id,
+                    alias_study_uid,
                     sha256_original,
                     sha256_anonymised,
                     org_id,
@@ -106,6 +117,26 @@ def _update_anonymised(
                 )
 
 
+# ── Manifest hash helpers ─────────────────────────────────────────────────────
+
+
+def _compute_manifest_hash(pairs: list[tuple[str, str]]) -> str:
+    """Compute a canonical SHA-256 manifest hash over (sop_uid, file_sha256) pairs.
+
+    Pairs are sorted by sop_uid string before hashing to ensure determinism
+    regardless of the order files were processed.
+
+    Args:
+        pairs: List of (sop_instance_uid, sha256_hex) tuples.
+
+    Returns:
+        Hex SHA-256 digest of the canonically serialised manifest.
+    """
+    sorted_pairs = sorted(pairs, key=lambda p: p[0])
+    canonical = json.dumps(sorted_pairs, sort_keys=True).encode()
+    return hashlib.sha256(canonical).hexdigest()
+
+
 # ── Orphan recovery ───────────────────────────────────────────────────────────
 
 
@@ -118,7 +149,7 @@ def _recover_orphaned_jobs(redis_client, db_factory, org_id: str) -> None:
     - If studies.status is 'anonymising' or 'received': job was interrupted —
       push back to the head of anon_jobs for reprocessing.
     """
-    processing = redis_client.lrange("anon_jobs_processing", 0, -1)
+    processing = redis_client.lrange(ANON_JOBS_PROCESSING, 0, -1)
     if not processing:
         return
 
@@ -140,21 +171,58 @@ def _recover_orphaned_jobs(redis_client, db_factory, org_id: str) -> None:
             if row is None:
                 # No DB row — cannot determine state; re-queue defensively
                 logger.warning("Orphan: no DB row for study %s — re-queuing", study_uid)
-                redis_client.lpush("anon_jobs", raw_job)
-                redis_client.lrem("anon_jobs_processing", 1, raw_job)
+                redis_client.lpush(ANON_JOBS, raw_job)
+                redis_client.lrem(ANON_JOBS_PROCESSING, 1, raw_job)
             elif row[0] in (StudyStatus.anonymised, StudyStatus.delivered,
                             StudyStatus.restoring, StudyStatus.restored):
                 # Already completed — just clean up the processing queue entry
                 logger.info("Orphan: study %s already at status=%s — removing from queue", study_uid, row[0])
-                redis_client.lrem("anon_jobs_processing", 1, raw_job)
+                redis_client.lrem(ANON_JOBS_PROCESSING, 1, raw_job)
             else:
                 # Interrupted mid-process — push back for reprocessing
                 logger.info("Orphan: study %s at status=%s — re-queuing", study_uid, row[0])
-                redis_client.lpush("anon_jobs", raw_job)
-                redis_client.lrem("anon_jobs_processing", 1, raw_job)
+                redis_client.lpush(ANON_JOBS, raw_job)
+                redis_client.lrem(ANON_JOBS_PROCESSING, 1, raw_job)
 
         except Exception:
             logger.exception("Orphan recovery failed for raw_job=%r — leaving in queue", raw_job)
+
+
+def _scan_stale_anonymising(redis_client, db_factory, org_id: str) -> None:
+    """Periodic scan: re-queue studies stuck in 'anonymising' for >10 minutes.
+
+    This catches the case where the anon engine process died after advancing
+    the status to 'anonymising' but before completing and removing the job
+    from anon_jobs_processing — and after the startup orphan recovery has
+    already run.
+    """
+    try:
+        with contextlib.closing(db_factory()) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT study_instance_uid, org_id
+                    FROM studies
+                    WHERE status = %s
+                      AND updated_at < now() - (%s * INTERVAL '1 minute')
+                    """,
+                    (StudyStatus.anonymising, _ORPHAN_ANONYMISING_MINUTES),
+                )
+                rows = cur.fetchall()
+
+        if not rows:
+            return
+
+        logger.info("Periodic orphan scan: %d stale 'anonymising' studies found", len(rows))
+        for study_uid, row_org_id in rows:
+            job_payload = json.dumps({"org_id": row_org_id, "study_uid": study_uid}).encode()
+            redis_client.lpush(ANON_JOBS, job_payload)
+            logger.info(
+                "Re-queued stale anonymising study %s (org=%s)", study_uid, row_org_id
+            )
+
+    except Exception:
+        logger.exception("Periodic stale-anonymising scan failed")
 
 
 # ── Job processing ────────────────────────────────────────────────────────────
@@ -168,7 +236,12 @@ def _process_job(
     db_factory,
     ledger_client: LedgerClient,
 ) -> None:
-    """Process one anonymisation job end-to-end.
+    """Process one anonymisation job end-to-end (study-level).
+
+    Enumerates all files under the study prefix in MinIO, anonymises each one,
+    writes per-file output to the 'anonymised' bucket, computes manifest hashes,
+    and advances the DB status to 'anonymised' atomically only after all files
+    are processed.
 
     The job stays in anon_jobs_processing for the full duration. On success,
     LREM removes it. On failure, an exception is raised and the job remains in
@@ -180,7 +253,9 @@ def _process_job(
     job = json.loads(raw_job)
     org_id = job["org_id"]
     study_uid = job["study_uid"]
-    s3_key = job["s3_key"]
+    # Note: 's3_key' is intentionally not read here — it was dropped from the
+    # anon_jobs payload in the study-level processing refactor. The restore_jobs
+    # payload is unchanged and still uses 's3_key'.
 
     logger.info("Processing anon_job: org=%s study=%s", org_id, study_uid)
 
@@ -192,53 +267,121 @@ def _process_job(
         # Study is already in a later state — job is a duplicate or stale entry.
         # Remove from processing queue without re-processing.
         logger.info("Study %s already past 'received' — skipping (stale job)", study_uid)
-        redis_client.lrem("anon_jobs_processing", 1, raw_job)
+        redis_client.lrem(ANON_JOBS_PROCESSING, 1, raw_job)
         return
 
-    # ── Fetch raw DICOM from MinIO ────────────────────────────────────────────
-    response = minio_client.get_object("originals", s3_key)
-    try:
-        raw_bytes = response.read()
-    finally:
-        response.close()
-        response.release_conn()
-
-    sha256_original = hashlib.sha256(raw_bytes).hexdigest()
-
-    # ── Generate aliases ──────────────────────────────────────────────────────
+    # ── Generate study-level aliases (once, shared by all files) ─────────────
     alias_id = str(uuid.uuid4())
     alias_study_uid = generate_uid()
 
-    # ── Anonymise ─────────────────────────────────────────────────────────────
-    anon_bytes, phi_dict = anonymise(raw_bytes, alias_patient_id=alias_id, alias_study_uid=alias_study_uid)
-    sha256_anonymised = hashlib.sha256(anon_bytes).hexdigest()
+    # ── Enumerate all files under the study prefix ────────────────────────────
+    prefix = f"{org_id}/{study_uid}/"
+    objects = list(minio_client.list_objects("originals", prefix=prefix, recursive=True))
 
-    # ── Write anonymised file to MinIO ────────────────────────────────────────
-    anon_s3_key = f"{org_id}/{alias_id}.dcm"
-    minio_client.put_object(
-        "anonymised",
-        anon_s3_key,
-        io.BytesIO(anon_bytes),
-        length=len(anon_bytes),
-        content_type="application/dicom",
+    if not objects:
+        logger.warning(
+            "No objects found under originals/%s — advancing to 'anonymised' with 0 files",
+            prefix,
+        )
+        # Compute empty manifest hashes so the columns are consistent
+        sha256_original = _compute_manifest_hash([])
+        sha256_anonymised = _compute_manifest_hash([])
+        with contextlib.closing(db_factory()) as conn:
+            _update_anonymised(
+                conn, org_id, study_uid, alias_id, alias_study_uid,
+                sha256_original, sha256_anonymised,
+            )
+        redis_client.lrem(ANON_JOBS_PROCESSING, 1, raw_job)
+        return
+
+    logger.info(
+        "Study %s: found %d file(s) under originals/%s",
+        study_uid, len(objects), prefix,
     )
-    logger.info("Written anonymised file: anonymised/%s", anon_s3_key)
+
+    # ── Per-file anonymisation loop ───────────────────────────────────────────
+    # Accumulate (sop_uid, sha256) pairs for manifest hash computation.
+    original_pairs: list[tuple[str, str]] = []
+    anon_pairs: list[tuple[str, str]] = []
+    phi_dict: dict = {}
+
+    for idx, obj in enumerate(objects):
+        object_name = obj.object_name
+        logger.debug("Anonymising file %d/%d: %s", idx + 1, len(objects), object_name)
+
+        # Download — may raise; exception propagates, job stays in processing queue
+        response = minio_client.get_object("originals", object_name)
+        try:
+            raw_bytes = response.read()
+        finally:
+            response.close()
+            response.release_conn()
+
+        original_sha256 = hashlib.sha256(raw_bytes).hexdigest()
+
+        # Anonymise — reuses alias_study_uid for all files; new SOPInstanceUID per file
+        anon_bytes, file_phi_dict = anonymise(
+            raw_bytes,
+            alias_patient_id=alias_id,
+            alias_study_uid=alias_study_uid,
+        )
+        anon_sha256 = hashlib.sha256(anon_bytes).hexdigest()
+
+        # Capture PHI from first file only (all files share the same patient)
+        if idx == 0:
+            phi_dict = file_phi_dict
+
+        # Extract the anonymised SOPInstanceUID (regenerated by anonymise())
+        anon_ds = pydicom.dcmread(io.BytesIO(anon_bytes))
+        anon_sop_uid = str(anon_ds.SOPInstanceUID)
+
+        # Derive original SOP UID from the object key: prefix/{sop_uid}.dcm
+        # Fall back to the object name stem if key format is unexpected.
+        key_stem = object_name.rsplit("/", 1)[-1]
+        original_sop_uid = key_stem[:-4] if key_stem.endswith(".dcm") else key_stem
+
+        # Accumulate manifest pairs
+        original_pairs.append((original_sop_uid, original_sha256))
+        anon_pairs.append((anon_sop_uid, anon_sha256))
+
+        # Write anonymised file: anonymised/{org_id}/{alias_id}/{anon_sop_uid}.dcm
+        anon_s3_key = f"{org_id}/{alias_id}/{anon_sop_uid}.dcm"
+        minio_client.put_object(
+            "anonymised",
+            anon_s3_key,
+            io.BytesIO(anon_bytes),
+            length=len(anon_bytes),
+            content_type="application/dicom",
+        )
+        logger.debug("Written anonymised file: anonymised/%s", anon_s3_key)
+
+    logger.info(
+        "Study %s: all %d file(s) anonymised → alias_id=%s alias_study_uid=%s",
+        study_uid, len(objects), alias_id, alias_study_uid,
+    )
+
+    # ── Compute manifest hashes ───────────────────────────────────────────────
+    sha256_original = _compute_manifest_hash(original_pairs)
+    sha256_anonymised = _compute_manifest_hash(anon_pairs)
 
     # ── Store encrypted PHI in Secure Ledger ─────────────────────────────────
-    # Failure here leaves status as 'anonymising' (file is in MinIO, ledger missing).
+    # PHI taken from first file. Failure here leaves status as 'anonymising'.
     # Operator must re-run the ledger store manually or via reconciliation.
     ledger_client.store(alias_id=alias_id, org_id=org_id, phi_payload=phi_dict)
     logger.info("Stored PHI in Secure Ledger: alias_id=%s", alias_id)
 
     # ── Advance status to anonymised ─────────────────────────────────────────
-    # Only after BOTH MinIO write AND Ledger write succeed.
+    # Only after ALL MinIO writes AND Ledger write succeed.
     with contextlib.closing(db_factory()) as conn:
-        _update_anonymised(conn, org_id, study_uid, alias_id, sha256_original, sha256_anonymised)
+        _update_anonymised(
+            conn, org_id, study_uid, alias_id, alias_study_uid,
+            sha256_original, sha256_anonymised,
+        )
     logger.info("Study %s anonymised → alias_id=%s", study_uid, alias_id)
 
     # ── Remove from processing queue ─────────────────────────────────────────
     # Use the original raw_job bytes — never re-serialise (JSON key order may differ).
-    removed = redis_client.lrem("anon_jobs_processing", 1, raw_job)
+    removed = redis_client.lrem(ANON_JOBS_PROCESSING, 1, raw_job)
     if removed == 0:
         logger.warning("LREM found 0 matches for job — job may have been double-removed")
 
@@ -258,17 +401,24 @@ def run_loop(
 
     logger.info("Anon Engine ready — waiting for jobs on anon_jobs")
 
+    last_orphan_scan = time.monotonic()
+
     while True:
         # BLMOVE: atomic move from anon_jobs (head/LEFT) → anon_jobs_processing (tail/RIGHT).
         # Returns None only on timeout; with timeout=0 it blocks forever.
         raw_job = redis_client.blmove(
-            "anon_jobs",
-            "anon_jobs_processing",
+            ANON_JOBS,
+            ANON_JOBS_PROCESSING,
             timeout=settings.blmove_timeout,
             src="LEFT",
             dest="RIGHT",
         )
         if raw_job is None:
+            # Timeout — opportunity to run the periodic stale-anonymising scan
+            now = time.monotonic()
+            if now - last_orphan_scan >= _ORPHAN_SCAN_INTERVAL:
+                _scan_stale_anonymising(redis_client, db_factory, settings.org_id)
+                last_orphan_scan = now
             continue
 
         try:
@@ -279,6 +429,12 @@ def run_loop(
                 "raw_job=%r",
                 raw_job,
             )
+
+        # Run periodic scan after each job as well (but only if interval has elapsed)
+        now = time.monotonic()
+        if now - last_orphan_scan >= _ORPHAN_SCAN_INTERVAL:
+            _scan_stale_anonymising(redis_client, db_factory, settings.org_id)
+            last_orphan_scan = now
 
 
 def main() -> None:
