@@ -31,6 +31,7 @@ from shared.logging import configure_logging
 from shared.study_status import StudyStatus
 
 from .config import DicomScpSettings
+from .deliver import run_deliver_worker
 from .handler import (
     make_aborted_handler,
     make_released_handler,
@@ -189,8 +190,10 @@ def main() -> None:
         block=False,
     )
 
-    # Timer daemon thread — enqueues 'receiving' studies idle past the threshold.
+    # Shared stop event — signals both daemon threads to exit cleanly.
     stop_event = threading.Event()
+
+    # Timer daemon thread — enqueues 'receiving' studies idle past the threshold.
     timer_thread = threading.Thread(
         target=_run_timer_loop,
         args=(stop_event, settings, redis_client, db_factory),
@@ -198,6 +201,15 @@ def main() -> None:
         name="scp-timer",
     )
     timer_thread.start()
+
+    # Deliver SCU daemon thread — drains DELIVER_JOBS and pushes files via C-STORE.
+    deliver_thread = threading.Thread(
+        target=run_deliver_worker,
+        args=(stop_event, redis_client, minio_client, db_factory, settings),
+        daemon=True,
+        name="scp-deliver",
+    )
+    deliver_thread.start()
 
     try:
         # Block main thread until interrupted; daemon threads exit automatically.
