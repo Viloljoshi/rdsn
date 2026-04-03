@@ -308,7 +308,7 @@ function renderQueue(items) {
     const badge = `<span class="badge badge-${item.status}"><span class="badge-dot"></span>${item.status}</span>`;
     const err = item.error ? `<div class="error-text" title="${escHtml(item.error)}">⚠ ${escHtml(item.error.substring(0,60))}</div>` : '';
     return `<div class="queue-item" data-study-uid="${escHtml(item.study_uid || '')}">
-      <div class="filename">${escHtml(item.filename)}${err}</div>
+      <div class="filename">${escHtml(item.display_name || item.study_uid || 'unknown')}${err}</div>
       ${badge}
     </div>`;
   }).join('');

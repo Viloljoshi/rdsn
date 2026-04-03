@@ -57,19 +57,21 @@ async def seed_from_env(pool: asyncpg.Pool, defaults: dict) -> None:
             (_KEY_PORT, defaults.get("destination_port", "0")),
         ]
         result = {}
-        for key, default_value in keys_and_defaults:
-            row = await conn.fetchrow(
-                "SELECT value FROM platform_settings WHERE key = $1",
-                key,
-            )
-            if row is None:
+        async with conn.transaction():
+            for key, default_value in keys_and_defaults:
                 await conn.execute(
-                    "INSERT INTO platform_settings (key, value) VALUES ($1, $2)",
+                    """
+                    INSERT INTO platform_settings (key, value)
+                    VALUES ($1, $2)
+                    ON CONFLICT (key) DO NOTHING
+                    """,
                     key,
                     default_value,
                 )
-                result[key] = default_value
-            else:
+                row = await conn.fetchrow(
+                    "SELECT value FROM platform_settings WHERE key = $1",
+                    key,
+                )
                 result[key] = row["value"]
 
     _cached = {
@@ -90,21 +92,22 @@ async def update(
     """Persist new config to DB and update the in-process cache immediately."""
     global _cached
     async with pool.acquire() as conn:
-        for key, value in [
-            (_KEY_MODE, mode),
-            (_KEY_AE, destination_ae),
-            (_KEY_HOST, destination_host),
-            (_KEY_PORT, destination_port),
-        ]:
-            await conn.execute(
-                """
-                INSERT INTO platform_settings (key, value)
-                VALUES ($1, $2)
-                ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
-                """,
-                key,
-                value,
-            )
+        async with conn.transaction():
+            for key, value in [
+                (_KEY_MODE, mode),
+                (_KEY_AE, destination_ae),
+                (_KEY_HOST, destination_host),
+                (_KEY_PORT, destination_port),
+            ]:
+                await conn.execute(
+                    """
+                    INSERT INTO platform_settings (key, value)
+                    VALUES ($1, $2)
+                    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
+                    """,
+                    key,
+                    value,
+                )
     _cached = {
         "mode": mode,
         "destination_ae": destination_ae,

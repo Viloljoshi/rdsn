@@ -32,9 +32,9 @@ class WebhookUrlBody(BaseModel):
 
 class AutoSendBody(BaseModel):
     mode: str
-    destination_ae: str
-    destination_host: str
-    destination_port: str
+    destination_ae: str = ""
+    destination_host: str = ""
+    destination_port: int = 0
 
 
 @router.get("/webhook-url", dependencies=[Depends(get_current_user)])
@@ -81,12 +81,19 @@ async def patch_auto_send(
             status_code=422,
             detail=f"Invalid mode {body.mode!r}. Must be one of: {', '.join(auto_send_config.VALID_MODES)}",
         )
+    if body.mode == "custom_pacs":
+        if not body.destination_host:
+            raise HTTPException(status_code=422, detail="destination_host is required for custom_pacs mode")
+        if not 1 <= body.destination_port <= 65535:
+            raise HTTPException(status_code=422, detail="destination_port must be between 1 and 65535")
+        if len(body.destination_ae) > 16:
+            raise HTTPException(status_code=422, detail="destination_ae must be at most 16 characters (DICOM AE title limit)")
     await auto_send_config.update(
         pool,
         body.mode,
         body.destination_ae,
         body.destination_host,
-        body.destination_port,
+        str(body.destination_port),
     )
     logger.info(
         "auto_send config updated: mode=%r ae=%r host=%r port=%r",
