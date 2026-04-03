@@ -37,3 +37,11 @@ class GatewaySettings(BaseAppSettings):
     # PACS Simulator webhook URL — seeds platform_settings on first start.
     # Leave empty to disable webhook delivery (non-demo environments).
     pacs_webhook_url: str = ""
+
+    # Auto-send configuration — seeds platform_settings on first start.
+    # mode: "off" | "same_pacs" | "custom_pacs"
+    # destination_port stored as string in platform_settings; convert to int when needed.
+    auto_send_mode: str = "off"
+    auto_send_ae: str = ""
+    auto_send_host: str = ""
+    auto_send_port: str = "0"

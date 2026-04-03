@@ -19,7 +19,7 @@ from shared.logging import configure_logging
 from shared.metrics import make_instrumentator
 from shared.middleware import RequestContextMiddleware
 
-from . import db, minio_client, redis_client, webhook_config
+from . import auto_send_config, db, minio_client, redis_client, webhook_config
 from .config import GatewaySettings
 from .routers.audit import router as audit_router
 from .routers.auth_proxy import router as auth_proxy_router
@@ -46,6 +46,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     redis_client.init(settings.redis_url)
     await webhook_config.seed_from_env(pool, settings.pacs_webhook_url)
+    await auto_send_config.seed_from_env(pool, {
+        "mode": settings.auto_send_mode,
+        "destination_ae": settings.auto_send_ae,
+        "destination_host": settings.auto_send_host,
+        "destination_port": settings.auto_send_port,
+    })
     yield
     await db.close_pool()
     if redis_client._client is not None:

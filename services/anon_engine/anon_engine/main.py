@@ -33,7 +33,7 @@ from pydicom.uid import generate_uid
 
 from shared.event_publisher import publish_study_status
 from shared.logging import configure_logging
-from shared.queue_names import ANON_JOBS, ANON_JOBS_PROCESSING
+from shared.queue_names import ANON_JOBS, ANON_JOBS_PROCESSING, DELIVER_JOBS
 from shared.study_status import StudyStatus
 
 from .anonymise import anonymise
@@ -136,6 +136,122 @@ def _compute_manifest_hash(pairs: list[tuple[str, str]]) -> str:
     sorted_pairs = sorted(pairs, key=lambda p: p[0])
     canonical = json.dumps(sorted_pairs, sort_keys=True).encode()
     return hashlib.sha256(canonical).hexdigest()
+
+
+# ── Auto-deliver helper ───────────────────────────────────────────────────────
+
+
+def _maybe_enqueue_deliver(
+    org_id: str,
+    study_uid: str,
+    alias_id: str,
+    redis_client,
+    db_factory,
+) -> None:
+    """Conditionally enqueue a deliver job based on platform auto-send config.
+
+    Reads `auto_send_mode` from `platform_settings`. If it is ``"off"`` or
+    absent, returns immediately. For ``"same_pacs"`` or ``"custom_pacs"``
+    modes, resolves the destination details and pushes a deliver job payload
+    onto the DELIVER_JOBS Redis queue.
+
+    All errors are caught and logged — this helper must never crash the
+    caller's anon job processing.
+    """
+    try:
+        with contextlib.closing(db_factory()) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT value FROM platform_settings WHERE key = %s",
+                    ("auto_send_mode",),
+                )
+                row = cur.fetchone()
+
+        mode = row[0] if row else None
+        if not mode or mode == "off":
+            return
+
+        if mode == "same_pacs":
+            with contextlib.closing(db_factory()) as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT source_ae_title, source_host, source_port
+                        FROM studies
+                        WHERE org_id = %s AND study_instance_uid = %s
+                        """,
+                        (org_id, study_uid),
+                    )
+                    study_row = cur.fetchone()
+
+            if study_row is None:
+                logger.warning(
+                    "auto-send same_pacs: no studies row for org=%s study=%s — skipping",
+                    org_id, study_uid,
+                )
+                return
+
+            destination_ae, destination_host, destination_port = study_row
+            if destination_ae is None or destination_host is None or destination_port is None:
+                logger.warning(
+                    "auto-send same_pacs: NULL source PACS fields for org=%s study=%s "
+                    "(ae=%r host=%r port=%r) — skipping",
+                    org_id, study_uid, destination_ae, destination_host, destination_port,
+                )
+                return
+
+            destination_port = int(destination_port)
+
+        elif mode == "custom_pacs":
+            keys = ("auto_send_ae", "auto_send_host", "auto_send_port")
+            settings_map: dict[str, str] = {}
+            with contextlib.closing(db_factory()) as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT key, value FROM platform_settings WHERE key = ANY(%s)",
+                        (list(keys),),
+                    )
+                    for k, v in cur.fetchall():
+                        settings_map[k] = v
+
+            missing = [k for k in keys if not settings_map.get(k)]
+            if missing:
+                logger.warning(
+                    "auto-send custom_pacs: missing/empty platform_settings keys %s — skipping",
+                    missing,
+                )
+                return
+
+            destination_ae = settings_map["auto_send_ae"]
+            destination_host = settings_map["auto_send_host"]
+            destination_port = int(settings_map["auto_send_port"])
+
+        else:
+            logger.warning("auto-send: unknown mode %r — skipping", mode)
+            return
+
+        job_payload = json.dumps(
+            {
+                "org_id": org_id,
+                "alias_id": alias_id,
+                "study_instance_uid": study_uid,
+                "destination_ae": destination_ae,
+                "destination_host": destination_host,
+                "destination_port": destination_port,
+                "actor": "auto-send",
+            }
+        )
+        redis_client.rpush(DELIVER_JOBS, job_payload)
+        logger.info(
+            "auto-send: enqueued deliver job for org=%s study=%s alias_id=%s mode=%s",
+            org_id, study_uid, alias_id, mode,
+        )
+
+    except Exception:
+        logger.exception(
+            "auto-send: failed to enqueue deliver job for org=%s study=%s — continuing",
+            org_id, study_uid,
+        )
 
 
 # ── Orphan recovery ───────────────────────────────────────────────────────────
@@ -305,6 +421,7 @@ def _process_job(
             org_id=org_id,
             status=StudyStatus.anonymised,
         )
+        _maybe_enqueue_deliver(org_id, study_uid, alias_id, redis_client, db_factory)
         redis_client.lrem(ANON_JOBS_PROCESSING, 1, raw_job)
         return
 
@@ -398,6 +515,7 @@ def _process_job(
         org_id=org_id,
         status=StudyStatus.anonymised,
     )
+    _maybe_enqueue_deliver(org_id, study_uid, alias_id, redis_client, db_factory)
 
     # ── Remove from processing queue ─────────────────────────────────────────
     # Use the original raw_job bytes — never re-serialise (JSON key order may differ).

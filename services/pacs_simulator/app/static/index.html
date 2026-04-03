@@ -293,6 +293,8 @@ async function sendFiles(files) {
       console.error('Send error', err);
     }
   }
+  // Refresh studies table so newly-created studies appear promptly.
+  loadStudies();
 }
 
 // ── Queue rendering ──────────────────────────────────────────────────────────
@@ -432,37 +434,25 @@ async function sendBack(aliasId, btn) {
 }
 
 // ── Real-time SSE updates ─────────────────────────────────────────────────────
+// Debounce timer for study-list reloads triggered by SSE events.
+let _studiesReloadTimer = null;
+
 function handleStudyStatusEvent(evt) {
-  // If alias_id is absent, we can't match a row — refresh the full list.
-  if (!evt.alias_id) {
-    loadStudies();
-    return;
-  }
-
-  const row = document.querySelector(`tr[data-alias-id="${CSS.escape(evt.alias_id)}"]`);
-  if (!row) {
-    // Study not in DOM yet — reload the full list.
-    loadStudies();
-    return;
-  }
-
-  const status = (evt.status || 'unknown').toLowerCase();
-
-  // Update status badge.
-  const statusCell = row.querySelector('.study-status-cell');
-  if (statusCell) statusCell.innerHTML = statusBadge(status);
-
-  // Handle restore confirmation (R11).
-  if (status === 'restored' && _pendingRestores.has(evt.alias_id)) {
-    _pendingRestores.delete(evt.alias_id);
-    // Re-render the actions cell: show download link only.
-    const actionsDiv = row.querySelector('.actions');
-    if (actionsDiv) {
-      actionsDiv.innerHTML = `<a class="btn btn-purple" href="/api/studies/${escHtml(evt.alias_id)}/anonymised" download>
-        ↓ Anonymised
-      </a>`;
+  // Clean up pending restore tracking before the reload.
+  if (evt.alias_id) {
+    const status = (evt.status || '').toLowerCase();
+    if (status === 'restored' && _pendingRestores.has(evt.alias_id)) {
+      _pendingRestores.delete(evt.alias_id);
     }
   }
+
+  // Debounce: collapse rapid successive events (e.g. receiving → received →
+  // anonymising) into a single loadStudies() call after a 200 ms quiet window.
+  clearTimeout(_studiesReloadTimer);
+  _studiesReloadTimer = setTimeout(() => {
+    _studiesReloadTimer = null;
+    loadStudies();
+  }, 200);
 }
 
 function handleQueueUpdateEvent(evt) {

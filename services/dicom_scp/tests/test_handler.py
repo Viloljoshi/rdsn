@@ -87,6 +87,15 @@ def registry_lock():
     return threading.Lock()
 
 
+def _make_assoc(ae_title=b"PACS_SCP        ", address="192.168.1.100", port=11112):
+    """Build a mock pynetdicom association with requestor info."""
+    assoc = MagicMock()
+    assoc.requestor.ae_title = ae_title
+    assoc.requestor.address = address
+    assoc.requestor.port = port
+    return assoc
+
+
 def _make_event(
     study_uid=STUDY_UID,
     sop_uid=SOP_UID,
@@ -99,6 +108,9 @@ def _make_event(
     event = MagicMock()
     if assoc is not None:
         event.assoc = assoc
+    else:
+        # Default: assoc with a sensible requestor so source PACS extraction works
+        event.assoc = _make_assoc()
     if raise_on_encode:
         event.encoded_dataset.side_effect = RuntimeError("simulated encode failure")
     else:
@@ -203,6 +215,67 @@ def test_happy_path_upserts_studies_row_with_receiving_status(
     assert params[0] == ORG_ID
     assert params[1] == STUDY_UID
     assert params[2] == "receiving"
+
+
+def test_source_pacs_columns_included_in_insert(settings, minio_mock, redis_mock, db_factory_mock):
+    """INSERT includes source_ae_title, source_host, source_port from the association requestor."""
+    assoc = _make_assoc(ae_title=b"STORESCU        ", address="10.0.0.5", port=56789)
+    handler = _make_handler(settings, minio_mock, redis_mock, db_factory_mock)
+    event = _make_event(assoc=assoc)
+
+    handler(event)
+
+    cursor = db_factory_mock.return_value.cursor.return_value.__enter__.return_value
+    sql = cursor.execute.call_args[0][0]
+    params = cursor.execute.call_args[0][1]
+
+    assert "source_ae_title" in sql
+    assert "source_host" in sql
+    assert "source_port" in sql
+    # source columns must NOT appear in the DO UPDATE SET clause
+    update_clause = sql.split("DO UPDATE SET", 1)[1]
+    assert "source_ae_title" not in update_clause
+    assert "source_host" not in update_clause
+    assert "source_port" not in update_clause
+    # params: (org_id, study_uid, status, source_ae_title, source_host, source_port)
+    assert params[3] == "STORESCU"   # bytes decoded and stripped
+    assert params[4] == "10.0.0.5"
+    assert params[5] == 56789
+
+
+def test_source_pacs_ae_title_decoded_and_stripped(settings, minio_mock, redis_mock, db_factory_mock):
+    """AE title bytes are decoded from ASCII and whitespace is stripped."""
+    assoc = _make_assoc(ae_title=b"PACSNODE        ")  # 16-byte padded AE title
+    handler = _make_handler(settings, minio_mock, redis_mock, db_factory_mock)
+    event = _make_event(assoc=assoc)
+
+    handler(event)
+
+    cursor = db_factory_mock.return_value.cursor.return_value.__enter__.return_value
+    params = cursor.execute.call_args[0][1]
+    assert params[3] == "PACSNODE"
+
+
+def test_source_pacs_columns_none_when_requestor_unavailable(
+    settings, minio_mock, redis_mock, db_factory_mock
+):
+    """When requestor attributes raise, source columns fall back to None (NULL in DB)."""
+    assoc = MagicMock()
+    assoc.requestor.ae_title  # access is fine ...
+    # ... but the whole requestor block raises
+    type(assoc).requestor = property(lambda self: (_ for _ in ()).throw(RuntimeError("no requestor")))
+
+    handler = _make_handler(settings, minio_mock, redis_mock, db_factory_mock)
+    event = _make_event(assoc=assoc)
+
+    result = handler(event)
+
+    assert result == STATUS_SUCCESS
+    cursor = db_factory_mock.return_value.cursor.return_value.__enter__.return_value
+    params = cursor.execute.call_args[0][1]
+    assert params[3] is None  # source_ae_title
+    assert params[4] is None  # source_host
+    assert params[5] is None  # source_port
 
 
 def test_second_cstore_increments_files_received(settings, minio_mock, redis_mock, db_factory_mock):

@@ -3,6 +3,8 @@
 Endpoints:
     GET  /config/webhook-url  — return the current PACS Simulator webhook URL
     PATCH /config/webhook-url — update the PACS Simulator webhook URL
+    GET  /config/auto-send    — return the current auto-send configuration
+    PATCH /config/auto-send   — update the auto-send configuration
 
 These endpoints are protected by JWT (admin dashboard access only).
 GET is also used internally but always returns the cached in-process value,
@@ -12,11 +14,11 @@ so workers do not need to call it — they use the PACS_WEBHOOK_URL env var.
 import logging
 
 import asyncpg
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from .. import db, webhook_config
+from .. import auto_send_config, db, webhook_config
 from ..dependencies import get_current_user
 
 logger = logging.getLogger(__name__)
@@ -26,6 +28,13 @@ router = APIRouter(prefix="/config", tags=["config"])
 
 class WebhookUrlBody(BaseModel):
     webhook_url: str
+
+
+class AutoSendBody(BaseModel):
+    mode: str
+    destination_ae: str
+    destination_host: str
+    destination_port: str
 
 
 @router.get("/webhook-url", dependencies=[Depends(get_current_user)])
@@ -47,3 +56,43 @@ async def patch_webhook_url(
     await webhook_config.update(pool, body.webhook_url)
     logger.info("webhook_url updated to %r", body.webhook_url)
     return {"webhook_url": body.webhook_url}
+
+
+@router.get("/auto-send", dependencies=[Depends(get_current_user)])
+async def get_auto_send() -> dict:
+    """Return the current auto-send configuration."""
+    return auto_send_config.get()
+
+
+@router.patch("/auto-send", dependencies=[Depends(get_current_user)])
+async def patch_auto_send(
+    body: AutoSendBody,
+    pool: asyncpg.Pool = Depends(db.get_pool),
+) -> dict:
+    """Update the auto-send configuration.
+
+    The change takes effect immediately (in-process cache updated) and is
+    persisted to the database so it survives service restarts.
+
+    Valid modes: "off", "same_pacs", "custom_pacs".
+    """
+    if body.mode not in auto_send_config.VALID_MODES:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Invalid mode {body.mode!r}. Must be one of: {', '.join(auto_send_config.VALID_MODES)}",
+        )
+    await auto_send_config.update(
+        pool,
+        body.mode,
+        body.destination_ae,
+        body.destination_host,
+        body.destination_port,
+    )
+    logger.info(
+        "auto_send config updated: mode=%r ae=%r host=%r port=%r",
+        body.mode,
+        body.destination_ae,
+        body.destination_host,
+        body.destination_port,
+    )
+    return auto_send_config.get()

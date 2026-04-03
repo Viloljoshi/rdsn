@@ -148,10 +148,30 @@ def make_store_handler(
             logger.error("MinIO write failed for originals/%s", s3_key, exc_info=exc)
             return STATUS_OUT_OF_RESOURCES
 
-        # ── 6. Atomic upsert — increment files_received ──────────────────────
+        # ── 6. Extract source PACS connection info from the association ─────────
+        # requestor.ae_title is bytes in pynetdicom — decode and strip whitespace.
+        # Any attribute access may fail (e.g. in tests or unusual association types),
+        # so we fall back to None for all three fields if anything goes wrong.
+        try:
+            requestor = event.assoc.requestor
+            source_ae_title = requestor.ae_title
+            if isinstance(source_ae_title, bytes):
+                source_ae_title = source_ae_title.decode("ascii", errors="replace").strip()
+            else:
+                source_ae_title = str(source_ae_title).strip() if source_ae_title else None
+            source_host = requestor.address or None
+            source_port = int(requestor.port) if requestor.port else None
+        except Exception:
+            source_ae_title = None
+            source_host = None
+            source_port = None
+
+        # ── 7. Atomic upsert — increment files_received ──────────────────────
         # INSERT on first file; ON CONFLICT increments counter and timestamp.
         # Never a read-modify-write — the increment expression is evaluated by
         # PostgreSQL under row-level lock, so concurrent handlers are safe.
+        # Source PACS columns are set on INSERT only — not overwritten on conflict,
+        # so the first file's connection info is authoritative.
         try:
             with contextlib.closing(db_factory()) as conn:
                 with conn:
@@ -160,15 +180,19 @@ def make_store_handler(
                             """
                             INSERT INTO studies
                                 (org_id, study_instance_uid, status,
-                                 files_received, last_file_received_at)
-                            VALUES (%s, %s, %s, 1, now())
+                                 files_received, last_file_received_at,
+                                 source_ae_title, source_host, source_port)
+                            VALUES (%s, %s, %s, 1, now(), %s, %s, %s)
                             ON CONFLICT (org_id, study_instance_uid)
                             DO UPDATE SET
                                 files_received = studies.files_received + 1,
                                 last_file_received_at = now()
                             RETURNING files_received
                             """,
-                            (settings.org_id, study_uid, StudyStatus.receiving),
+                            (
+                                settings.org_id, study_uid, StudyStatus.receiving,
+                                source_ae_title, source_host, source_port,
+                            ),
                         )
                         upsert_row = cur.fetchone()
                         is_first_file = upsert_row is not None and upsert_row[0] == 1
@@ -195,7 +219,7 @@ def make_store_handler(
             # Still return success to PACS — file is safe in object storage.
             return STATUS_SUCCESS
 
-        # ── 7. Register study in per-association registry ─────────────────────
+        # ── 8. Register study in per-association registry ─────────────────────
         # EVT_RELEASED/EVT_ABORTED handlers read this to know which studies to
         # enqueue. id(event.assoc) is stable for the full association lifetime.
         assoc_id = id(event.assoc)
