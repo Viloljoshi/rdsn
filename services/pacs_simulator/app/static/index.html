@@ -293,8 +293,8 @@ async function sendFiles(files) {
       console.error('Send error', err);
     }
   }
-  // Refresh studies table so newly-created studies appear promptly.
-  loadStudies();
+  // Refresh queue immediately so the new entry appears.
+  loadQueue();
 }
 
 // ── Queue rendering ──────────────────────────────────────────────────────────
@@ -492,6 +492,12 @@ function handleQueueUpdateEvent(evt) {
   const existingBadge = row.querySelector('.badge');
   if (existingBadge) {
     existingBadge.outerHTML = `<span class="badge badge-${status}"><span class="badge-dot"></span>${status}</span>`;
+  }
+
+  // C-STORE just finished — the study is now in the gateway DB, so refresh
+  // the studies table immediately instead of waiting for the 5 s poll.
+  if (status === 'done') {
+    loadStudies();
   }
 }
 
