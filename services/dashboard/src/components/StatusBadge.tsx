@@ -18,7 +18,7 @@ interface StatusBadgeProps {
 
 export function StatusBadge({ status, showSpinner = false }: StatusBadgeProps) {
   const style = STATUS_STYLES[status] ?? FALLBACK;
-  const isInProgress = status === 'anonymising' || status === 'restoring';
+  const isInProgress = status === 'received' || status === 'anonymising' || status === 'restoring';
 
   return (
     <span

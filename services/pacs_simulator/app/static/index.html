@@ -367,6 +367,10 @@ function renderStudies(data) {
         ↓ Anonymised
       </a>`;
       actions = sendBackBtn + dlBtn;
+    } else if (status === 'restoring') {
+      actions = `<button class="btn btn-indigo" disabled>
+        <span class="spinner"></span> Restoring…
+      </button>`;
     } else if (status === 'restored') {
       actions = `<a class="btn btn-purple" href="/api/studies/${s.alias_id}/anonymised" download>
         ↓ Anonymised
@@ -399,9 +403,10 @@ async function loadStudies() {
   } catch (_) {}
 }
 
-// Initial load
+// Initial load + 5 s polling fallback (catches up if SSE/webhook is missing).
 loadStudies();
 loadQueue();
+setInterval(loadStudies, 5000);
 
 // ── Send Back action ─────────────────────────────────────────────────────────
 async function sendBack(aliasId, btn) {
