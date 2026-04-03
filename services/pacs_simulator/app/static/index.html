@@ -321,6 +321,21 @@ async function loadQueue() {
   } catch (_) {}
 }
 
+// ── Auto-send config ─────────────────────────────────────────────────────────
+// Fetched from gateway; null = not yet loaded (fail open → show button).
+// 'off' → hide Send Back button; anything else → show it.
+let _autoSendMode = null;
+
+async function loadAutoSendConfig() {
+  try {
+    const r = await fetch('/api/config/auto-send');
+    if (r.ok) {
+      const cfg = await r.json();
+      _autoSendMode = (cfg.mode || 'off').toLowerCase();
+    }
+  } catch (_) {}
+}
+
 // ── Studies rendering ────────────────────────────────────────────────────────
 // Track in-flight restore requests to show spinner state.
 const restoreInFlight = new Set();
@@ -357,17 +372,18 @@ function renderStudies(data) {
     if (status === 'anonymised' || status === 'delivered') {
       const inFlight = restoreInFlight.has(s.alias_id);
       const isPending = _pendingRestores.has(s.alias_id);
-      const sendBackBtn = `<button
+      const sendBackEnabled = _autoSendMode !== 'off';
+      const sendBackBtn = sendBackEnabled ? `<button
         class="btn btn-indigo"
         onclick="sendBack('${s.alias_id}', this)"
         ${inFlight || isPending ? 'disabled' : ''}>
         ${inFlight ? '<span class="spinner"></span> Sending…' : isPending ? 'restoring…' : 'Send Back →'}
-      </button>`;
+      </button>` : '';
       const dlBtn = `<a class="btn btn-slate" href="/api/studies/${s.alias_id}/anonymised" download>
         ↓ Anonymised
       </a>`;
       actions = sendBackBtn + dlBtn;
-    } else if (status === 'restoring') {
+    } else if (status === 'restoring' && _autoSendMode !== 'off') {
       actions = `<button class="btn btn-indigo" disabled>
         <span class="spinner"></span> Restoring…
       </button>`;
@@ -404,9 +420,10 @@ async function loadStudies() {
 }
 
 // Initial load + 5 s polling fallback (catches up if SSE/webhook is missing).
-loadStudies();
+// Load auto-send config first so Send Back visibility is correct on first render.
+loadAutoSendConfig().then(() => loadStudies());
 loadQueue();
-setInterval(loadStudies, 5000);
+setInterval(async () => { await loadAutoSendConfig(); loadStudies(); }, 5000);
 
 // ── Send Back action ─────────────────────────────────────────────────────────
 async function sendBack(aliasId, btn) {

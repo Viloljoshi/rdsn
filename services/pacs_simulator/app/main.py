@@ -133,6 +133,10 @@ def create_app() -> Flask:
     # Studies proxy
     # -------------------------------------------------------------------------
 
+    @app.route("/api/config/auto-send")
+    def get_auto_send_config() -> Response:
+        return _proxy_get("/config/auto-send")
+
     @app.route("/api/studies")
     def list_studies() -> Response:
         params = {}
