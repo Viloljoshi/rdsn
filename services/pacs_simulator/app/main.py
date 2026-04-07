@@ -6,6 +6,7 @@ Routes:
   GET  /api/queue                     — return send queue status
   GET  /api/studies                   — proxy to gateway GET /studies
   GET  /api/studies/<id>/anonymised   — proxy + stream anonymised DICOM download
+  GET  /api/studies/<id>/restored     — proxy + stream restored DICOM download
   POST /api/studies/<id>/restore      — download anonymised then re-upload to /restore
   POST /api/webhook                   — receive study status event; broadcast to SSE clients
 
@@ -149,6 +150,14 @@ def create_app() -> Flask:
     @app.route("/api/studies/<alias_id>/anonymised")
     def download_anonymised(alias_id: str) -> Response:
         result = _proxy_stream(f"/studies/{alias_id}/anonymised")
+        if not isinstance(result, tuple):
+            return result
+        body, headers = result
+        return Response(body, status=200, headers=headers)
+
+    @app.route("/api/studies/<alias_id>/restored")
+    def download_restored(alias_id: str) -> Response:
+        result = _proxy_stream(f"/studies/{alias_id}/restored")
         if not isinstance(result, tuple):
             return result
         body, headers = result

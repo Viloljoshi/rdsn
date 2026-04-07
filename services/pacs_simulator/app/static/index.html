@@ -633,8 +633,10 @@ function renderStudies(data) {
         <span class="spinner"></span> Restoring\u2026
       </button>`;
     } else if (status === 'restored') {
-      actions = `<a class="btn btn-violet" href="/api/studies/${s.alias_id}/anonymised" download>
+      actions = `<a class="btn btn-secondary" href="/api/studies/${s.alias_id}/anonymised" download>
         \u2193 Anonymised
+      </a><a class="btn btn-violet" href="/api/studies/${s.alias_id}/restored" download>
+        \u2193 Restored
       </a>`;
     }
 
