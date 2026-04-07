@@ -7,7 +7,7 @@ import { useAuth } from '@/contexts/auth-context';
 import { fetcher, apiFetch } from '@/lib/api-client';
 import { StatusBadge } from '@/components/StatusBadge';
 import { PipelineProgress } from '@/components/PipelineProgress';
-import { ArrowLeft, Download, Loader2, Upload } from 'lucide-react';
+import { ArrowLeft, Download, Loader2, Upload, Clock, Hash, Calendar } from 'lucide-react';
 import Link from 'next/link';
 import { authToken } from '@/lib/auth-token';
 
@@ -84,7 +84,7 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
     a.download = `${aliasId}_anonymised.zip`;
     a.click();
     URL.revokeObjectURL(url);
-    mutate(); // refresh status (will transition to delivered)
+    mutate();
   }
 
   const canDownload = study?.status === 'anonymised' || study?.status === 'delivered';
@@ -92,93 +92,129 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
 
   if (error && !study) {
     return (
-      <div className="py-8 text-center text-gray-500 text-sm">
-        {error?.status === 404 ? 'Study not found.' : 'Unable to load study — please try again.'}
+      <div className="flex items-center justify-center py-20">
+        <div className="rounded-xl bg-slate-900/50 border border-white/[0.06] px-8 py-6 text-center">
+          <p className="text-sm text-slate-400">
+            {error?.status === 404 ? 'Study not found.' : 'Unable to load study — please try again.'}
+          </p>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="max-w-3xl mx-auto">
-      <Link href="/studies" className="inline-flex items-center gap-1 text-sm text-gray-500 hover:text-gray-900 mb-4">
-        <ArrowLeft className="w-4 h-4" /> Back to Studies
+    <div className="max-w-4xl mx-auto">
+      <Link
+        href="/studies"
+        className="inline-flex items-center gap-1.5 text-[13px] text-slate-500 hover:text-slate-300 transition-colors mb-6 group"
+      >
+        <ArrowLeft className="w-3.5 h-3.5 group-hover:-translate-x-0.5 transition-transform" />
+        Back to Studies
       </Link>
 
       {!study && (
-        <div className="flex items-center justify-center py-16 text-gray-400 text-sm">
-          <Loader2 className="w-4 h-4 mr-2 animate-spin" /> Loading…
+        <div className="flex items-center justify-center py-20 text-slate-500 text-sm">
+          <Loader2 className="w-5 h-5 mr-2.5 animate-spin text-indigo-400" /> Loading study...
         </div>
       )}
 
       {study && (
-        <>
-          {/* Header */}
-          <div className="bg-white rounded-xl border border-gray-200 p-6 mb-6">
-            <div className="flex items-center justify-between mb-4">
-              <h1 className="text-lg font-bold text-gray-900 font-mono text-sm">{study.alias_id}</h1>
+        <div className="space-y-5">
+          {/* ── Header card ── */}
+          <div className="rounded-2xl bg-gradient-to-br from-slate-900/80 to-slate-800/40 border border-white/[0.06] p-6 backdrop-blur-sm">
+            <div className="flex items-start justify-between mb-5">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500 mb-1.5">Study ID</p>
+                <h1 className="text-base font-bold text-white font-mono tracking-tight">{study.alias_id}</h1>
+              </div>
               <StatusBadge status={study.status} showSpinner />
             </div>
-            <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
-              <div>
-                <dt className="text-gray-500">Received</dt>
-                <dd className="text-gray-900">{study.created_at ? new Date(study.created_at).toLocaleString() : '—'}</dd>
+
+            <div className="grid grid-cols-2 gap-5">
+              <div className="flex items-start gap-3">
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/[0.04] ring-1 ring-inset ring-white/[0.06]">
+                  <Calendar className="h-3.5 w-3.5 text-slate-500" />
+                </div>
+                <div>
+                  <p className="text-[11px] font-medium text-slate-500">Received</p>
+                  <p className="text-[13px] text-slate-200 mt-0.5">{study.created_at ? new Date(study.created_at).toLocaleString() : '—'}</p>
+                </div>
               </div>
-              <div>
-                <dt className="text-gray-500">Updated</dt>
-                <dd className="text-gray-900">{study.updated_at ? new Date(study.updated_at).toLocaleString() : '—'}</dd>
+              <div className="flex items-start gap-3">
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/[0.04] ring-1 ring-inset ring-white/[0.06]">
+                  <Clock className="h-3.5 w-3.5 text-slate-500" />
+                </div>
+                <div>
+                  <p className="text-[11px] font-medium text-slate-500">Last Updated</p>
+                  <p className="text-[13px] text-slate-200 mt-0.5">{study.updated_at ? new Date(study.updated_at).toLocaleString() : '—'}</p>
+                </div>
               </div>
+
               {study.sha256_anonymised && (
-                <div className="col-span-2">
-                  <dt className="text-gray-500">SHA-256 (anonymised)</dt>
-                  <dd className="font-mono text-xs text-gray-600 break-all">{study.sha256_anonymised}</dd>
+                <div className="col-span-2 flex items-start gap-3">
+                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/[0.04] ring-1 ring-inset ring-white/[0.06]">
+                    <Hash className="h-3.5 w-3.5 text-slate-500" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[11px] font-medium text-slate-500">SHA-256 (anonymised)</p>
+                    <p className="font-mono text-[11px] text-slate-400 break-all mt-0.5 leading-relaxed">{study.sha256_anonymised}</p>
+                  </div>
                 </div>
               )}
               {study.sha256_restored && (
-                <div className="col-span-2">
-                  <dt className="text-gray-500">SHA-256 (restored)</dt>
-                  <dd className="font-mono text-xs text-gray-600 break-all">{study.sha256_restored}</dd>
+                <div className="col-span-2 flex items-start gap-3">
+                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/[0.04] ring-1 ring-inset ring-white/[0.06]">
+                    <Hash className="h-3.5 w-3.5 text-slate-500" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[11px] font-medium text-slate-500">SHA-256 (restored)</p>
+                    <p className="font-mono text-[11px] text-slate-400 break-all mt-0.5 leading-relaxed">{study.sha256_restored}</p>
+                  </div>
                 </div>
               )}
-            </dl>
+            </div>
           </div>
 
-          {/* Pipeline */}
-          <div className="bg-white rounded-xl border border-gray-200 p-6 mb-6">
-            <h2 className="text-sm font-semibold text-gray-700 mb-4">Pipeline Status</h2>
+          {/* ── Pipeline ── */}
+          <div className="rounded-2xl bg-slate-900/50 border border-white/[0.06] p-6 backdrop-blur-sm">
+            <h2 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500 mb-5">Pipeline Status</h2>
             <PipelineProgress status={study.status} updatedAt={study.updated_at} />
           </div>
 
-          {/* Actions */}
-          <div className="bg-white rounded-xl border border-gray-200 p-6 space-y-4">
-            <h2 className="text-sm font-semibold text-gray-700">Actions</h2>
+          {/* ── Actions ── */}
+          <div className="rounded-2xl bg-slate-900/50 border border-white/[0.06] p-6 backdrop-blur-sm space-y-5">
+            <h2 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">Actions</h2>
 
             {/* Download anonymised */}
             <div>
               <button
                 onClick={handleDownload}
                 disabled={!canDownload}
-                className="inline-flex items-center gap-2 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:bg-gray-200 disabled:text-gray-400 text-white font-medium py-2 px-4 text-sm transition-colors"
+                className="inline-flex items-center gap-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 disabled:from-slate-800 disabled:to-slate-800 disabled:text-slate-600 disabled:ring-1 disabled:ring-white/[0.06] text-white font-semibold py-2.5 px-5 text-[13px] transition-all duration-200 shadow-lg shadow-indigo-500/20 disabled:shadow-none"
               >
                 <Download className="w-4 h-4" />
                 Download Anonymised DICOM
               </button>
               {!canDownload && (
-                <p className="mt-1 text-xs text-gray-400">Available when status is &apos;anonymised&apos; or &apos;delivered&apos;.</p>
+                <p className="mt-2 text-[11px] text-slate-600">Available when status is &apos;anonymised&apos; or &apos;delivered&apos;.</p>
               )}
             </div>
 
             {/* Restore upload */}
             {canRestore && restoreStatus !== 'success' && (
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
+                <p className="text-[13px] font-medium text-slate-300 mb-2">
                   Upload processed DICOM (.dcm)
-                </label>
+                </p>
                 <label
-                  className={`inline-flex items-center gap-2 rounded-lg border-2 border-dashed px-4 py-2 text-sm cursor-pointer transition-colors
-                    ${restoreStatus === 'uploading' ? 'border-gray-200 text-gray-300 cursor-not-allowed' : 'border-blue-300 text-blue-600 hover:border-blue-500 hover:bg-blue-50'}`}
+                  className={`inline-flex items-center gap-2.5 rounded-xl border-2 border-dashed px-5 py-2.5 text-[13px] font-medium cursor-pointer transition-all duration-200
+                    ${restoreStatus === 'uploading'
+                      ? 'border-slate-700 text-slate-600 cursor-not-allowed'
+                      : 'border-indigo-500/30 text-indigo-300 hover:border-indigo-500/60 hover:bg-indigo-500/[0.05]'
+                    }`}
                 >
                   {restoreStatus === 'uploading' ? (
-                    <><Loader2 className="w-4 h-4 animate-spin" /> Uploading…</>
+                    <><Loader2 className="w-4 h-4 animate-spin" /> Uploading...</>
                   ) : (
                     <><Upload className="w-4 h-4" /> Upload &amp; Restore</>
                   )}
@@ -192,18 +228,20 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
                 </label>
 
                 {(restoreStatus === 'error' || restoreStatus === 'conflict') && restoreError && (
-                  <p className="mt-2 text-sm text-red-600" role="alert">{restoreError}</p>
+                  <div className="mt-3 rounded-lg bg-rose-500/[0.08] border border-rose-500/20 px-4 py-2.5 text-[13px] text-rose-300" role="alert">
+                    {restoreError}
+                  </div>
                 )}
               </div>
             )}
 
             {restoreStatus === 'success' && (
-              <div className="rounded-lg bg-green-50 border border-green-200 px-4 py-3 text-sm text-green-800">
+              <div className="rounded-lg bg-emerald-500/[0.08] border border-emerald-500/20 px-4 py-3 text-[13px] text-emerald-300">
                 Restore started — the pipeline will update within seconds.
               </div>
             )}
           </div>
-        </>
+        </div>
       )}
     </div>
   );
