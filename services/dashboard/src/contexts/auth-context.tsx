@@ -1,11 +1,6 @@
 'use client';
 
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useState,
-} from 'react';
+import { createContext, useContext, useState, useCallback, useEffect } from 'react';
 import { authToken } from '@/lib/auth-token';
 
 interface AuthContextValue {
@@ -17,9 +12,11 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [isAuthenticated, setIsAuthenticated] = useState(
-    () => authToken.get() !== null,
-  );
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+
+  useEffect(() => {
+    setIsAuthenticated(authToken.get() !== null);
+  }, []);
 
   const login = useCallback((token: string) => {
     authToken.set(token);

@@ -7,18 +7,14 @@
 
 import { authToken } from './auth-token';
 
-export async function apiFetch(
-  path: string,
-  init: RequestInit = {},
-): Promise<Response> {
-  // Read at call time so tests can override process.env before calling
-  const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000';
+// Read at module level — NEXT_PUBLIC_* vars are baked in at build time.
+const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000';
+
+export async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
   const token = authToken.get();
-  const headers: Record<string, string> = {
-    ...(init.headers as Record<string, string> | undefined),
-  };
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
+  const headers = new Headers(init?.headers);
+  if (token && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${token}`);
   }
   return fetch(`${API_BASE}${path}`, { ...init, headers });
 }

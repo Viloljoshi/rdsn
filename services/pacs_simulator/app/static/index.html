@@ -5,323 +5,331 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>PACS Simulator — RadiantShield</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <style>
-    /* ── Reset & Base ───────────────────────────────────────────────────── */
+    /* ── Reset & Tokens ────────────────────────────────────────────────── */
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
     :root {
-      --bg-deepest:  #060a13;
-      --bg-surface:  #0c1120;
-      --bg-elevated: #111827;
-      --bg-card:     rgba(17, 24, 39, 0.6);
+      --bg-deepest:  #030711;
+      --bg-surface:  #0a0f1c;
+      --bg-card:     rgba(15, 23, 42, 0.55);
+      --bg-card-solid:#0f172a;
       --border:      rgba(255, 255, 255, 0.06);
-      --border-hover:rgba(255, 255, 255, 0.1);
-      --text-primary:#f1f5f9;
+      --border-light:rgba(255, 255, 255, 0.10);
+      --text-primary:#f8fafc;
       --text-secondary:#94a3b8;
       --text-muted:  #475569;
-      --text-faint:  #334155;
-      --accent:      #6366f1;
-      --accent-hover:#818cf8;
-      --accent-glow: rgba(99, 102, 241, 0.15);
+      --text-faint:  #1e293b;
+      --indigo:      #6366f1;
       --violet:      #8b5cf6;
       --emerald:     #10b981;
       --amber:       #f59e0b;
       --rose:        #f43f5e;
       --cyan:        #06b6d4;
-      --radius-sm:   8px;
-      --radius-md:   12px;
-      --radius-lg:   16px;
-      --radius-xl:   20px;
+      --sky:         #0ea5e9;
+      --radius:      14px;
+      --radius-sm:   10px;
+      --radius-xs:   6px;
     }
 
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: var(--bg-deepest);
       color: var(--text-primary);
       min-height: 100vh;
-      padding: 0;
       -webkit-font-smoothing: antialiased;
-      -moz-osx-font-smoothing: grayscale;
+      overflow-x: hidden;
+    }
+
+    /* ── Ambient background ────────────────────────────────────────────── */
+    .ambient {
+      position: fixed; inset: 0; pointer-events: none; z-index: 0; overflow: hidden;
+    }
+    .ambient .orb {
+      position: absolute; border-radius: 50%; filter: blur(100px); opacity: 0.07;
+    }
+    .ambient .orb-1 { width: 700px; height: 700px; background: var(--indigo); top: -200px; left: -100px; }
+    .ambient .orb-2 { width: 500px; height: 500px; background: var(--violet); bottom: -150px; right: -100px; }
+    .ambient .orb-3 { width: 400px; height: 400px; background: var(--cyan); top: 40%; left: 50%; transform: translateX(-50%); }
+
+    /* Dot grid */
+    .ambient .grid {
+      position: absolute; inset: 0;
+      background-image: radial-gradient(rgba(255,255,255,0.03) 1px, transparent 1px);
+      background-size: 32px 32px;
     }
 
     /* ── App shell ─────────────────────────────────────────────────────── */
+    .app-wrapper { position: relative; z-index: 1; min-height: 100vh; display: flex; flex-direction: column; }
+
     .app-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 20px 32px;
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 16px 32px;
       border-bottom: 1px solid var(--border);
-      background: rgba(10, 15, 26, 0.8);
-      backdrop-filter: blur(20px);
-      -webkit-backdrop-filter: blur(20px);
-      position: sticky;
-      top: 0;
-      z-index: 50;
+      background: rgba(3, 7, 17, 0.75);
+      backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);
+      position: sticky; top: 0; z-index: 50;
     }
 
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }
+    .brand { display: flex; align-items: center; gap: 14px; }
 
     .brand-icon {
-      width: 36px; height: 36px;
-      border-radius: 10px;
-      background: linear-gradient(135deg, var(--accent), var(--violet));
+      width: 40px; height: 40px; border-radius: 12px;
+      background: linear-gradient(135deg, var(--indigo), var(--violet));
       display: flex; align-items: center; justify-content: center;
-      box-shadow: 0 4px 16px rgba(99, 102, 241, 0.25);
+      box-shadow: 0 0 24px rgba(99, 102, 241, 0.3), 0 0 0 1px rgba(99,102,241,0.15);
     }
+    .brand-icon svg { width: 20px; height: 20px; fill: none; stroke: white; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
-    .brand-icon svg { width: 20px; height: 20px; color: white; }
+    .brand-text h1 { font-size: 16px; font-weight: 800; color: white; letter-spacing: -0.03em; }
+    .brand-text span { display: block; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.18em; color: rgba(139,92,246,0.65); margin-top: 1px; }
 
-    .brand-text h1 {
-      font-size: 15px; font-weight: 700; color: white; letter-spacing: -0.02em;
+    .header-right { display: flex; align-items: center; gap: 16px; }
+
+    .compliance-strip { display: flex; gap: 6px; }
+    .compliance-badge {
+      padding: 3px 8px; border-radius: 6px; font-size: 9px; font-weight: 700;
+      text-transform: uppercase; letter-spacing: 0.08em;
+      border: 1px solid; backdrop-filter: blur(4px);
     }
-    .brand-text span {
-      font-size: 10px; font-weight: 600; text-transform: uppercase;
-      letter-spacing: 0.15em; color: rgba(99, 102, 241, 0.7);
-    }
+    .cb-hipaa   { color: #6ee7b7; background: rgba(16,185,129,0.06); border-color: rgba(16,185,129,0.15); }
+    .cb-gdpr    { color: #93c5fd; background: rgba(59,130,246,0.06); border-color: rgba(59,130,246,0.15); }
+    .cb-dpdp    { color: #fcd34d; background: rgba(245,158,11,0.06); border-color: rgba(245,158,11,0.15); }
 
     .status-pill {
-      display: inline-flex; align-items: center; gap: 6px;
-      padding: 6px 14px; border-radius: 999px;
-      background: rgba(16, 185, 129, 0.08);
-      border: 1px solid rgba(16, 185, 129, 0.2);
+      display: inline-flex; align-items: center; gap: 7px;
+      padding: 6px 16px; border-radius: 999px;
+      background: rgba(16, 185, 129, 0.06);
+      border: 1px solid rgba(16, 185, 129, 0.18);
       font-size: 11px; font-weight: 600; color: #6ee7b7;
     }
-    .status-pill .pulse-dot {
-      width: 6px; height: 6px; border-radius: 50%; background: var(--emerald);
-      animation: pulse-glow 2s ease-in-out infinite;
+    .pulse-dot {
+      position: relative; width: 7px; height: 7px; border-radius: 50%; background: var(--emerald);
+    }
+    .pulse-dot::after {
+      content: ''; position: absolute; inset: -3px; border-radius: 50%;
+      background: var(--emerald); animation: ping 1.5s cubic-bezier(0,0,.2,1) infinite; opacity: 0;
     }
 
-    .app-body { padding: 28px 32px; }
+    /* ── Content ───────────────────────────────────────────────────────── */
+    .app-body { flex: 1; padding: 28px 32px 20px; }
 
-    /* ── Layout ────────────────────────────────────────────────────────── */
     .layout {
-      display: grid;
-      grid-template-columns: 380px 1fr;
-      gap: 24px;
-      align-items: start;
+      display: grid; grid-template-columns: 400px 1fr;
+      gap: 20px; align-items: start;
     }
-    @media (max-width: 1024px) { .layout { grid-template-columns: 1fr; } }
+    @media (max-width: 1100px) { .layout { grid-template-columns: 1fr; } }
 
-    /* ── Card / Panel ──────────────────────────────────────────────────── */
+    /* ── Panel / Card ──────────────────────────────────────────────────── */
     .panel {
       background: var(--bg-card);
       border: 1px solid var(--border);
-      border-radius: var(--radius-xl);
-      padding: 24px;
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
+      border-radius: var(--radius);
+      padding: 22px;
+      backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+      transition: border-color 0.3s;
     }
+    .panel:hover { border-color: var(--border-light); }
     .panel + .panel { margin-top: 16px; }
 
-    .panel-header {
-      display: flex; align-items: center; gap: 10px; margin-bottom: 20px;
-    }
+    .panel-header { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
     .panel-icon {
-      width: 32px; height: 32px; border-radius: var(--radius-sm);
-      display: flex; align-items: center; justify-content: center;
-      flex-shrink: 0;
+      width: 36px; height: 36px; border-radius: var(--radius-sm);
+      display: flex; align-items: center; justify-content: center; flex-shrink: 0;
     }
-    .panel-icon svg { width: 16px; height: 16px; }
-    .panel-icon.upload { background: rgba(99, 102, 241, 0.1); color: var(--accent); border: 1px solid rgba(99, 102, 241, 0.15); }
-    .panel-icon.queue  { background: rgba(139, 92, 246, 0.1); color: var(--violet); border: 1px solid rgba(139, 92, 246, 0.15); }
-    .panel-icon.studies{ background: rgba(6, 182, 212, 0.1); color: var(--cyan); border: 1px solid rgba(6, 182, 212, 0.15); }
+    .panel-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .panel-icon.upload  { background: rgba(99,102,241,0.08); color: var(--indigo); border: 1px solid rgba(99,102,241,0.12); }
+    .panel-icon.queue   { background: rgba(139,92,246,0.08); color: var(--violet); border: 1px solid rgba(139,92,246,0.12); }
+    .panel-icon.studies { background: rgba(6,182,212,0.08); color: var(--cyan); border: 1px solid rgba(6,182,212,0.12); }
 
-    .panel-title {
-      font-size: 13px; font-weight: 600; color: var(--text-primary);
-    }
-    .panel-subtitle {
-      font-size: 11px; color: var(--text-muted);
-    }
+    .panel-title { font-size: 14px; font-weight: 700; color: var(--text-primary); letter-spacing: -0.01em; }
+    .panel-subtitle { font-size: 11px; color: var(--text-muted); margin-top: 1px; }
 
     /* ── Drop zone ─────────────────────────────────────────────────────── */
+    .drop-wrapper { position: relative; border-radius: var(--radius-sm); padding: 2px; }
+    .drop-wrapper::before {
+      content: ''; position: absolute; inset: 0; border-radius: inherit;
+      background: conic-gradient(from 0deg, var(--indigo), var(--violet), var(--cyan), var(--indigo));
+      opacity: 0; transition: opacity 0.4s;
+    }
+    .drop-wrapper:hover::before, .drop-wrapper.drag-over::before { opacity: 0.35; }
+    .drop-wrapper.drag-over::before { opacity: 0.7; animation: rotate-gradient 3s linear infinite; }
+
     #drop-zone {
-      border: 2px dashed rgba(99, 102, 241, 0.2);
-      border-radius: var(--radius-lg);
-      padding: 40px 24px;
-      text-align: center;
-      cursor: pointer;
-      transition: all 0.25s ease;
-      background: rgba(99, 102, 241, 0.02);
-      position: relative;
-      overflow: hidden;
+      position: relative; z-index: 1;
+      border: 2px dashed rgba(99,102,241,0.18);
+      border-radius: calc(var(--radius-sm) - 2px);
+      padding: 44px 28px;
+      text-align: center; cursor: pointer;
+      transition: all 0.3s ease;
+      background: var(--bg-card-solid);
     }
-    #drop-zone::before {
-      content: '';
-      position: absolute; inset: 0;
-      background: radial-gradient(ellipse at center, rgba(99, 102, 241, 0.06) 0%, transparent 70%);
-      opacity: 0; transition: opacity 0.3s;
+    .drop-wrapper:hover #drop-zone { border-color: rgba(99,102,241,0.35); }
+    .drop-wrapper.drag-over #drop-zone {
+      border-color: var(--indigo); background: rgba(99,102,241,0.04);
+      box-shadow: inset 0 0 60px rgba(99,102,241,0.05);
     }
-    #drop-zone:hover::before { opacity: 1; }
-    #drop-zone.drag-over {
-      border-color: var(--accent);
-      background: rgba(99, 102, 241, 0.06);
-      box-shadow: 0 0 32px rgba(99, 102, 241, 0.1);
-    }
-    #drop-zone.drag-over::before { opacity: 1; }
-    #drop-zone:hover { border-color: rgba(99, 102, 241, 0.35); }
 
     .drop-icon {
-      width: 48px; height: 48px; margin: 0 auto 12px;
-      border-radius: var(--radius-md);
-      background: rgba(99, 102, 241, 0.08);
-      border: 1px solid rgba(99, 102, 241, 0.12);
+      width: 56px; height: 56px; margin: 0 auto 16px; border-radius: 16px;
+      background: linear-gradient(135deg, rgba(99,102,241,0.1), rgba(139,92,246,0.1));
+      border: 1px solid rgba(99,102,241,0.1);
       display: flex; align-items: center; justify-content: center;
+      box-shadow: 0 0 20px rgba(99,102,241,0.08);
     }
-    .drop-icon svg { width: 22px; height: 22px; color: var(--accent); }
+    .drop-icon svg { width: 24px; height: 24px; stroke: var(--indigo); fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 
-    .drop-title {
-      font-size: 14px; font-weight: 600; color: var(--text-primary); margin-bottom: 4px;
-    }
-    .drop-hint { font-size: 12px; color: var(--text-muted); margin-bottom: 16px; }
-    .drop-buttons { display: flex; gap: 8px; justify-content: center; position: relative; z-index: 1; }
+    .drop-title { font-size: 15px; font-weight: 700; color: var(--text-primary); margin-bottom: 4px; letter-spacing: -0.01em; }
+    .drop-hint { font-size: 12px; color: var(--text-muted); margin-bottom: 20px; }
+    .drop-buttons { display: flex; gap: 8px; justify-content: center; }
 
     #file-input, #folder-input { display: none; }
 
     #drop-feedback {
-      min-height: 1.4em; margin-top: 12px;
-      font-size: 12px; font-weight: 500;
-      position: relative; z-index: 1;
+      min-height: 1.6em; margin-top: 16px;
+      font-size: 12px; font-weight: 600;
     }
 
     /* ── Queue ──────────────────────────────────────────────────────────── */
-    .queue-list { display: flex; flex-direction: column; gap: 6px; min-height: 40px; }
+    .queue-list { display: flex; flex-direction: column; gap: 6px; }
     .queue-item {
       display: flex; align-items: center; gap: 10px;
-      background: rgba(255, 255, 255, 0.02);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      padding: 10px 14px;
-      transition: background 0.15s;
+      background: rgba(255,255,255,0.015); border: 1px solid var(--border);
+      border-radius: var(--radius-xs); padding: 10px 14px;
+      transition: all 0.2s;
     }
-    .queue-item:hover { background: rgba(255, 255, 255, 0.04); }
+    .queue-item:hover { background: rgba(255,255,255,0.035); border-color: var(--border-light); }
     .queue-item .filename {
       flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-      font-size: 12px; color: var(--text-secondary);
+      font-size: 12px; color: var(--text-secondary); font-weight: 500;
     }
-    .queue-empty {
-      color: var(--text-muted); font-size: 12px; text-align: center; padding: 20px 0;
-    }
+    .queue-empty { color: var(--text-muted); font-size: 12px; text-align: center; padding: 24px 0; }
 
-    /* ── Studies table ─────────────────────────────────────────────────── */
-    .studies-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    /* ── Studies panel ─────────────────────────────────────────────────── */
+    .stats-row {
+      display: flex; gap: 10px; margin-bottom: 18px; flex-wrap: wrap;
+    }
+    .stat-card {
+      flex: 1; min-width: 90px; padding: 12px 14px;
+      background: rgba(255,255,255,0.02); border: 1px solid var(--border);
+      border-radius: var(--radius-xs); text-align: center;
+      transition: border-color 0.2s;
+    }
+    .stat-card:hover { border-color: var(--border-light); }
+    .stat-value {
+      font-size: 22px; font-weight: 800; letter-spacing: -0.03em;
+      background: linear-gradient(135deg, var(--text-primary), var(--text-secondary));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+    .stat-label { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.1em; color: var(--text-muted); margin-top: 2px; }
+
+    .studies-table { width: 100%; border-collapse: collapse; }
     .studies-table th {
-      text-align: left; padding: 8px 12px;
-      font-size: 11px; font-weight: 600; text-transform: uppercase;
-      letter-spacing: 0.08em; color: var(--text-muted);
+      text-align: left; padding: 10px 14px;
+      font-size: 10px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.1em; color: var(--text-muted);
       border-bottom: 1px solid var(--border);
     }
     .studies-table td {
-      padding: 12px 12px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+      padding: 14px 14px; border-bottom: 1px solid rgba(255,255,255,0.025);
       vertical-align: middle;
     }
-    .studies-table tbody tr { transition: background 0.15s; }
-    .studies-table tbody tr:hover { background: rgba(255, 255, 255, 0.02); }
+    .studies-table tbody tr { transition: all 0.2s; }
+    .studies-table tbody tr:hover { background: rgba(255,255,255,0.025); }
     .studies-table tr:last-child td { border-bottom: none; }
     .alias {
-      font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;
-      font-size: 11px; color: var(--text-secondary); font-weight: 500;
+      font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', 'Menlo', monospace;
+      font-size: 11px; color: var(--text-secondary); font-weight: 600;
     }
     .ts {
       color: var(--text-muted); font-size: 11px;
-      font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;
+      font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', 'Menlo', monospace;
     }
-    .studies-empty { color: var(--text-muted); font-size: 12px; text-align: center; padding: 32px 0; }
+    .studies-empty {
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      padding: 48px 0; color: var(--text-muted);
+    }
+    .studies-empty-icon {
+      width: 56px; height: 56px; border-radius: 16px; margin-bottom: 14px;
+      background: rgba(255,255,255,0.02); border: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: center;
+    }
+    .studies-empty-icon svg { width: 24px; height: 24px; stroke: var(--text-muted); fill: none; stroke-width: 1.5; }
+    .studies-empty-title { font-size: 14px; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px; }
+    .studies-empty-hint { font-size: 12px; color: var(--text-muted); }
     .actions { display: flex; gap: 6px; flex-wrap: wrap; }
 
-    /* ── Status badges ─────────────────────────────────────────────────── */
+    /* ── Badges ─────────────────────────────────────────────────────────── */
     .badge {
       display: inline-flex; align-items: center; gap: 6px;
-      padding: 3px 10px; border-radius: 999px;
-      font-size: 10px; font-weight: 650; text-transform: uppercase;
+      padding: 4px 11px; border-radius: 999px;
+      font-size: 10px; font-weight: 700; text-transform: uppercase;
       letter-spacing: 0.06em; white-space: nowrap;
-      backdrop-filter: blur(4px);
+      border: 1px solid; backdrop-filter: blur(4px);
     }
-    .badge-dot {
-      width: 5px; height: 5px; border-radius: 50%; flex-shrink: 0;
-    }
+    .badge-dot { width: 5px; height: 5px; border-radius: 50%; flex-shrink: 0; }
 
-    .badge-queued     { background: rgba(148, 163, 184, 0.08); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.12); }
+    .badge-queued     { background: rgba(148,163,184,0.06); color: #94a3b8; border-color: rgba(148,163,184,0.1); }
     .badge-queued     .badge-dot { background: #64748b; }
-    .badge-sending    { background: rgba(99, 102, 241, 0.08); color: #a5b4fc; border: 1px solid rgba(99, 102, 241, 0.15); }
+    .badge-sending    { background: rgba(99,102,241,0.06); color: #a5b4fc; border-color: rgba(99,102,241,0.12); }
     .badge-sending    .badge-dot { background: #6366f1; animation: pulse-glow 1.5s infinite; }
-    .badge-done       { background: rgba(16, 185, 129, 0.08); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.15); }
+    .badge-done       { background: rgba(16,185,129,0.06); color: #6ee7b7; border-color: rgba(16,185,129,0.12); }
     .badge-done       .badge-dot { background: #10b981; }
-    .badge-failed     { background: rgba(244, 63, 94, 0.08); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.15); }
+    .badge-failed     { background: rgba(244,63,94,0.06); color: #fda4af; border-color: rgba(244,63,94,0.12); }
     .badge-failed     .badge-dot { background: #f43f5e; }
-
-    .badge-received    { background: rgba(148, 163, 184, 0.08); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.12); }
+    .badge-received    { background: rgba(148,163,184,0.06); color: #94a3b8; border-color: rgba(148,163,184,0.1); }
     .badge-received    .badge-dot { background: #64748b; }
-    .badge-anonymising { background: rgba(99, 102, 241, 0.08); color: #a5b4fc; border: 1px solid rgba(99, 102, 241, 0.15); }
+    .badge-anonymising { background: rgba(99,102,241,0.06); color: #a5b4fc; border-color: rgba(99,102,241,0.12); }
     .badge-anonymising .badge-dot { background: #6366f1; animation: pulse-glow 1.5s infinite; }
-    .badge-anonymised  { background: rgba(16, 185, 129, 0.08); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.15); }
+    .badge-anonymised  { background: rgba(16,185,129,0.06); color: #6ee7b7; border-color: rgba(16,185,129,0.12); }
     .badge-anonymised  .badge-dot { background: #10b981; }
-    .badge-delivered   { background: rgba(6, 182, 212, 0.08); color: #67e8f9; border: 1px solid rgba(6, 182, 212, 0.15); }
+    .badge-delivered   { background: rgba(6,182,212,0.06); color: #67e8f9; border-color: rgba(6,182,212,0.12); }
     .badge-delivered   .badge-dot { background: #06b6d4; }
-    .badge-restoring   { background: rgba(245, 158, 11, 0.08); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.15); }
+    .badge-restoring   { background: rgba(245,158,11,0.06); color: #fcd34d; border-color: rgba(245,158,11,0.12); }
     .badge-restoring   .badge-dot { background: #f59e0b; animation: pulse-glow 1.5s infinite; }
-    .badge-restored    { background: rgba(139, 92, 246, 0.08); color: #c4b5fd; border: 1px solid rgba(139, 92, 246, 0.15); }
+    .badge-restored    { background: rgba(139,92,246,0.06); color: #c4b5fd; border-color: rgba(139,92,246,0.12); }
     .badge-restored    .badge-dot { background: #8b5cf6; }
-    .badge-unknown     { background: rgba(148, 163, 184, 0.08); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.12); }
+    .badge-unknown     { background: rgba(148,163,184,0.06); color: #94a3b8; border-color: rgba(148,163,184,0.1); }
     .badge-unknown     .badge-dot { background: #475569; }
 
     /* ── Buttons ───────────────────────────────────────────────────────── */
     .btn {
       display: inline-flex; align-items: center; gap: 6px;
-      padding: 6px 14px; border-radius: var(--radius-sm); border: none;
-      font-size: 12px; font-weight: 600; cursor: pointer;
-      transition: all 0.2s ease;
-      text-decoration: none; white-space: nowrap;
-      letter-spacing: 0.01em;
+      padding: 7px 16px; border-radius: var(--radius-xs); border: none;
+      font-family: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+      transition: all 0.2s ease; text-decoration: none; white-space: nowrap;
     }
     .btn:hover { transform: translateY(-1px); }
     .btn:active { transform: translateY(0); }
     .btn:disabled { opacity: 0.35; cursor: not-allowed; transform: none; }
 
     .btn-primary {
-      background: linear-gradient(135deg, var(--accent), var(--violet));
+      background: linear-gradient(135deg, var(--indigo), var(--violet));
       color: #fff;
-      box-shadow: 0 2px 12px rgba(99, 102, 241, 0.3);
+      box-shadow: 0 2px 16px rgba(99,102,241,0.35), inset 0 1px 0 rgba(255,255,255,0.1);
     }
-    .btn-primary:hover { box-shadow: 0 4px 20px rgba(99, 102, 241, 0.4); }
+    .btn-primary:hover { box-shadow: 0 4px 24px rgba(99,102,241,0.45), inset 0 1px 0 rgba(255,255,255,0.1); }
 
     .btn-secondary {
-      background: rgba(255, 255, 255, 0.05);
-      color: var(--text-secondary);
+      background: rgba(255,255,255,0.04); color: var(--text-secondary);
       border: 1px solid var(--border);
     }
-    .btn-secondary:hover {
-      background: rgba(255, 255, 255, 0.08);
-      border-color: var(--border-hover);
-      color: var(--text-primary);
-    }
-
-    .btn-accent {
-      background: linear-gradient(135deg, #059669, #06b6d4);
-      color: #fff;
-      box-shadow: 0 2px 12px rgba(6, 182, 212, 0.25);
-    }
+    .btn-secondary:hover { background: rgba(255,255,255,0.07); border-color: var(--border-light); color: var(--text-primary); }
 
     .btn-violet {
-      background: rgba(139, 92, 246, 0.12);
-      color: #c4b5fd;
-      border: 1px solid rgba(139, 92, 246, 0.2);
+      background: rgba(139,92,246,0.1); color: #c4b5fd;
+      border: 1px solid rgba(139,92,246,0.18);
     }
-    .btn-violet:hover {
-      background: rgba(139, 92, 246, 0.18);
-    }
+    .btn-violet:hover { background: rgba(139,92,246,0.16); }
 
     .spinner {
       width: 12px; height: 12px;
-      border: 2px solid rgba(255,255,255,0.2);
-      border-top-color: #fff;
-      border-radius: 50%;
-      animation: spin 0.7s linear infinite;
-      flex-shrink: 0;
+      border: 2px solid rgba(255,255,255,0.2); border-top-color: #fff;
+      border-radius: 50%; animation: spin 0.7s linear infinite; flex-shrink: 0;
     }
 
     .error-text {
@@ -329,59 +337,86 @@
       display: flex; align-items: center; gap: 4px;
     }
 
+    /* ── Footer ────────────────────────────────────────────────────────── */
+    .app-footer {
+      padding: 16px 32px; border-top: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 10px; color: var(--text-muted);
+    }
+    .footer-compliance { display: flex; gap: 16px; }
+    .footer-compliance span { font-weight: 600; text-transform: uppercase; letter-spacing: 0.1em; }
+
     /* ── Animations ────────────────────────────────────────────────────── */
     @keyframes pulse-glow {
-      0%, 100% { opacity: 1; box-shadow: 0 0 0 0 currentColor; }
-      50% { opacity: 0.4; }
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.3; }
+    }
+    @keyframes ping {
+      75%, 100% { transform: scale(2.2); opacity: 0; }
     }
     @keyframes spin { to { transform: rotate(360deg); } }
     @keyframes fade-in {
-      from { opacity: 0; transform: translateY(4px); }
+      from { opacity: 0; transform: translateY(6px); }
       to { opacity: 1; transform: translateY(0); }
     }
-    .fade-in { animation: fade-in 0.3s ease-out; }
+    @keyframes rotate-gradient {
+      to { filter: hue-rotate(360deg); }
+    }
+    .fade-in { animation: fade-in 0.35s ease-out; }
 
     /* ── Scrollbar ─────────────────────────────────────────────────────── */
     ::-webkit-scrollbar { width: 6px; }
     ::-webkit-scrollbar-track { background: transparent; }
-    ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.08); border-radius: 3px; }
-    ::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.15); }
+    ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.06); border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.12); }
   </style>
 </head>
 <body>
 
+<!-- Ambient background -->
+<div class="ambient">
+  <div class="grid"></div>
+  <div class="orb orb-1"></div>
+  <div class="orb orb-2"></div>
+  <div class="orb orb-3"></div>
+</div>
+
+<div class="app-wrapper">
+
 <!-- ── Header ──────────────────────────────────────────────────────── -->
-<div class="app-header">
+<header class="app-header">
   <div class="brand">
     <div class="brand-icon">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-      </svg>
+      <svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
     </div>
     <div class="brand-text">
       <h1>RadiantShield</h1>
       <span>PACS Simulator</span>
     </div>
   </div>
-  <div class="status-pill">
-    <span class="pulse-dot"></span>
-    Connected
+  <div class="header-right">
+    <div class="compliance-strip">
+      <span class="compliance-badge cb-hipaa">HIPAA</span>
+      <span class="compliance-badge cb-gdpr">GDPR</span>
+      <span class="compliance-badge cb-dpdp">DPDP 2023</span>
+    </div>
+    <div class="status-pill">
+      <span class="pulse-dot"></span>
+      Connected
+    </div>
   </div>
-</div>
+</header>
 
 <!-- ── Body ────────────────────────────────────────────────────────── -->
 <div class="app-body">
 <div class="layout">
 
-  <!-- ── Left column: Send + Queue ─────────────────────────────────── -->
+  <!-- ── Left: Send + Queue ────────────────────────────────────────── -->
   <div>
-    <!-- Send panel -->
     <div class="panel">
       <div class="panel-header">
         <div class="panel-icon upload">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
-          </svg>
+          <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
         </div>
         <div>
           <div class="panel-title">Send DICOM Files</div>
@@ -389,32 +424,28 @@
         </div>
       </div>
 
-      <div id="drop-zone">
-        <div class="drop-icon">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M13 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V9z"/><polyline points="13 2 13 9 20 9"/>
-          </svg>
+      <div class="drop-wrapper" id="drop-wrapper">
+        <div id="drop-zone">
+          <div class="drop-icon">
+            <svg viewBox="0 0 24 24"><path d="M14.5 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 12 15 15"/></svg>
+          </div>
+          <div class="drop-title">Drop .dcm files or folders here</div>
+          <div class="drop-hint">Supports individual files, multiple selection, and folder uploads</div>
+          <div class="drop-buttons">
+            <button class="btn btn-primary" id="browse-files-btn">Browse Files</button>
+            <button class="btn btn-secondary" id="browse-folder-btn">Browse Folder</button>
+          </div>
+          <div id="drop-feedback"></div>
+          <input type="file" id="file-input" multiple accept=".dcm" />
+          <input type="file" id="folder-input" webkitdirectory multiple />
         </div>
-        <div class="drop-title">Drop .dcm files or folders here</div>
-        <div class="drop-hint">or use the buttons below to browse</div>
-        <div class="drop-buttons">
-          <button class="btn btn-secondary" id="browse-files-btn">Browse Files</button>
-          <button class="btn btn-secondary" id="browse-folder-btn">Browse Folder</button>
-        </div>
-        <div id="drop-feedback"></div>
-        <input type="file" id="file-input" multiple accept=".dcm" />
-        <input type="file" id="folder-input" webkitdirectory multiple />
       </div>
     </div>
 
-    <!-- Queue panel -->
     <div class="panel">
       <div class="panel-header">
         <div class="panel-icon queue">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/>
-            <line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>
-          </svg>
+          <svg viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
         </div>
         <div>
           <div class="panel-title">Send Queue</div>
@@ -427,40 +458,59 @@
     </div>
   </div>
 
-  <!-- ── Right column: Studies ─────────────────────────────────────── -->
+  <!-- ── Right: Studies ────────────────────────────────────────────── -->
   <div class="panel">
     <div class="panel-header">
       <div class="panel-icon studies">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>
-        </svg>
+        <svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
       </div>
       <div>
         <div class="panel-title">Studies</div>
         <div class="panel-subtitle">Anonymisation pipeline status</div>
       </div>
     </div>
+    <div id="studies-stats" class="stats-row" style="display:none"></div>
     <div id="studies-container">
-      <div class="studies-empty">Loading studies...</div>
+      <div class="studies-empty">
+        <div class="studies-empty-icon">
+          <svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+        </div>
+        <div class="studies-empty-title">No studies yet</div>
+        <div class="studies-empty-hint">Drop a .dcm file to begin the anonymisation pipeline</div>
+      </div>
     </div>
   </div>
 
 </div>
 </div>
 
+<!-- ── Footer ──────────────────────────────────────────────────────── -->
+<footer class="app-footer">
+  <div class="footer-compliance">
+    <span>HIPAA Compliant</span>
+    <span>GDPR Ready</span>
+    <span>DPDP 2023</span>
+    <span>IT Act 2000</span>
+  </div>
+  <div>RadiantShield v1.0 &middot; PHI/PII Anonymisation Platform</div>
+</footer>
+
+</div><!-- /app-wrapper -->
+
 <script>
 // ── Drag-and-drop ───────────────────────────────────────────────────────────
 const dropZone = document.getElementById('drop-zone');
+const dropWrapper = document.getElementById('drop-wrapper');
 const fileInput = document.getElementById('file-input');
 const folderInput = document.getElementById('folder-input');
 
 document.getElementById('browse-files-btn').addEventListener('click', e => { e.stopPropagation(); fileInput.click(); });
 document.getElementById('browse-folder-btn').addEventListener('click', e => { e.stopPropagation(); folderInput.click(); });
-dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('drag-over'); });
-dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
+dropZone.addEventListener('dragover', e => { e.preventDefault(); dropWrapper.classList.add('drag-over'); });
+dropZone.addEventListener('dragleave', () => dropWrapper.classList.remove('drag-over'));
 dropZone.addEventListener('drop', async e => {
   e.preventDefault();
-  dropZone.classList.remove('drag-over');
+  dropWrapper.classList.remove('drag-over');
   const items = Array.from(e.dataTransfer.items);
   try {
     const files = await collectDcmFiles(items);
@@ -504,9 +554,7 @@ async function collectDcmFiles(dataTransferItems) {
     .map(item => item.webkitGetAsEntry && item.webkitGetAsEntry())
     .filter(Boolean);
   const files = [];
-  for (const entry of entries) {
-    await traverseEntry(entry, files);
-  }
+  for (const entry of entries) { await traverseEntry(entry, files); }
   return files.filter(f => f.name.toLowerCase().endsWith('.dcm'));
 }
 
@@ -517,9 +565,7 @@ function traverseEntry(entry, acc) {
       err => { console.warn('Could not read file entry, skipping:', err); resolve(); }
     ));
   }
-  if (entry.isDirectory) {
-    return readAllEntries(entry.createReader(), acc);
-  }
+  if (entry.isDirectory) { return readAllEntries(entry.createReader(), acc); }
   return Promise.resolve();
 }
 
@@ -527,9 +573,7 @@ async function readAllEntries(reader, acc) {
   for (;;) {
     const batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
     if (!batch.length) break;
-    for (const child of batch) {
-      await traverseEntry(child, acc);
-    }
+    for (const child of batch) { await traverseEntry(child, acc); }
   }
 }
 
@@ -537,11 +581,8 @@ async function sendFiles(files) {
   for (const file of files) {
     const fd = new FormData();
     fd.append('file', file);
-    try {
-      await fetch('/api/send', { method: 'POST', body: fd });
-    } catch (err) {
-      console.error('Send error', err);
-    }
+    try { await fetch('/api/send', { method: 'POST', body: fd }); }
+    catch (err) { console.error('Send error', err); }
   }
   loadQueue();
 }
@@ -564,10 +605,7 @@ function renderQueue(items) {
 }
 
 async function loadQueue() {
-  try {
-    const r = await fetch('/api/queue');
-    if (r.ok) renderQueue(await r.json());
-  } catch (_) {}
+  try { const r = await fetch('/api/queue'); if (r.ok) renderQueue(await r.json()); } catch (_) {}
 }
 
 // ── Auto-send config ─────────────────────────────────────────────────────────
@@ -576,10 +614,7 @@ let _autoSendMode = null;
 async function loadAutoSendConfig() {
   try {
     const r = await fetch('/api/config/auto-send');
-    if (r.ok) {
-      const cfg = await r.json();
-      _autoSendMode = (cfg.mode || 'off').toLowerCase();
-    }
+    if (r.ok) { const cfg = await r.json(); _autoSendMode = (cfg.mode || 'off').toLowerCase(); }
   } catch (_) {}
 }
 
@@ -594,16 +629,37 @@ function statusBadge(status) {
 
 function fmtTime(iso) {
   if (!iso) return '\u2014';
-  try {
-    return new Date(iso).toLocaleTimeString();
-  } catch (_) { return iso; }
+  try { return new Date(iso).toLocaleTimeString(); } catch (_) { return iso; }
+}
+
+function renderStats(studies) {
+  const el = document.getElementById('studies-stats');
+  if (!studies.length) { el.style.display = 'none'; return; }
+  el.style.display = 'flex';
+  const counts = {};
+  studies.forEach(s => { const st = (s.status || 'unknown').toLowerCase(); counts[st] = (counts[st] || 0) + 1; });
+  const total = studies.length;
+  const active = (counts['anonymising'] || 0) + (counts['restoring'] || 0);
+  const complete = (counts['anonymised'] || 0) + (counts['delivered'] || 0) + (counts['restored'] || 0);
+  el.innerHTML = `
+    <div class="stat-card"><div class="stat-value">${total}</div><div class="stat-label">Total</div></div>
+    <div class="stat-card"><div class="stat-value">${active}</div><div class="stat-label">Processing</div></div>
+    <div class="stat-card"><div class="stat-value">${complete}</div><div class="stat-label">Complete</div></div>
+    <div class="stat-card"><div class="stat-value">${counts['received'] || 0}</div><div class="stat-label">Queued</div></div>
+  `;
 }
 
 function renderStudies(data) {
   const studies = data.studies || [];
   const el = document.getElementById('studies-container');
+  renderStats(studies);
+
   if (!studies.length) {
-    el.innerHTML = '<div class="studies-empty">No studies yet. Drop a .dcm file to begin.</div>';
+    el.innerHTML = `<div class="studies-empty">
+      <div class="studies-empty-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg></div>
+      <div class="studies-empty-title">No studies yet</div>
+      <div class="studies-empty-hint">Drop a .dcm file to begin the anonymisation pipeline</div>
+    </div>`;
     return;
   }
 
@@ -611,33 +667,19 @@ function renderStudies(data) {
     const alias = (s.alias_id || '').substring(0, 8);
     const status = (s.status || '').toLowerCase();
     const ts = fmtTime(s.updated_at);
-
     let actions = '';
 
     if (status === 'anonymised' || status === 'delivered') {
       const inFlight = restoreInFlight.has(s.alias_id);
       const isPending = _pendingRestores.has(s.alias_id);
       const sendBackEnabled = _autoSendMode !== 'off';
-      const sendBackBtn = sendBackEnabled ? `<button
-        class="btn btn-primary"
-        onclick="sendBack('${s.alias_id}', this)"
-        ${inFlight || isPending ? 'disabled' : ''}>
-        ${inFlight ? '<span class="spinner"></span> Sending\u2026' : isPending ? 'Restoring\u2026' : 'Send Back \u2192'}
-      </button>` : '';
-      const dlBtn = `<a class="btn btn-secondary" href="/api/studies/${s.alias_id}/anonymised" download>
-        \u2193 Anonymised
-      </a>`;
+      const sendBackBtn = sendBackEnabled ? `<button class="btn btn-primary" onclick="sendBack('${s.alias_id}', this)" ${inFlight || isPending ? 'disabled' : ''}>${inFlight ? '<span class="spinner"></span> Sending\u2026' : isPending ? 'Restoring\u2026' : 'Send Back \u2192'}</button>` : '';
+      const dlBtn = `<a class="btn btn-secondary" href="/api/studies/${s.alias_id}/anonymised" download>\u2193 Anonymised</a>`;
       actions = sendBackBtn + dlBtn;
     } else if (status === 'restoring' && _autoSendMode !== 'off') {
-      actions = `<button class="btn btn-primary" disabled>
-        <span class="spinner"></span> Restoring\u2026
-      </button>`;
+      actions = `<button class="btn btn-primary" disabled><span class="spinner"></span> Restoring\u2026</button>`;
     } else if (status === 'restored') {
-      actions = `<a class="btn btn-secondary" href="/api/studies/${s.alias_id}/anonymised" download>
-        \u2193 Anonymised
-      </a><a class="btn btn-violet" href="/api/studies/${s.alias_id}/restored" download>
-        \u2193 Restored
-      </a>`;
+      actions = `<a class="btn btn-secondary" href="/api/studies/${s.alias_id}/anonymised" download>\u2193 Anonymised</a><a class="btn btn-violet" href="/api/studies/${s.alias_id}/restored" download>\u2193 Restored</a>`;
     }
 
     return `<tr data-alias-id="${escHtml(s.alias_id || '')}">
@@ -649,111 +691,68 @@ function renderStudies(data) {
   }).join('');
 
   el.innerHTML = `<table class="studies-table">
-    <thead><tr>
-      <th>Alias ID</th>
-      <th>Status</th>
-      <th>Updated</th>
-      <th>Actions</th>
-    </tr></thead>
+    <thead><tr><th>Alias ID</th><th>Status</th><th>Updated</th><th>Actions</th></tr></thead>
     <tbody>${rows}</tbody>
   </table>`;
 }
 
 async function loadStudies() {
-  try {
-    const r = await fetch('/api/studies');
-    if (r.ok) renderStudies(await r.json());
-  } catch (_) {}
+  try { const r = await fetch('/api/studies'); if (r.ok) renderStudies(await r.json()); } catch (_) {}
 }
 
 loadAutoSendConfig().then(() => loadStudies());
 loadQueue();
 setInterval(async () => { await loadAutoSendConfig(); loadStudies(); }, 5000);
 
-// ── Send Back action ─────────────────────────────────────────────────────────
+// ── Send Back ────────────────────────────────────────────────────────────────
 async function sendBack(aliasId, btn) {
   if (restoreInFlight.has(aliasId) || _pendingRestores.has(aliasId)) return;
   restoreInFlight.add(aliasId);
   btn.disabled = true;
   btn.innerHTML = '<span class="spinner"></span> Sending\u2026';
-
   try {
     const r = await fetch(`/api/studies/${aliasId}/restore`, { method: 'POST' });
     if (!r.ok) {
       const body = await r.json().catch(() => ({ error: r.statusText }));
       alert(`Send Back failed: ${body.error || r.statusText}`);
-      restoreInFlight.delete(aliasId);
-      btn.disabled = false;
-      btn.innerHTML = 'Send Back \u2192';
+      restoreInFlight.delete(aliasId); btn.disabled = false; btn.innerHTML = 'Send Back \u2192';
       return;
     }
-    restoreInFlight.delete(aliasId);
-    _pendingRestores.add(aliasId);
-    btn.innerHTML = 'Restoring\u2026';
+    restoreInFlight.delete(aliasId); _pendingRestores.add(aliasId); btn.innerHTML = 'Restoring\u2026';
   } catch (err) {
     alert(`Send Back error: ${err}`);
-    restoreInFlight.delete(aliasId);
-    btn.disabled = false;
-    btn.innerHTML = 'Send Back \u2192';
+    restoreInFlight.delete(aliasId); btn.disabled = false; btn.innerHTML = 'Send Back \u2192';
   }
 }
 
-// ── Real-time SSE updates ─────────────────────────────────────────────────────
+// ── SSE ──────────────────────────────────────────────────────────────────────
 let _studiesReloadTimer = null;
 
 function handleStudyStatusEvent(evt) {
   if (evt.alias_id) {
     const status = (evt.status || '').toLowerCase();
-    if (status === 'restored' && _pendingRestores.has(evt.alias_id)) {
-      _pendingRestores.delete(evt.alias_id);
-    }
+    if (status === 'restored' && _pendingRestores.has(evt.alias_id)) _pendingRestores.delete(evt.alias_id);
   }
-
   clearTimeout(_studiesReloadTimer);
-  _studiesReloadTimer = setTimeout(() => {
-    _studiesReloadTimer = null;
-    loadStudies();
-  }, 200);
+  _studiesReloadTimer = setTimeout(() => { _studiesReloadTimer = null; loadStudies(); }, 200);
 }
 
 function handleQueueUpdateEvent(evt) {
   const uid = evt.study_uid || '';
   const row = uid ? document.querySelector(`.queue-item[data-study-uid="${CSS.escape(uid)}"]`) : null;
-
-  if (!row) {
-    loadQueue();
-    return;
-  }
-
+  if (!row) { loadQueue(); return; }
   const status = (evt.status || 'unknown').toLowerCase();
   const existingBadge = row.querySelector('.badge');
-  if (existingBadge) {
-    existingBadge.outerHTML = `<span class="badge badge-${status}"><span class="badge-dot"></span>${status}</span>`;
-  }
-
-  if (status === 'done') {
-    loadStudies();
-  }
+  if (existingBadge) existingBadge.outerHTML = `<span class="badge badge-${status}"><span class="badge-dot"></span>${status}</span>`;
+  if (status === 'done') loadStudies();
 }
 
 const evtSource = new EventSource('/api/events');
-
-evtSource.addEventListener('study_status', (e) => {
-  const evt = JSON.parse(e.data);
-  handleStudyStatusEvent(evt);
-});
-
-evtSource.addEventListener('queue_update', (e) => {
-  const evt = JSON.parse(e.data);
-  handleQueueUpdateEvent(evt);
-});
-
+evtSource.addEventListener('study_status', e => handleStudyStatusEvent(JSON.parse(e.data)));
+evtSource.addEventListener('queue_update', e => handleQueueUpdateEvent(JSON.parse(e.data)));
 evtSource.onerror = () => console.warn('SSE connection error \u2014 reconnecting...');
 
-// ── Utility ──────────────────────────────────────────────────────────────────
-function escHtml(s) {
-  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-}
+function escHtml(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 </script>
 </body>
 </html>

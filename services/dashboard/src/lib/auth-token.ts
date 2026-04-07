@@ -1,20 +1,14 @@
-/**
- * In-memory JWT token store.
- *
- * Stored at module level — XSS-safe (not in localStorage/sessionStorage),
- * survives SPA navigation, lost on page refresh (acceptable for demo).
- */
-
-let _token: string | null = null;
+const TOKEN_KEY = 'rs_token';
 
 export const authToken = {
   get(): string | null {
-    return _token;
+    if (typeof window === 'undefined') return null;
+    return localStorage.getItem(TOKEN_KEY);
   },
-  set(token: string): void {
-    _token = token;
+  set(token: string) {
+    localStorage.setItem(TOKEN_KEY, token);
   },
-  clear(): void {
-    _token = null;
+  clear() {
+    localStorage.removeItem(TOKEN_KEY);
   },
 };
