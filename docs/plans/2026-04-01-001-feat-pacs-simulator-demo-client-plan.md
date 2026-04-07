@@ -1,7 +1,7 @@
 ---
 title: "feat: PACS Simulator — Demo Client Application"
 type: feat
-status: active
+status: completed
 date: 2026-04-01
 origin: docs/brainstorms/2026-04-01-pacs-simulator-requirements.md
 ---

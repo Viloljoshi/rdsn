@@ -8,6 +8,7 @@ No authentication — isolated by the `backend` Docker network (internal: true).
 """
 
 import asyncio
+import json
 import logging
 from typing import Any
 from uuid import UUID
@@ -28,10 +29,11 @@ def _get_pool(request: Request) -> asyncpg.Pool:
 class EventCreateRequest(BaseModel):
     event_type: str
     org_id: str
-    alias_id: str | None = None
+    alias_id: UUID | None = None
     actor: str | None = None
     outcome: str
     metadata: dict[str, Any] | None = None
+    study_instance_uid: str | None = None
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -40,18 +42,6 @@ async def create_event(
     pool: asyncpg.Pool = Depends(_get_pool),
 ) -> dict:
     """Append an audit event. Append-only — no update or delete."""
-    alias_uuid: UUID | None = None
-    if body.alias_id is not None:
-        try:
-            alias_uuid = UUID(body.alias_id)
-        except ValueError:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=f"alias_id is not a valid UUID: {body.alias_id!r}",
-            )
-
-    import json
-
     metadata_json = json.dumps(body.metadata) if body.metadata else None
 
     try:
@@ -65,10 +55,11 @@ async def create_event(
                 """,
                 body.event_type,
                 body.org_id,
-                alias_uuid,
+                body.alias_id,
                 body.actor,
                 body.outcome,
                 metadata_json,
+                # study_instance_uid is accepted but never persisted — PHI guard
             )
     except asyncio.TimeoutError:
         raise HTTPException(
@@ -99,7 +90,7 @@ async def list_events(
                        created_at, metadata
                 FROM audit_events
                 WHERE org_id = $1
-                ORDER BY created_at DESC
+                ORDER BY created_at DESC, id DESC
                 LIMIT $2 OFFSET $3
                 """,
                 org_id,
@@ -121,7 +112,7 @@ async def list_events(
             "actor": row["actor"],
             "outcome": row["outcome"],
             "created_at": row["created_at"].isoformat(),
-            "metadata": dict(row["metadata"]) if row["metadata"] else None,
+            "metadata": json.loads(row["metadata"]) if row["metadata"] else None,
         }
         for row in rows
     ]

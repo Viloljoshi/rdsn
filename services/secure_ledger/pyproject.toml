@@ -1,7 +1,7 @@
 [project]
 name = "secure_ledger"
 version = "0.1.0"
-description = "DICOM Platform — Secure Ledger Service (encrypted PHI↔alias_id storage)"
+description = "RadiantShield — Secure Ledger Service (encrypted PHI↔alias_id storage)"
 requires-python = ">=3.12"
 dependencies = [
     "shared",

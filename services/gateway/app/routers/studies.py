@@ -4,6 +4,7 @@ Endpoints:
     GET  /studies                        — paginated list scoped to the caller's org
     GET  /studies/{alias_id}             — single study detail
     GET  /studies/{alias_id}/anonymised  — download anonymised DICOM as streaming ZIP
+    GET  /studies/{alias_id}/restored    — download restored DICOM ZIP
     POST /studies/{alias_id}/deliver     — enqueue C-STORE push job
     POST /studies/{alias_id}/restore     — upload processed ZIP, enqueue restore job
 
@@ -23,6 +24,7 @@ import httpx
 import redis
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
+from starlette.concurrency import iterate_in_threadpool
 from minio import Minio
 from minio.error import S3Error
 from pydantic import BaseModel, Field
@@ -502,7 +504,6 @@ async def upload_restore(
 
 
 async def _record_restore_download_audit(
-    pool: asyncpg.Pool,
     org_id: str,
     alias_id: str,
     actor: str | None,
@@ -560,7 +561,7 @@ async def download_restored(
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
             """
-            SELECT alias_id, status, study_instance_uid
+            SELECT alias_id, status
             FROM studies
             WHERE org_id = $1 AND alias_id = $2::uuid
             """,
@@ -577,12 +578,12 @@ async def download_restored(
     if row["status"] != StudyStatus.restored:
         return JSONResponse(
             status_code=404,
-            content=_err("study_not_found", "Study not found"),
+            content=_err("study_not_restored", "Study has not been restored yet"),
         )
 
     s3_key = f"processed/{org_id}/{alias_id}/restore.zip"
     try:
-        minio_response = minio.get_object("processed", s3_key)
+        minio.stat_object("processed", s3_key)
     except S3Error as exc:
         if exc.code == "NoSuchKey":
             return JSONResponse(
@@ -591,23 +592,15 @@ async def download_restored(
             )
         raise
 
-    def _stream_restore():
-        try:
-            yield from minio_response.stream(65536)
-        finally:
-            minio_response.close()
-            minio_response.release_conn()
-
     background_tasks.add_task(
         _record_restore_download_audit,
-        pool,
         org_id,
         alias_id,
         user.get("sub"),
     )
 
     return StreamingResponse(
-        _stream_restore(),
+        iterate_in_threadpool(_minio_chunks_generator(minio, "processed", s3_key)),
         media_type="application/zip",
         headers={
             "Content-Disposition": f'attachment; filename="study_{alias_id}_restored.zip"',

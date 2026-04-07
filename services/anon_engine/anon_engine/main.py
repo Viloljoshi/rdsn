@@ -37,6 +37,7 @@ from shared.queue_names import ANON_JOBS, ANON_JOBS_PROCESSING, DELIVER_JOBS
 from shared.study_status import StudyStatus
 
 from .anonymise import anonymise
+from .audit_client import AuditClient
 from .config import AnonEngineSettings
 from .ledger_client import LedgerClient
 
@@ -352,6 +353,7 @@ def _process_job(
     redis_client,
     db_factory,
     ledger_client: LedgerClient,
+    audit_client: AuditClient | None = None,
 ) -> None:
     """Process one anonymisation job end-to-end (study-level).
 
@@ -421,6 +423,15 @@ def _process_job(
             org_id=org_id,
             status=StudyStatus.anonymised,
         )
+        if audit_client is not None:
+            audit_client.record(
+                event_type="study.anonymised",
+                org_id=org_id,
+                alias_id=alias_id,
+                actor="anon-engine",
+                outcome="success",
+                study_instance_uid=study_uid,
+            )
         _maybe_enqueue_deliver(org_id, study_uid, alias_id, redis_client, db_factory)
         redis_client.lrem(ANON_JOBS_PROCESSING, 1, raw_job)
         return
@@ -515,6 +526,15 @@ def _process_job(
         org_id=org_id,
         status=StudyStatus.anonymised,
     )
+    if audit_client is not None:
+        audit_client.record(
+            event_type="study.anonymised",
+            org_id=org_id,
+            alias_id=alias_id,
+            actor="anon-engine",
+            outcome="success",
+            study_instance_uid=study_uid,
+        )
     _maybe_enqueue_deliver(org_id, study_uid, alias_id, redis_client, db_factory)
 
     # ── Remove from processing queue ─────────────────────────────────────────
@@ -533,6 +553,7 @@ def run_loop(
     redis_client,
     db_factory,
     ledger_client: LedgerClient,
+    audit_client: AuditClient | None = None,
 ) -> None:
     """Blocking job loop. Runs until the process receives SIGTERM/SIGINT."""
     _recover_orphaned_jobs(redis_client, db_factory, settings.org_id)
@@ -560,7 +581,7 @@ def run_loop(
             continue
 
         try:
-            _process_job(raw_job, settings, minio_client, redis_client, db_factory, ledger_client)
+            _process_job(raw_job, settings, minio_client, redis_client, db_factory, ledger_client, audit_client)
         except Exception:
             logger.exception(
                 "Job processing failed — job remains in anon_jobs_processing for operator review. "
@@ -598,11 +619,13 @@ def main() -> None:
         return psycopg2.connect(settings.database_url)
 
     ledger_client = LedgerClient(base_url=settings.secure_ledger_url)
+    audit_client = AuditClient(base_url=settings.audit_log_url)
 
     try:
-        run_loop(settings, minio_client, redis_client, db_factory, ledger_client)
+        run_loop(settings, minio_client, redis_client, db_factory, ledger_client, audit_client)
     finally:
         ledger_client.close()
+        audit_client.close()
 
 
 if __name__ == "__main__":

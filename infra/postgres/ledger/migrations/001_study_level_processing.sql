@@ -32,7 +32,20 @@ ALTER TABLE studies ADD CONSTRAINT studies_status_check CHECK (
 COMMIT;
 
 -- CREATE INDEX CONCURRENTLY cannot run inside a transaction block.
--- Run this statement separately after the transaction above has committed.
+-- Run these statements separately after the transaction above has committed.
+-- They are idempotent (IF NOT EXISTS) and safe to re-run on databases that
+-- already have these indexes from 01_schema.sql.
+
+-- Required by the timer loop (idle receiving-study scan) and list endpoint.
+CREATE INDEX CONCURRENTLY IF NOT EXISTS studies_org_status_idx
+  ON studies (org_id, status);
+
+-- Required by every alias_id lookup (deliver, restore, download).
+CREATE INDEX CONCURRENTLY IF NOT EXISTS studies_alias_id_idx
+  ON studies (alias_id)
+  WHERE alias_id IS NOT NULL;
+
+-- Required by anonymisation engine lookups by StudyInstanceUID.
 CREATE INDEX CONCURRENTLY IF NOT EXISTS studies_alias_study_uid_idx
   ON studies (alias_study_uid)
   WHERE alias_study_uid IS NOT NULL;

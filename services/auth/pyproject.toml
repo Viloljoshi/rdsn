@@ -1,7 +1,7 @@
 [project]
 name = "auth"
 version = "0.1.0"
-description = "DICOM Platform — Auth Service (demo-scoped JWT issuance)"
+description = "RadiantShield — Auth Service (demo-scoped JWT issuance)"
 requires-python = ">=3.12"
 dependencies = [
     "shared",

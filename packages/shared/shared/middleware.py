@@ -10,7 +10,7 @@ propagation across service calls) or generated as a new UUID4.
 import uuid
 
 import structlog
-from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import Response
 
@@ -20,7 +20,7 @@ logger = structlog.get_logger(__name__)
 class RequestContextMiddleware(BaseHTTPMiddleware):
     """Bind per-request context to structlog and propagate X-Request-ID."""
 
-    async def dispatch(self, request: Request, call_next) -> Response:  # type: ignore[override]
+    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         # Clear any context left from a previous request in this worker.
         # Critical for async workers where coroutines from different requests
         # may interleave — without this, context leaks across requests.

@@ -29,7 +29,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 def create_app() -> FastAPI:
     app = FastAPI(
-        title="DICOM Platform — Auth Service",
+        title="RadiantShield — Auth Service",
         description="Demo-scoped JWT issuance for two hardcoded users.",
         version="0.1.0",
         lifespan=lifespan,

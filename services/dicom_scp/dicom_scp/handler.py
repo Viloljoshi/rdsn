@@ -231,7 +231,7 @@ def make_store_handler(
     return handle_store
 
 
-def _enqueue_studies(study_uids, redis_client, db_factory: Callable, org_id: str) -> None:
+def _enqueue_studies(study_uids, redis_client, db_factory: Callable, org_id: str, audit_client=None) -> None:
     """Attempt to transition each study from 'receiving' → 'received' and enqueue.
 
     Uses a conditional UPDATE (WHERE status='receiving') as the at-most-once guard.
@@ -242,6 +242,7 @@ def _enqueue_studies(study_uids, redis_client, db_factory: Callable, org_id: str
         redis_client: Thread-safe redis.Redis instance.
         db_factory: Callable returning a fresh psycopg2 connection.
         org_id: Organisation ID for the studies.
+        audit_client: Optional AuditClient — records study.received events when provided.
     """
     for study_uid in study_uids:
         try:
@@ -277,6 +278,29 @@ def _enqueue_studies(study_uids, redis_client, db_factory: Callable, org_id: str
             redis_client.rpush(ANON_JOBS, job_payload)
             logger.info("Enqueued anon_job for study %s", study_uid)
 
+            if audit_client is not None:
+                source_ae = None
+                try:
+                    with contextlib.closing(db_factory()) as conn:
+                        with conn.cursor() as cur:
+                            cur.execute(
+                                "SELECT source_ae_title FROM studies WHERE org_id = %s AND study_instance_uid = %s",
+                                (org_id, study_uid),
+                            )
+                            row = cur.fetchone()
+                    if row:
+                        source_ae = row[0]
+                except Exception:
+                    pass
+                audit_client.record(
+                    event_type="study.received",
+                    org_id=org_id,
+                    alias_id=None,
+                    actor=source_ae,
+                    outcome="success",
+                    study_instance_uid=study_uid,
+                )
+
         except Exception:
             logger.exception(
                 "Failed to enqueue study %s (org=%s) — will be retried by timer fallback",
@@ -290,6 +314,7 @@ def make_released_handler(
     registry_lock: threading.Lock,
     redis_client,
     db_factory: Callable,
+    audit_client=None,
 ):
     """Return an EVT_RELEASED handler that enqueues studies received in this association.
 
@@ -317,7 +342,7 @@ def make_released_handler(
             "EVT_RELEASED: enqueueing %d study(s) for assoc %d: %s",
             len(study_uids), assoc_id, study_uids,
         )
-        _enqueue_studies(study_uids, redis_client, db_factory, settings.org_id)
+        _enqueue_studies(study_uids, redis_client, db_factory, settings.org_id, audit_client)
 
     return handle_released
 
@@ -328,6 +353,7 @@ def make_aborted_handler(
     registry_lock: threading.Lock,
     redis_client,
     db_factory: Callable,
+    audit_client=None,
 ):
     """Return an EVT_ABORTED handler that enqueues studies if enough files were received.
 
@@ -389,6 +415,6 @@ def make_aborted_handler(
             "EVT_ABORTED: enqueueing %d eligible study(s) for assoc %d: %s",
             len(eligible), assoc_id, eligible,
         )
-        _enqueue_studies(eligible, redis_client, db_factory, settings.org_id)
+        _enqueue_studies(eligible, redis_client, db_factory, settings.org_id, audit_client)
 
     return handle_aborted

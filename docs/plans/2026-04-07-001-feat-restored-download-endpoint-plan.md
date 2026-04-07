@@ -1,7 +1,7 @@
 ---
 title: "feat: Add GET /studies/{alias_id}/restored download endpoint"
 type: feat
-status: active
+status: completed
 date: 2026-04-07
 origin: docs/brainstorms/2026-04-07-001-restored-download-endpoint-requirements.md
 ---

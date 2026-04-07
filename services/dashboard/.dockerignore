@@ -1,0 +1,9 @@
+node_modules
+.next
+.git
+*.md
+.env*
+coverage
+# Exclude Jest Babel config — Next.js production build uses SWC.
+# babel.config.js is only needed for local Jest runs, not Docker builds.
+babel.config.js

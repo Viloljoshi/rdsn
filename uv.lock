@@ -436,6 +436,7 @@ name = "dicom-scp"
 version = "0.1.0"
 source = { virtual = "services/dicom_scp" }
 dependencies = [
+    { name = "httpx" },
     { name = "minio" },
     { name = "psycopg2-binary" },
     { name = "pydicom" },
@@ -446,6 +447,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "httpx", specifier = ">=0.27" },
     { name = "minio", specifier = ">=7.2" },
     { name = "psycopg2-binary", specifier = ">=2.9" },
     { name = "pydicom", specifier = ">=3.0.2" },
