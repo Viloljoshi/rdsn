@@ -9,4 +9,5 @@ dependencies = [
     "prometheus-fastapi-instrumentator>=7.1",
     "prometheus-client>=0.20",
     "pydantic-settings>=2",
+    "cryptography>=42",
 ]

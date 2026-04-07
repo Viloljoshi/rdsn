@@ -1,0 +1,17 @@
+[project]
+name = "pacs_simulator"
+version = "0.1.0"
+description = "RadiantShield — PACS Simulator demo client (Flask, port 3002)"
+requires-python = ">=3.12"
+dependencies = [
+    "flask>=3.0",
+    "gunicorn>=22.0",
+    "requests>=2.32",
+    "pynetdicom>=2.1",
+    "pydicom>=2.4",
+    "redis>=5.0",
+    "shared",
+]
+
+[tool.uv.sources]
+shared = { workspace = true }

@@ -13,3 +13,35 @@ class GatewaySettings(BaseAppSettings):
     service_name: str = "gateway"
     database_url: str = "postgresql://ledger_user:ledger_password_changeme@db-ledger/alias_ledger"
     redis_url: str = "redis://valkey:6379/0"
+
+    # JWT verification — must match the value in the auth service.
+    # No default — gateway refuses to start if JWT_SECRET is not set.
+    jwt_secret: str
+
+    # CORS — dashboard origin (comma-separated for multiple origins).
+    frontend_origin: str = "http://localhost:3001"
+
+    # Internal URL of the auth service (not on the frontend network).
+    auth_service_url: str = "http://auth:8001"
+
+    # MinIO — object storage for DICOM files (originals, anonymised, processed).
+    # Defaults match MinIO's built-in dev credentials; production overrides via env.
+    minio_endpoint: str = "minio:9000"
+    minio_access_key: str = "minioadmin"
+    minio_secret_key: str = "minioadmin"
+    minio_secure: bool = False
+
+    # Internal URL of the audit log service.
+    audit_log_url: str = "http://audit-log:8005"
+
+    # PACS Simulator webhook URL — seeds platform_settings on first start.
+    # Leave empty to disable webhook delivery (non-demo environments).
+    pacs_webhook_url: str = ""
+
+    # Auto-send configuration — seeds platform_settings on first start.
+    # mode: "off" | "same_pacs" | "custom_pacs"
+    # destination_port stored as string in platform_settings; convert to int when needed.
+    auto_send_mode: str = "off"
+    auto_send_ae: str = ""
+    auto_send_host: str = ""
+    auto_send_port: str = "0"

@@ -8,11 +8,16 @@ skips the lifespan and the /metrics route would not exist.
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from app.main import create_app
+JWT_SECRET = "test_gateway_secret_32_bytes_xyz!"
 
 
 @pytest.fixture
-def app():
+def app(monkeypatch):
+    monkeypatch.setenv("JWT_SECRET", JWT_SECRET)
+    monkeypatch.setenv("FRONTEND_ORIGIN", "http://localhost:3001")
+    monkeypatch.setenv("AUTH_SERVICE_URL", "http://auth:8001")
+    # Lazy import — GatewaySettings() reads JWT_SECRET at module init time
+    from app.main import create_app
     return create_app()
 
 

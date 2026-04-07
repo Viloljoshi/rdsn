@@ -1,23 +1,32 @@
--- Audit Log Database — Phase 1 initialization
--- This script runs once when the db-audit container is first created.
+-- Audit Log Database — Phase 2 (demo scope)
+-- Runs once on first container start via docker-entrypoint-initdb.d.
+-- Destroy volume to re-run: make destroy FORCE=1 && make up
 --
--- Phase 8 (Audit Log Service) will add the append-only audit record tables
--- with hash-chain tamper evidence (HIPAA audit control requirement).
--- Phase 11 (Kubernetes) will evaluate pgaudit configuration.
+-- Note: Hash chaining (tamper evidence) is deferred to production scope.
+-- This demo implementation is append-only but not tamper-evident.
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
--- Placeholder: Phase 8 will create these tables
--- CREATE TABLE audit_records (
---   id            BIGSERIAL PRIMARY KEY,
---   event_type    TEXT NOT NULL,
---   org_id        TEXT NOT NULL,
---   study_id      TEXT,
---   alias_id      UUID,
---   actor         TEXT NOT NULL,
---   ts            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
---   outcome       TEXT NOT NULL,          -- 'success' | 'failure'
---   sha256        TEXT NOT NULL,          -- SHA-256 of this record's content
---   prev_sha256   TEXT                    -- SHA-256 of the previous record (chain integrity)
--- );
--- Hash chaining makes log tampering detectable — required for HIPAA audit controls.
+-- -------------------------------------------------------------------------
+-- audit_events
+--   Append-only audit trail. No DELETE or UPDATE is permitted by the
+--   Audit Log service — enforced at the application layer.
+--   study_instance_uid is stored here for internal cross-referencing but
+--   is NEVER returned in any client-facing API response (see gateway proxy).
+-- -------------------------------------------------------------------------
+CREATE TABLE audit_events (
+  id                 BIGSERIAL   PRIMARY KEY,
+  event_type         TEXT        NOT NULL,
+  org_id             TEXT        NOT NULL,
+  study_instance_uid TEXT,
+  alias_id           UUID,
+  actor              TEXT,
+  outcome            TEXT        NOT NULL,
+  metadata           JSONB,
+  created_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Optimised for dashboard audit viewer: latest events per org first.
+CREATE INDEX audit_events_org_time_idx ON audit_events (org_id, created_at DESC);
+-- Allow fast lookup by alias_id (study detail audit trail).
+CREATE INDEX audit_events_alias_id_idx ON audit_events (alias_id) WHERE alias_id IS NOT NULL;

@@ -216,6 +216,79 @@ services:
   # ---------------------------------------------------------------------------
   # gateway — FastAPI API Gateway (the only externally-accessible service)
   # ---------------------------------------------------------------------------
+  # ---------------------------------------------------------------------------
+  # auth — JWT issuance service (demo-scoped: two hardcoded users)
+  # Internal only — no published port. Gateway proxies /auth/token to this.
+  # ---------------------------------------------------------------------------
+  auth:
+    build:
+      context: .
+      dockerfile: services/auth/Dockerfile
+      target: runtime
+    environment:
+      ENV: ${ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      JWT_SECRET: ${JWT_SECRET}
+      AUTH_ADMIN_PASSWORD_HASH: ${AUTH_ADMIN_PASSWORD_HASH}
+      AUTH_READONLY_PASSWORD_HASH: ${AUTH_READONLY_PASSWORD_HASH}
+      DEMO_ORG_ID: ${DEMO_ORG_ID:-demo-org}
+    networks:
+      - backend
+      - monitoring
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8001/health/live', timeout=4)\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # dicom-scp — DICOM C-STORE ingest service (port 11112)
+  # Accepts DICOM files from any PACS/storescu, writes to MinIO originals/,
+  # upserts a studies row, and enqueues an anon_job to Valkey.
+  # Exposed on the frontend network so external PACS simulators can reach it.
+  # ---------------------------------------------------------------------------
+  dicom-scp:
+    build:
+      context: .
+      dockerfile: services/dicom_scp/Dockerfile
+      target: runtime
+    environment:
+      ENV: ${ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      ORG_ID: ${DEMO_ORG_ID:-demo-org}
+      DICOM_AE_TITLE: ${DICOM_AE_TITLE:-DICOM_SCP}
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+      DATABASE_URL: postgresql://${LEDGER_DB_USER}:${LEDGER_DB_PASSWORD}@db-ledger/alias_ledger
+      REDIS_URL: redis://:${VALKEY_PASSWORD}@valkey:6379/0
+      PACS_WEBHOOK_URL: ${PACS_WEBHOOK_URL:-http://pacs-simulator:3002/api/webhook}
+    ports:
+      - "11112:11112"  # bound to all interfaces — accepts connections from remote PACS systems
+    networks:
+      - frontend
+      - backend
+      - storage
+      - monitoring
+    depends_on:
+      db-ledger:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    healthcheck:
+      # TCP connect to port 11112 — confirms pynetdicom is bound and accepting connections.
+      # Uses Python from the runtime image; no extra tooling required.
+      test: ["CMD-SHELL", "python -c \"import socket,sys; s=socket.socket(); s.settimeout(5); r=s.connect_ex(('localhost',11112)); s.close(); sys.exit(r)\""]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+
   gateway:
     build:
       context: .
@@ -226,6 +299,14 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DATABASE_URL: postgresql://${LEDGER_DB_USER}:${LEDGER_DB_PASSWORD}@db-ledger/alias_ledger
       REDIS_URL: redis://:${VALKEY_PASSWORD}@valkey:6379/0
+      JWT_SECRET: ${JWT_SECRET}
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:3001}
+      AUTH_SERVICE_URL: http://auth:8001
+      AUDIT_LOG_URL: http://audit-log:8005
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+      PACS_WEBHOOK_URL: ${PACS_WEBHOOK_URL:-http://pacs-simulator:3002/api/webhook}
     ports:
       - "8000:8000"
     networks:
@@ -240,4 +321,212 @@ services:
         condition: service_healthy
       minio-init:
         condition: service_completed_successfully
+      auth:
+        condition: service_healthy
+      secure-ledger:
+        condition: service_healthy
+      audit-log:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health/live', timeout=4)\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # anon-engine — Anonymisation Engine worker (Phase 7)
+  # Consumes anon_jobs from Valkey, strips PHI, writes to MinIO anonymised/,
+  # calls secure-ledger to store encrypted PHI, updates studies.status.
+  # No published port — all communication is internal (backend + storage networks).
+  # Prometheus metrics exposed on port 8002 (monitoring network only).
+  # ---------------------------------------------------------------------------
+  anon-engine:
+    build:
+      context: .
+      dockerfile: services/anon_engine/Dockerfile
+      target: runtime
+    environment:
+      ENV: ${ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      ORG_ID: ${DEMO_ORG_ID:-demo-org}
+      DATABASE_URL: postgresql://${LEDGER_DB_USER}:${LEDGER_DB_PASSWORD}@db-ledger/alias_ledger
+      REDIS_URL: redis://:${VALKEY_PASSWORD}@valkey:6379/0
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+      SECURE_LEDGER_URL: http://secure-ledger:8004
+      PACS_WEBHOOK_URL: ${PACS_WEBHOOK_URL:-http://pacs-simulator:3002/api/webhook}
+    networks:
+      - backend
+      - storage
+      - monitoring
+    depends_on:
+      db-ledger:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+      secure-ledger:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # audit-log — Audit Log Service (Phase 10)
+  # Append-only audit event store backed by db-audit.
+  # Internal only — no published port. Gateway proxies /audit-events to this.
+  # ---------------------------------------------------------------------------
+  audit-log:
+    build:
+      context: .
+      dockerfile: services/audit_log/Dockerfile
+      target: runtime
+    environment:
+      ENV: ${ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DATABASE_URL: postgresql://${AUDIT_DB_USER}:${AUDIT_DB_PASSWORD}@db-audit/audit_log
+    networks:
+      - backend
+      - monitoring
+    depends_on:
+      db-audit:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8005/health/ready', timeout=4)\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # restore-engine — Restore Engine worker (Phase 9)
+  # Consumes restore_jobs from Valkey, re-injects PHI from Secure Ledger,
+  # writes restored DICOM to MinIO processed/, updates study status.
+  # Prometheus metrics on port 8003 (monitoring network only).
+  # ---------------------------------------------------------------------------
+  restore-engine:
+    build:
+      context: .
+      dockerfile: services/restore_engine/Dockerfile
+      target: runtime
+    environment:
+      ENV: ${ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      ORG_ID: ${DEMO_ORG_ID:-demo-org}
+      DATABASE_URL: postgresql://${LEDGER_DB_USER}:${LEDGER_DB_PASSWORD}@db-ledger/alias_ledger
+      REDIS_URL: redis://:${VALKEY_PASSWORD}@valkey:6379/0
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+      SECURE_LEDGER_URL: http://secure-ledger:8004
+      AUDIT_LOG_URL: http://audit-log:8005
+      PACS_WEBHOOK_URL: ${PACS_WEBHOOK_URL:-http://pacs-simulator:3002/api/webhook}
+    networks:
+      - backend
+      - storage
+      - monitoring
+    depends_on:
+      db-ledger:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+      secure-ledger:
+        condition: service_healthy
+      audit-log:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Secure Ledger — internal AES-256-GCM PHI ↔ alias_id store (Phase 6)
+  # Only on the backend network — not reachable from the frontend.
+  # ---------------------------------------------------------------------------
+  secure-ledger:
+    build:
+      context: .
+      dockerfile: services/secure_ledger/Dockerfile
+      target: runtime
+    environment:
+      ENV: ${ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DATABASE_URL: postgresql://${LEDGER_DB_USER}:${LEDGER_DB_PASSWORD}@db-ledger/alias_ledger
+      LEDGER_ORG_KEY_DEMO_ORG: ${LEDGER_ORG_KEY_DEMO_ORG}
+    networks:
+      - backend
+      - monitoring
+    depends_on:
+      db-ledger:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8004/health/ready', timeout=4)\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Admin Dashboard — Next.js 15 SPA on port 3001 (Phase 11)
+  # Served on the frontend network so browsers can reach it directly.
+  # All API calls are made from the browser to the gateway (port 8000).
+  # NEXT_PUBLIC_API_URL is baked into the bundle at build time.
+  # ---------------------------------------------------------------------------
+  dashboard:
+    build:
+      context: services/dashboard
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    ports:
+      - "3001:3001"
+    networks:
+      - frontend
+      - monitoring
+    depends_on:
+      gateway:
+        condition: service_healthy
+    healthcheck:
+      # node is always present in the node:22-alpine runtime image.
+      test: ["CMD-SHELL", "node -e \"require('http').get('http://localhost:3001/', r => process.exit(r.statusCode < 400 ? 0 : 1)).on('error', () => process.exit(1))\""]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # PACS Simulator — demo client app on port 3002 (opt-in, not started by default)
+  # Start explicitly: docker compose --profile pacs_simulator up pacs-simulator
+  # Provides drag-and-drop DICOM C-STORE sending + live studies panel + Send Back.
+  # All REST calls proxied server-side; browser only talks to pacs-simulator:3002.
+  # ---------------------------------------------------------------------------
+  pacs-simulator:
+    profiles: [pacs_simulator]
+    build:
+      context: .
+      dockerfile: services/pacs_simulator/Dockerfile
+      target: runtime
+    environment:
+      GATEWAY_URL: http://gateway:8000
+      DICOM_SCP_HOST: dicom-scp
+      DICOM_SCP_PORT: 11112
+      DICOM_AE_TITLE: ${DICOM_AE_TITLE:-DICOM_SCP}
+      ADMIN_USERNAME: admin
+      ADMIN_PASSWORD: ${AUTH_ADMIN_PASSWORD:-admin}
+    ports:
+      - "127.0.0.1:3002:3002"
+    networks:
+      # frontend: browser access on port 3002
+      # backend: backend services POST webhooks to http://pacs-simulator:3002/api/webhook
+      - frontend
+      - backend
+    depends_on:
+      gateway:
+        condition: service_healthy
+      dicom-scp:
+        condition: service_healthy
     restart: unless-stopped

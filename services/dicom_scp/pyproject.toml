@@ -1,0 +1,16 @@
+[project]
+name = "dicom_scp"
+version = "0.1.0"
+description = "RadiantShield — DICOM SCP Ingest Service"
+requires-python = ">=3.12"
+dependencies = [
+    "shared",
+    "pynetdicom>=3.0.4",
+    "pydicom>=3.0.2",
+    "minio>=7.2",
+    "redis>=5",
+    "psycopg2-binary>=2.9",
+]
+
+[tool.uv.sources]
+shared = { workspace = true }
