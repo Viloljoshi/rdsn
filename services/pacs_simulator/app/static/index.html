@@ -4,199 +4,448 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>PACS Simulator — RadiantShield</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
   <style>
+    /* ── Reset & Base ───────────────────────────────────────────────────── */
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: #0f1117;
-      color: #e2e8f0;
-      min-height: 100vh;
-      padding: 24px;
+    :root {
+      --bg-deepest:  #060a13;
+      --bg-surface:  #0c1120;
+      --bg-elevated: #111827;
+      --bg-card:     rgba(17, 24, 39, 0.6);
+      --border:      rgba(255, 255, 255, 0.06);
+      --border-hover:rgba(255, 255, 255, 0.1);
+      --text-primary:#f1f5f9;
+      --text-secondary:#94a3b8;
+      --text-muted:  #475569;
+      --text-faint:  #334155;
+      --accent:      #6366f1;
+      --accent-hover:#818cf8;
+      --accent-glow: rgba(99, 102, 241, 0.15);
+      --violet:      #8b5cf6;
+      --emerald:     #10b981;
+      --amber:       #f59e0b;
+      --rose:        #f43f5e;
+      --cyan:        #06b6d4;
+      --radius-sm:   8px;
+      --radius-md:   12px;
+      --radius-lg:   16px;
+      --radius-xl:   20px;
     }
 
-    h1 {
-      font-size: 1.25rem;
-      font-weight: 600;
-      color: #f8fafc;
-      margin-bottom: 24px;
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      background: var(--bg-deepest);
+      color: var(--text-primary);
+      min-height: 100vh;
+      padding: 0;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    /* ── App shell ─────────────────────────────────────────────────────── */
+    .app-header {
       display: flex;
       align-items: center;
-      gap: 10px;
+      justify-content: space-between;
+      padding: 20px 32px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(10, 15, 26, 0.8);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      position: sticky;
+      top: 0;
+      z-index: 50;
     }
-    h1 .dot { width: 10px; height: 10px; border-radius: 50%; background: #22c55e; display: inline-block; }
 
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-icon {
+      width: 36px; height: 36px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, var(--accent), var(--violet));
+      display: flex; align-items: center; justify-content: center;
+      box-shadow: 0 4px 16px rgba(99, 102, 241, 0.25);
+    }
+
+    .brand-icon svg { width: 20px; height: 20px; color: white; }
+
+    .brand-text h1 {
+      font-size: 15px; font-weight: 700; color: white; letter-spacing: -0.02em;
+    }
+    .brand-text span {
+      font-size: 10px; font-weight: 600; text-transform: uppercase;
+      letter-spacing: 0.15em; color: rgba(99, 102, 241, 0.7);
+    }
+
+    .status-pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 6px 14px; border-radius: 999px;
+      background: rgba(16, 185, 129, 0.08);
+      border: 1px solid rgba(16, 185, 129, 0.2);
+      font-size: 11px; font-weight: 600; color: #6ee7b7;
+    }
+    .status-pill .pulse-dot {
+      width: 6px; height: 6px; border-radius: 50%; background: var(--emerald);
+      animation: pulse-glow 2s ease-in-out infinite;
+    }
+
+    .app-body { padding: 28px 32px; }
+
+    /* ── Layout ────────────────────────────────────────────────────────── */
     .layout {
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: 380px 1fr;
       gap: 24px;
+      align-items: start;
     }
-    @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+    @media (max-width: 1024px) { .layout { grid-template-columns: 1fr; } }
 
+    /* ── Card / Panel ──────────────────────────────────────────────────── */
     .panel {
-      background: #1e2130;
-      border: 1px solid #2d3148;
-      border-radius: 12px;
-      padding: 20px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-xl);
+      padding: 24px;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
     }
+    .panel + .panel { margin-top: 16px; }
+
+    .panel-header {
+      display: flex; align-items: center; gap: 10px; margin-bottom: 20px;
+    }
+    .panel-icon {
+      width: 32px; height: 32px; border-radius: var(--radius-sm);
+      display: flex; align-items: center; justify-content: center;
+      flex-shrink: 0;
+    }
+    .panel-icon svg { width: 16px; height: 16px; }
+    .panel-icon.upload { background: rgba(99, 102, 241, 0.1); color: var(--accent); border: 1px solid rgba(99, 102, 241, 0.15); }
+    .panel-icon.queue  { background: rgba(139, 92, 246, 0.1); color: var(--violet); border: 1px solid rgba(139, 92, 246, 0.15); }
+    .panel-icon.studies{ background: rgba(6, 182, 212, 0.1); color: var(--cyan); border: 1px solid rgba(6, 182, 212, 0.15); }
+
     .panel-title {
-      font-size: 0.75rem;
-      font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      color: #94a3b8;
-      margin-bottom: 16px;
+      font-size: 13px; font-weight: 600; color: var(--text-primary);
+    }
+    .panel-subtitle {
+      font-size: 11px; color: var(--text-muted);
     }
 
     /* ── Drop zone ─────────────────────────────────────────────────────── */
     #drop-zone {
-      border: 2px dashed #3b4263;
-      border-radius: 8px;
-      padding: 36px 20px;
+      border: 2px dashed rgba(99, 102, 241, 0.2);
+      border-radius: var(--radius-lg);
+      padding: 40px 24px;
       text-align: center;
       cursor: pointer;
-      transition: border-color 0.15s, background 0.15s;
-      color: #64748b;
-      font-size: 0.875rem;
+      transition: all 0.25s ease;
+      background: rgba(99, 102, 241, 0.02);
+      position: relative;
+      overflow: hidden;
     }
-    #drop-zone.drag-over { border-color: #6366f1; background: #1e2045; color: #a5b4fc; }
-    #drop-zone:hover { border-color: #4f5a8a; }
-    #drop-zone .icon { font-size: 2rem; margin-bottom: 8px; }
-    #drop-zone p { margin-top: 4px; }
-    #file-input { display: none; }
+    #drop-zone::before {
+      content: '';
+      position: absolute; inset: 0;
+      background: radial-gradient(ellipse at center, rgba(99, 102, 241, 0.06) 0%, transparent 70%);
+      opacity: 0; transition: opacity 0.3s;
+    }
+    #drop-zone:hover::before { opacity: 1; }
+    #drop-zone.drag-over {
+      border-color: var(--accent);
+      background: rgba(99, 102, 241, 0.06);
+      box-shadow: 0 0 32px rgba(99, 102, 241, 0.1);
+    }
+    #drop-zone.drag-over::before { opacity: 1; }
+    #drop-zone:hover { border-color: rgba(99, 102, 241, 0.35); }
 
-    /* ── Queue table ───────────────────────────────────────────────────── */
-    .queue-list { margin-top: 16px; display: flex; flex-direction: column; gap: 6px; min-height: 40px; }
-    .queue-item {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      background: #161827;
-      border-radius: 6px;
-      padding: 8px 12px;
-      font-size: 0.8125rem;
+    .drop-icon {
+      width: 48px; height: 48px; margin: 0 auto 12px;
+      border-radius: var(--radius-md);
+      background: rgba(99, 102, 241, 0.08);
+      border: 1px solid rgba(99, 102, 241, 0.12);
+      display: flex; align-items: center; justify-content: center;
     }
-    .queue-item .filename { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #cbd5e1; }
-    .queue-empty { color: #475569; font-size: 0.8125rem; text-align: center; padding: 12px 0; }
+    .drop-icon svg { width: 22px; height: 22px; color: var(--accent); }
+
+    .drop-title {
+      font-size: 14px; font-weight: 600; color: var(--text-primary); margin-bottom: 4px;
+    }
+    .drop-hint { font-size: 12px; color: var(--text-muted); margin-bottom: 16px; }
+    .drop-buttons { display: flex; gap: 8px; justify-content: center; position: relative; z-index: 1; }
+
+    #file-input, #folder-input { display: none; }
+
+    #drop-feedback {
+      min-height: 1.4em; margin-top: 12px;
+      font-size: 12px; font-weight: 500;
+      position: relative; z-index: 1;
+    }
+
+    /* ── Queue ──────────────────────────────────────────────────────────── */
+    .queue-list { display: flex; flex-direction: column; gap: 6px; min-height: 40px; }
+    .queue-item {
+      display: flex; align-items: center; gap: 10px;
+      background: rgba(255, 255, 255, 0.02);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 10px 14px;
+      transition: background 0.15s;
+    }
+    .queue-item:hover { background: rgba(255, 255, 255, 0.04); }
+    .queue-item .filename {
+      flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      font-size: 12px; color: var(--text-secondary);
+    }
+    .queue-empty {
+      color: var(--text-muted); font-size: 12px; text-align: center; padding: 20px 0;
+    }
 
     /* ── Studies table ─────────────────────────────────────────────────── */
-    .studies-table { width: 100%; border-collapse: collapse; font-size: 0.8125rem; }
+    .studies-table { width: 100%; border-collapse: collapse; font-size: 12px; }
     .studies-table th {
-      text-align: left; padding: 6px 8px; color: #64748b;
-      font-weight: 500; font-size: 0.75rem; border-bottom: 1px solid #2d3148;
+      text-align: left; padding: 8px 12px;
+      font-size: 11px; font-weight: 600; text-transform: uppercase;
+      letter-spacing: 0.08em; color: var(--text-muted);
+      border-bottom: 1px solid var(--border);
     }
-    .studies-table td { padding: 8px 8px; border-bottom: 1px solid #1a1f30; vertical-align: middle; }
+    .studies-table td {
+      padding: 12px 12px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+      vertical-align: middle;
+    }
+    .studies-table tbody tr { transition: background 0.15s; }
+    .studies-table tbody tr:hover { background: rgba(255, 255, 255, 0.02); }
     .studies-table tr:last-child td { border-bottom: none; }
-    .alias { font-family: monospace; font-size: 0.75rem; color: #94a3b8; }
-    .ts { color: #475569; font-size: 0.75rem; font-family: monospace; }
-    .studies-empty { color: #475569; font-size: 0.8125rem; text-align: center; padding: 20px 0; }
+    .alias {
+      font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;
+      font-size: 11px; color: var(--text-secondary); font-weight: 500;
+    }
+    .ts {
+      color: var(--text-muted); font-size: 11px;
+      font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;
+    }
+    .studies-empty { color: var(--text-muted); font-size: 12px; text-align: center; padding: 32px 0; }
     .actions { display: flex; gap: 6px; flex-wrap: wrap; }
 
     /* ── Status badges ─────────────────────────────────────────────────── */
     .badge {
-      display: inline-flex; align-items: center; gap: 5px;
-      padding: 2px 8px; border-radius: 999px;
-      font-size: 0.7rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;
-      white-space: nowrap;
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 3px 10px; border-radius: 999px;
+      font-size: 10px; font-weight: 650; text-transform: uppercase;
+      letter-spacing: 0.06em; white-space: nowrap;
+      backdrop-filter: blur(4px);
     }
-    .badge-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
-
-    .badge-queued    { background: #1e2533; color: #94a3b8; }
-    .badge-queued    .badge-dot { background: #64748b; }
-    .badge-sending   { background: #1e2a3a; color: #60a5fa; }
-    .badge-sending   .badge-dot { background: #3b82f6; animation: pulse 1s infinite; }
-    .badge-done      { background: #162433; color: #34d399; }
-    .badge-done      .badge-dot { background: #10b981; }
-    .badge-failed    { background: #2a1a1a; color: #f87171; }
-    .badge-failed    .badge-dot { background: #ef4444; }
-
-    .badge-received   { background: #1e2533; color: #94a3b8; }
-    .badge-received   .badge-dot { background: #64748b; }
-    .badge-anonymising{ background: #1e2a3a; color: #60a5fa; }
-    .badge-anonymising .badge-dot { background: #3b82f6; animation: pulse 1s infinite; }
-    .badge-anonymised { background: #162433; color: #34d399; }
-    .badge-anonymised .badge-dot { background: #10b981; }
-    .badge-delivered  { background: #162433; color: #6ee7b7; }
-    .badge-delivered  .badge-dot { background: #059669; }
-    .badge-restoring  { background: #2a2010; color: #fbbf24; }
-    .badge-restoring  .badge-dot { background: #f59e0b; animation: pulse 1s infinite; }
-    .badge-restored   { background: #1e1a2e; color: #c084fc; }
-    .badge-restored   .badge-dot { background: #a855f7; }
-    .badge-unknown    { background: #1e2533; color: #94a3b8; }
-    .badge-unknown    .badge-dot { background: #475569; }
-
-    @keyframes pulse {
-      0%, 100% { opacity: 1; }
-      50% { opacity: 0.35; }
+    .badge-dot {
+      width: 5px; height: 5px; border-radius: 50%; flex-shrink: 0;
     }
+
+    .badge-queued     { background: rgba(148, 163, 184, 0.08); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.12); }
+    .badge-queued     .badge-dot { background: #64748b; }
+    .badge-sending    { background: rgba(99, 102, 241, 0.08); color: #a5b4fc; border: 1px solid rgba(99, 102, 241, 0.15); }
+    .badge-sending    .badge-dot { background: #6366f1; animation: pulse-glow 1.5s infinite; }
+    .badge-done       { background: rgba(16, 185, 129, 0.08); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.15); }
+    .badge-done       .badge-dot { background: #10b981; }
+    .badge-failed     { background: rgba(244, 63, 94, 0.08); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.15); }
+    .badge-failed     .badge-dot { background: #f43f5e; }
+
+    .badge-received    { background: rgba(148, 163, 184, 0.08); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.12); }
+    .badge-received    .badge-dot { background: #64748b; }
+    .badge-anonymising { background: rgba(99, 102, 241, 0.08); color: #a5b4fc; border: 1px solid rgba(99, 102, 241, 0.15); }
+    .badge-anonymising .badge-dot { background: #6366f1; animation: pulse-glow 1.5s infinite; }
+    .badge-anonymised  { background: rgba(16, 185, 129, 0.08); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.15); }
+    .badge-anonymised  .badge-dot { background: #10b981; }
+    .badge-delivered   { background: rgba(6, 182, 212, 0.08); color: #67e8f9; border: 1px solid rgba(6, 182, 212, 0.15); }
+    .badge-delivered   .badge-dot { background: #06b6d4; }
+    .badge-restoring   { background: rgba(245, 158, 11, 0.08); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.15); }
+    .badge-restoring   .badge-dot { background: #f59e0b; animation: pulse-glow 1.5s infinite; }
+    .badge-restored    { background: rgba(139, 92, 246, 0.08); color: #c4b5fd; border: 1px solid rgba(139, 92, 246, 0.15); }
+    .badge-restored    .badge-dot { background: #8b5cf6; }
+    .badge-unknown     { background: rgba(148, 163, 184, 0.08); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.12); }
+    .badge-unknown     .badge-dot { background: #475569; }
 
     /* ── Buttons ───────────────────────────────────────────────────────── */
     .btn {
-      display: inline-flex; align-items: center; gap: 5px;
-      padding: 4px 10px; border-radius: 6px; border: none;
-      font-size: 0.75rem; font-weight: 500; cursor: pointer;
-      transition: opacity 0.15s;
-      text-decoration: none;
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 6px 14px; border-radius: var(--radius-sm); border: none;
+      font-size: 12px; font-weight: 600; cursor: pointer;
+      transition: all 0.2s ease;
+      text-decoration: none; white-space: nowrap;
+      letter-spacing: 0.01em;
     }
-    .btn:hover { opacity: 0.85; }
-    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
-    .btn-indigo { background: #4f46e5; color: #fff; }
-    .btn-slate  { background: #334155; color: #e2e8f0; }
-    .btn-amber  { background: #d97706; color: #fff; }
-    .btn-purple { background: #7c3aed; color: #fff; }
+    .btn:hover { transform: translateY(-1px); }
+    .btn:active { transform: translateY(0); }
+    .btn:disabled { opacity: 0.35; cursor: not-allowed; transform: none; }
+
+    .btn-primary {
+      background: linear-gradient(135deg, var(--accent), var(--violet));
+      color: #fff;
+      box-shadow: 0 2px 12px rgba(99, 102, 241, 0.3);
+    }
+    .btn-primary:hover { box-shadow: 0 4px 20px rgba(99, 102, 241, 0.4); }
+
+    .btn-secondary {
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text-secondary);
+      border: 1px solid var(--border);
+    }
+    .btn-secondary:hover {
+      background: rgba(255, 255, 255, 0.08);
+      border-color: var(--border-hover);
+      color: var(--text-primary);
+    }
+
+    .btn-accent {
+      background: linear-gradient(135deg, #059669, #06b6d4);
+      color: #fff;
+      box-shadow: 0 2px 12px rgba(6, 182, 212, 0.25);
+    }
+
+    .btn-violet {
+      background: rgba(139, 92, 246, 0.12);
+      color: #c4b5fd;
+      border: 1px solid rgba(139, 92, 246, 0.2);
+    }
+    .btn-violet:hover {
+      background: rgba(139, 92, 246, 0.18);
+    }
 
     .spinner {
       width: 12px; height: 12px;
-      border: 2px solid rgba(255,255,255,0.25);
+      border: 2px solid rgba(255,255,255,0.2);
       border-top-color: #fff;
       border-radius: 50%;
       animation: spin 0.7s linear infinite;
       flex-shrink: 0;
     }
-    @keyframes spin { to { transform: rotate(360deg); } }
 
-    .error-text { color: #f87171; font-size: 0.7rem; margin-top: 4px; }
+    .error-text {
+      color: #fda4af; font-size: 11px; margin-top: 4px;
+      display: flex; align-items: center; gap: 4px;
+    }
+
+    /* ── Animations ────────────────────────────────────────────────────── */
+    @keyframes pulse-glow {
+      0%, 100% { opacity: 1; box-shadow: 0 0 0 0 currentColor; }
+      50% { opacity: 0.4; }
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes fade-in {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .fade-in { animation: fade-in 0.3s ease-out; }
+
+    /* ── Scrollbar ─────────────────────────────────────────────────────── */
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.08); border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.15); }
   </style>
 </head>
 <body>
 
-<h1><span class="dot"></span> PACS Simulator</h1>
+<!-- ── Header ──────────────────────────────────────────────────────── -->
+<div class="app-header">
+  <div class="brand">
+    <div class="brand-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+      </svg>
+    </div>
+    <div class="brand-text">
+      <h1>RadiantShield</h1>
+      <span>PACS Simulator</span>
+    </div>
+  </div>
+  <div class="status-pill">
+    <span class="pulse-dot"></span>
+    Connected
+  </div>
+</div>
 
+<!-- ── Body ────────────────────────────────────────────────────────── -->
+<div class="app-body">
 <div class="layout">
 
-  <!-- ── Left: Send panel ──────────────────────────────────────────── -->
+  <!-- ── Left column: Send + Queue ─────────────────────────────────── -->
   <div>
+    <!-- Send panel -->
     <div class="panel">
-      <div class="panel-title">Send DICOM Files</div>
+      <div class="panel-header">
+        <div class="panel-icon upload">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
+          </svg>
+        </div>
+        <div>
+          <div class="panel-title">Send DICOM Files</div>
+          <div class="panel-subtitle">Upload .dcm files for anonymisation</div>
+        </div>
+      </div>
+
       <div id="drop-zone">
-        <div class="icon">📂</div>
-        <strong>Drop .dcm files or a folder here</strong>
-        <p style="margin-top:8px;display:flex;gap:8px;justify-content:center">
-          <button class="btn btn-slate" id="browse-files-btn">Browse Files</button>
-          <button class="btn btn-slate" id="browse-folder-btn">Browse Folder</button>
-        </p>
-        <div id="drop-feedback" style="min-height:1.2em;margin-top:4px;font-size:0.8125rem"></div>
+        <div class="drop-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M13 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V9z"/><polyline points="13 2 13 9 20 9"/>
+          </svg>
+        </div>
+        <div class="drop-title">Drop .dcm files or folders here</div>
+        <div class="drop-hint">or use the buttons below to browse</div>
+        <div class="drop-buttons">
+          <button class="btn btn-secondary" id="browse-files-btn">Browse Files</button>
+          <button class="btn btn-secondary" id="browse-folder-btn">Browse Folder</button>
+        </div>
+        <div id="drop-feedback"></div>
         <input type="file" id="file-input" multiple accept=".dcm" />
         <input type="file" id="folder-input" webkitdirectory multiple />
       </div>
     </div>
 
-    <div class="panel" style="margin-top:16px">
-      <div class="panel-title">Send Queue</div>
+    <!-- Queue panel -->
+    <div class="panel">
+      <div class="panel-header">
+        <div class="panel-icon queue">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/>
+            <line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>
+          </svg>
+        </div>
+        <div>
+          <div class="panel-title">Send Queue</div>
+          <div class="panel-subtitle">Files pending or in transit</div>
+        </div>
+      </div>
       <div class="queue-list" id="queue-list">
         <div class="queue-empty">No files queued yet.</div>
       </div>
     </div>
   </div>
 
-  <!-- ── Right: Studies panel ──────────────────────────────────────── -->
+  <!-- ── Right column: Studies ─────────────────────────────────────── -->
   <div class="panel">
-    <div class="panel-title">Studies</div>
+    <div class="panel-header">
+      <div class="panel-icon studies">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>
+        </svg>
+      </div>
+      <div>
+        <div class="panel-title">Studies</div>
+        <div class="panel-subtitle">Anonymisation pipeline status</div>
+      </div>
+    </div>
     <div id="studies-container">
-      <div class="studies-empty">Loading studies…</div>
+      <div class="studies-empty">Loading studies...</div>
     </div>
   </div>
 
+</div>
 </div>
 
 <script>
@@ -242,10 +491,11 @@ let _feedbackTimer = null;
 function showCollectionFeedback(count) {
   const fb = document.getElementById('drop-feedback');
   fb.innerHTML = count === 0
-    ? '<span style="color:#f87171">No .dcm files found</span>'
+    ? '<span style="color:#fda4af">No .dcm files found</span>'
     : `<span style="color:#a5b4fc">Found ${count} file${count === 1 ? '' : 's'} \u2014 queuing\u2026</span>`;
+  fb.classList.add('fade-in');
   clearTimeout(_feedbackTimer);
-  _feedbackTimer = setTimeout(() => { fb.textContent = ''; }, 3000);
+  _feedbackTimer = setTimeout(() => { fb.textContent = ''; fb.classList.remove('fade-in'); }, 3000);
 }
 
 // ── Folder traversal ─────────────────────────────────────────────────────────
@@ -293,7 +543,6 @@ async function sendFiles(files) {
       console.error('Send error', err);
     }
   }
-  // Refresh queue immediately so the new entry appears.
   loadQueue();
 }
 
@@ -306,8 +555,8 @@ function renderQueue(items) {
   }
   el.innerHTML = items.map(item => {
     const badge = `<span class="badge badge-${item.status}"><span class="badge-dot"></span>${item.status}</span>`;
-    const err = item.error ? `<div class="error-text" title="${escHtml(item.error)}">⚠ ${escHtml(item.error.substring(0,60))}</div>` : '';
-    return `<div class="queue-item" data-study-uid="${escHtml(item.study_uid || '')}">
+    const err = item.error ? `<div class="error-text" title="${escHtml(item.error)}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>${escHtml(item.error.substring(0,60))}</div>` : '';
+    return `<div class="queue-item fade-in" data-study-uid="${escHtml(item.study_uid || '')}">
       <div class="filename">${escHtml(item.display_name || item.study_uid || 'unknown')}${err}</div>
       ${badge}
     </div>`;
@@ -322,8 +571,6 @@ async function loadQueue() {
 }
 
 // ── Auto-send config ─────────────────────────────────────────────────────────
-// Fetched from gateway; null = not yet loaded (fail open → show button).
-// 'off' → hide Send Back button; anything else → show it.
 let _autoSendMode = null;
 
 async function loadAutoSendConfig() {
@@ -337,9 +584,7 @@ async function loadAutoSendConfig() {
 }
 
 // ── Studies rendering ────────────────────────────────────────────────────────
-// Track in-flight restore requests to show spinner state.
 const restoreInFlight = new Set();
-// Track pending restore confirmations (waiting for 'restored' SSE event).
 const _pendingRestores = new Set();
 
 function statusBadge(status) {
@@ -348,7 +593,7 @@ function statusBadge(status) {
 }
 
 function fmtTime(iso) {
-  if (!iso) return '—';
+  if (!iso) return '\u2014';
   try {
     return new Date(iso).toLocaleTimeString();
   } catch (_) { return iso; }
@@ -358,7 +603,7 @@ function renderStudies(data) {
   const studies = data.studies || [];
   const el = document.getElementById('studies-container');
   if (!studies.length) {
-    el.innerHTML = '<div class="studies-empty">No studies yet. Drop a .dcm file to send one.</div>';
+    el.innerHTML = '<div class="studies-empty">No studies yet. Drop a .dcm file to begin.</div>';
     return;
   }
 
@@ -374,27 +619,27 @@ function renderStudies(data) {
       const isPending = _pendingRestores.has(s.alias_id);
       const sendBackEnabled = _autoSendMode !== 'off';
       const sendBackBtn = sendBackEnabled ? `<button
-        class="btn btn-indigo"
+        class="btn btn-primary"
         onclick="sendBack('${s.alias_id}', this)"
         ${inFlight || isPending ? 'disabled' : ''}>
-        ${inFlight ? '<span class="spinner"></span> Sending…' : isPending ? 'restoring…' : 'Send Back →'}
+        ${inFlight ? '<span class="spinner"></span> Sending\u2026' : isPending ? 'Restoring\u2026' : 'Send Back \u2192'}
       </button>` : '';
-      const dlBtn = `<a class="btn btn-slate" href="/api/studies/${s.alias_id}/anonymised" download>
-        ↓ Anonymised
+      const dlBtn = `<a class="btn btn-secondary" href="/api/studies/${s.alias_id}/anonymised" download>
+        \u2193 Anonymised
       </a>`;
       actions = sendBackBtn + dlBtn;
     } else if (status === 'restoring' && _autoSendMode !== 'off') {
-      actions = `<button class="btn btn-indigo" disabled>
-        <span class="spinner"></span> Restoring…
+      actions = `<button class="btn btn-primary" disabled>
+        <span class="spinner"></span> Restoring\u2026
       </button>`;
     } else if (status === 'restored') {
-      actions = `<a class="btn btn-purple" href="/api/studies/${s.alias_id}/anonymised" download>
-        ↓ Anonymised
+      actions = `<a class="btn btn-violet" href="/api/studies/${s.alias_id}/anonymised" download>
+        \u2193 Anonymised
       </a>`;
     }
 
     return `<tr data-alias-id="${escHtml(s.alias_id || '')}">
-      <td class="alias" title="${escHtml(s.alias_id || '')}">${escHtml(alias)}…</td>
+      <td class="alias" title="${escHtml(s.alias_id || '')}">${escHtml(alias)}\u2026</td>
       <td class="study-status-cell">${statusBadge(status)}</td>
       <td class="ts">${escHtml(ts)}</td>
       <td><div class="actions">${actions}</div></td>
@@ -419,8 +664,6 @@ async function loadStudies() {
   } catch (_) {}
 }
 
-// Initial load + 5 s polling fallback (catches up if SSE/webhook is missing).
-// Load auto-send config first so Send Back visibility is correct on first render.
 loadAutoSendConfig().then(() => loadStudies());
 loadQueue();
 setInterval(async () => { await loadAutoSendConfig(); loadStudies(); }, 5000);
@@ -429,9 +672,8 @@ setInterval(async () => { await loadAutoSendConfig(); loadStudies(); }, 5000);
 async function sendBack(aliasId, btn) {
   if (restoreInFlight.has(aliasId) || _pendingRestores.has(aliasId)) return;
   restoreInFlight.add(aliasId);
-  // Immediately show spinner.
   btn.disabled = true;
-  btn.innerHTML = '<span class="spinner"></span> Sending…';
+  btn.innerHTML = '<span class="spinner"></span> Sending\u2026';
 
   try {
     const r = await fetch(`/api/studies/${aliasId}/restore`, { method: 'POST' });
@@ -440,27 +682,24 @@ async function sendBack(aliasId, btn) {
       alert(`Send Back failed: ${body.error || r.statusText}`);
       restoreInFlight.delete(aliasId);
       btn.disabled = false;
-      btn.innerHTML = 'Send Back →';
+      btn.innerHTML = 'Send Back \u2192';
       return;
     }
-    // Move to pending: disable button and show "restoring…" until SSE confirms.
     restoreInFlight.delete(aliasId);
     _pendingRestores.add(aliasId);
-    btn.innerHTML = 'restoring…';
+    btn.innerHTML = 'Restoring\u2026';
   } catch (err) {
     alert(`Send Back error: ${err}`);
     restoreInFlight.delete(aliasId);
     btn.disabled = false;
-    btn.innerHTML = 'Send Back →';
+    btn.innerHTML = 'Send Back \u2192';
   }
 }
 
 // ── Real-time SSE updates ─────────────────────────────────────────────────────
-// Debounce timer for study-list reloads triggered by SSE events.
 let _studiesReloadTimer = null;
 
 function handleStudyStatusEvent(evt) {
-  // Clean up pending restore tracking before the reload.
   if (evt.alias_id) {
     const status = (evt.status || '').toLowerCase();
     if (status === 'restored' && _pendingRestores.has(evt.alias_id)) {
@@ -468,8 +707,6 @@ function handleStudyStatusEvent(evt) {
     }
   }
 
-  // Debounce: collapse rapid successive events (e.g. receiving → received →
-  // anonymising) into a single loadStudies() call after a 200 ms quiet window.
   clearTimeout(_studiesReloadTimer);
   _studiesReloadTimer = setTimeout(() => {
     _studiesReloadTimer = null;
@@ -482,20 +719,16 @@ function handleQueueUpdateEvent(evt) {
   const row = uid ? document.querySelector(`.queue-item[data-study-uid="${CSS.escape(uid)}"]`) : null;
 
   if (!row) {
-    // Item not in DOM yet — reload the full queue.
     loadQueue();
     return;
   }
 
   const status = (evt.status || 'unknown').toLowerCase();
-  // Replace badge element inside the row.
   const existingBadge = row.querySelector('.badge');
   if (existingBadge) {
     existingBadge.outerHTML = `<span class="badge badge-${status}"><span class="badge-dot"></span>${status}</span>`;
   }
 
-  // C-STORE just finished — the study is now in the gateway DB, so refresh
-  // the studies table immediately instead of waiting for the 5 s poll.
   if (status === 'done') {
     loadStudies();
   }
@@ -513,8 +746,7 @@ evtSource.addEventListener('queue_update', (e) => {
   handleQueueUpdateEvent(evt);
 });
 
-// EventSource reconnects automatically per spec — no manual retry logic needed.
-evtSource.onerror = () => console.warn('SSE connection error — reconnecting...');
+evtSource.onerror = () => console.warn('SSE connection error \u2014 reconnecting...');
 
 // ── Utility ──────────────────────────────────────────────────────────────────
 function escHtml(s) {

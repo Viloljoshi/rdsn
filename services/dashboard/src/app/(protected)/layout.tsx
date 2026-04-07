@@ -5,7 +5,13 @@ import { useRouter, usePathname } from 'next/navigation';
 import { useAuth } from '@/contexts/auth-context';
 import Link from 'next/link';
 import { ComplianceBadgeStrip } from '@/components/ComplianceBadgeStrip';
-import { LogOut } from 'lucide-react';
+import { LogOut, Shield, BarChart3, FileText, Settings, Activity } from 'lucide-react';
+
+const NAV_ITEMS = [
+  { href: '/studies',  label: 'Studies',   icon: FileText },
+  { href: '/audit',    label: 'Audit Log', icon: BarChart3 },
+  { href: '/settings', label: 'Settings',  icon: Settings },
+];
 
 export default function ProtectedLayout({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, logout } = useAuth();
@@ -18,7 +24,6 @@ export default function ProtectedLayout({ children }: { children: React.ReactNod
     }
   }, [isAuthenticated, router]);
 
-  // Render nothing while redirecting — avoids flash of protected content
   if (!isAuthenticated) return null;
 
   function handleLogout() {
@@ -27,47 +32,87 @@ export default function ProtectedLayout({ children }: { children: React.ReactNod
   }
 
   return (
-    <div className="min-h-screen flex flex-col">
-      {/* Header */}
-      <header className="bg-white border-b border-gray-200 px-6 py-3 flex items-center justify-between">
-        <div className="flex items-center gap-6">
-          <span className="text-lg font-bold text-gray-900">RadiantShield</span>
-          <nav className="flex gap-4 text-sm">
-            <Link
-              href="/studies"
-              className={`font-medium transition-colors ${pathname.startsWith('/studies') ? 'text-blue-600' : 'text-gray-600 hover:text-gray-900'}`}
-            >
-              Studies
-            </Link>
-            <Link
-              href="/audit"
-              className={`font-medium transition-colors ${pathname === '/audit' ? 'text-blue-600' : 'text-gray-600 hover:text-gray-900'}`}
-            >
-              Audit Log
-            </Link>
-            <Link
-              href="/settings"
-              className={`font-medium transition-colors ${pathname === '/settings' ? 'text-blue-600' : 'text-gray-600 hover:text-gray-900'}`}
-            >
-              Settings
-            </Link>
-          </nav>
+    <div className="min-h-screen flex bg-[#060a13]">
+      {/* ── Sidebar ── */}
+      <aside className="w-64 flex-shrink-0 flex flex-col border-r border-white/[0.06] bg-[#0a0f1a]/80 backdrop-blur-xl">
+        {/* Brand */}
+        <div className="px-6 py-6">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500 to-violet-600 shadow-lg shadow-indigo-500/20">
+              <Shield className="h-5 w-5 text-white" />
+            </div>
+            <div>
+              <span className="text-[15px] font-bold tracking-tight text-white">RadiantShield</span>
+              <span className="block text-[10px] font-medium uppercase tracking-[0.15em] text-indigo-400/70">PHI Anonymisation</span>
+            </div>
+          </div>
         </div>
-        <div className="flex items-center gap-4">
+
+        {/* Status indicator */}
+        <div className="mx-5 mb-5 flex items-center gap-2 rounded-lg bg-emerald-500/[0.08] px-3 py-2 ring-1 ring-inset ring-emerald-500/20">
+          <Activity className="h-3.5 w-3.5 text-emerald-400" />
+          <span className="text-[11px] font-semibold text-emerald-300/90">System Operational</span>
+        </div>
+
+        {/* Navigation */}
+        <nav className="flex-1 px-3 space-y-0.5">
+          {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
+            const isActive = href === '/studies'
+              ? pathname.startsWith('/studies')
+              : pathname === href;
+
+            return (
+              <Link
+                key={href}
+                href={href}
+                className={`group flex items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-medium transition-all duration-200 ${
+                  isActive
+                    ? 'bg-white/[0.07] text-white shadow-sm'
+                    : 'text-slate-400 hover:bg-white/[0.04] hover:text-slate-200'
+                }`}
+              >
+                <Icon className={`h-[18px] w-[18px] transition-colors ${isActive ? 'text-indigo-400' : 'text-slate-500 group-hover:text-slate-400'}`} />
+                {label}
+                {isActive && (
+                  <span className="ml-auto h-1.5 w-1.5 rounded-full bg-indigo-400" />
+                )}
+              </Link>
+            );
+          })}
+        </nav>
+
+        {/* Compliance + logout */}
+        <div className="mt-auto border-t border-white/[0.06] px-4 py-4 space-y-3">
           <ComplianceBadgeStrip />
           <button
             onClick={handleLogout}
-            className="flex items-center gap-1 text-sm text-gray-500 hover:text-gray-900 transition-colors"
+            className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-medium text-slate-500 transition-colors hover:bg-white/[0.04] hover:text-slate-300"
             title="Sign out"
           >
-            <LogOut className="w-4 h-4" />
-            <span className="hidden sm:inline">Sign out</span>
+            <LogOut className="h-4 w-4" />
+            Sign out
           </button>
         </div>
-      </header>
+      </aside>
 
-      {/* Page content */}
-      <main className="flex-1 px-6 py-6">{children}</main>
+      {/* ── Main content ── */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Top bar */}
+        <header className="flex items-center justify-between border-b border-white/[0.06] bg-[#0a0f1a]/60 backdrop-blur-lg px-8 py-4">
+          <h2 className="text-sm font-semibold text-slate-300 capitalize">
+            {pathname.startsWith('/studies/') ? 'Study Detail' : pathname.replace('/', '') || 'Studies'}
+          </h2>
+          <div className="flex items-center gap-3 text-[11px] text-slate-500">
+            <span className="flex items-center gap-1.5">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+              Live
+            </span>
+          </div>
+        </header>
+
+        {/* Page content */}
+        <main className="flex-1 overflow-y-auto px-8 py-8">{children}</main>
+      </div>
     </div>
   );
 }
