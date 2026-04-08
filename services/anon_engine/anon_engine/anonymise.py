@@ -22,6 +22,12 @@ import logging
 from typing import Any
 
 import pydicom
+
+# Treat malformed private tags (odd byte length) as Unknown VR instead of
+# raising BytesLengthException — some scanner vendors embed non-standard
+# private elements (e.g. GE tag 0009,109D) that pydicom cannot parse strictly.
+pydicom.config.convert_wrong_length_to_UN = True
+
 from pydicom.dataset import Dataset
 from pydicom.tag import Tag
 from pydicom.uid import generate_uid

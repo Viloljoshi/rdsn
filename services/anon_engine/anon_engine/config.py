@@ -18,6 +18,9 @@ class AnonEngineSettings(BaseAppSettings):
     # Secure Ledger internal URL — only reachable on the backend network.
     secure_ledger_url: str = "http://secure-ledger:8004"
 
+    # Internal URL of the audit log service.
+    audit_log_url: str = "http://audit-log:8005"
+
     # MinIO object storage
     minio_endpoint: str = "minio:9000"
     minio_access_key: str

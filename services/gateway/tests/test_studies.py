@@ -660,3 +660,163 @@ async def test_restore_upload_returns_401_without_token(app):
             files={"file": ("restore.zip", b"FAKECONTENT", "application/zip")},
         )
     assert resp.status_code == 401
+
+
+# ── GET /studies/{alias_id}/restored ─────────────────────────────────────────
+
+
+def _restored_row(alias_id: str = ALIAS_ID) -> dict:
+    """DB row for a study in 'restored' status."""
+    return {"alias_id": alias_id, "status": "restored", "study_instance_uid": STUDY_UID}
+
+
+async def test_download_restored_returns_zip_headers(app, mock_conn, mock_minio):
+    """GET /{alias_id}/restored returns 200 with correct Content-Type and headers."""
+    mock_conn.fetchrow.return_value = _restored_row()
+    mock_minio.get_object.return_value = _make_minio_stream_response(b"FAKE_RESTORE_ZIP")
+    token = _make_token()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.get(
+            f"/studies/{ALIAS_ID}/restored",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert resp.status_code == 200
+    assert resp.headers["content-type"] == "application/zip"
+    assert resp.headers["content-disposition"] == f'attachment; filename="study_{ALIAS_ID}_restored.zip"'
+    assert resp.headers["x-accel-buffering"] == "no"
+
+
+async def test_download_restored_streams_zip_bytes(app, mock_conn, mock_minio):
+    """GET /{alias_id}/restored streams the raw bytes from MinIO restore.zip."""
+    zip_bytes = b"PK\x03\x04FAKE_ZIP_CONTENT"
+    mock_conn.fetchrow.return_value = _restored_row()
+    mock_minio.get_object.return_value = _make_minio_stream_response(zip_bytes)
+    token = _make_token()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.get(
+            f"/studies/{ALIAS_ID}/restored",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert resp.status_code == 200
+    assert resp.content == zip_bytes
+    # Verify correct bucket and key were used
+    mock_minio.get_object.assert_called_once_with(
+        "processed", f"processed/{ORG_ID}/{ALIAS_ID}/restore.zip"
+    )
+
+
+async def test_download_restored_study_not_found(app, mock_conn):
+    """GET /{alias_id}/restored returns 404 study_not_found when study is missing."""
+    mock_conn.fetchrow.return_value = None
+    token = _make_token()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.get(
+            f"/studies/{ALIAS_ID}/restored",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert resp.status_code == 404
+    assert resp.json()["error"]["code"] == "study_not_found"
+
+
+async def test_download_restored_wrong_status_returns_404(app, mock_conn):
+    """GET /{alias_id}/restored returns 404 when study is not in 'restored' status."""
+    mock_conn.fetchrow.return_value = {
+        "alias_id": ALIAS_ID,
+        "status": "anonymised",
+        "study_instance_uid": STUDY_UID,
+    }
+    token = _make_token()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.get(
+            f"/studies/{ALIAS_ID}/restored",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert resp.status_code == 404
+    assert resp.json()["error"]["code"] == "study_not_found"
+
+
+async def test_download_restored_file_not_found_in_minio(app, mock_conn, mock_minio):
+    """GET /{alias_id}/restored returns 404 file_not_found when ZIP is missing from MinIO."""
+    mock_conn.fetchrow.return_value = _restored_row()
+    mock_minio.get_object.side_effect = S3Error(
+        MagicMock(), "NoSuchKey", "The specified key does not exist", None, None, None
+    )
+    token = _make_token()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.get(
+            f"/studies/{ALIAS_ID}/restored",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert resp.status_code == 404
+    assert resp.json()["error"]["code"] == "file_not_found"
+
+
+async def test_download_restored_returns_401_without_token(app):
+    """GET /{alias_id}/restored without Authorization returns 401."""
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.get(f"/studies/{ALIAS_ID}/restored")
+
+    assert resp.status_code == 401
+
+
+async def test_download_restored_triggers_audit_background_task(app, mock_conn, mock_minio):
+    """Successful download fires a study.restored_downloaded audit event."""
+    mock_conn.fetchrow.return_value = _restored_row()
+    mock_minio.get_object.return_value = _make_minio_stream_response(b"ZIP")
+    token = _make_token()
+
+    with patch("app.routers.studies.httpx.AsyncClient") as mock_http_cls:
+        mock_http_client = AsyncMock()
+        mock_http_cls.return_value.__aenter__ = AsyncMock(return_value=mock_http_client)
+        mock_http_cls.return_value.__aexit__ = AsyncMock(return_value=False)
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.get(
+                f"/studies/{ALIAS_ID}/restored",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+
+    assert resp.status_code == 200
+    mock_http_client.post.assert_called_once()
+    call_kwargs = mock_http_client.post.call_args
+    payload = call_kwargs.kwargs.get("json") or call_kwargs.args[1] if len(call_kwargs.args) > 1 else call_kwargs.kwargs["json"]
+    assert payload["event_type"] == "study.restored_downloaded"
+    assert payload["org_id"] == ORG_ID
+    assert payload["alias_id"] == ALIAS_ID
+    assert payload["actor"] == "admin"
+
+
+async def test_download_restored_redownload_succeeds(app, mock_conn, mock_minio):
+    """Re-downloading a restored study succeeds — no status mutation means idempotent reads."""
+    mock_conn.fetchrow.return_value = _restored_row()
+    zip_bytes = b"ZIP_CONTENT"
+    mock_minio.get_object.return_value = _make_minio_stream_response(zip_bytes)
+    token = _make_token()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp1 = await client.get(
+            f"/studies/{ALIAS_ID}/restored",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    mock_minio.get_object.return_value = _make_minio_stream_response(zip_bytes)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp2 = await client.get(
+            f"/studies/{ALIAS_ID}/restored",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert resp1.status_code == 200
+    assert resp2.status_code == 200
+    assert resp1.content == resp2.content

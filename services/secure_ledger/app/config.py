@@ -1,6 +1,7 @@
 """Secure Ledger service settings."""
 
 import base64
+import binascii
 
 from pydantic import model_validator
 
@@ -38,7 +39,7 @@ class LedgerSettings(BaseAppSettings):
             value = getattr(self, field_name)
             try:
                 key_bytes = base64.b64decode(value, validate=True)
-            except Exception as exc:
+            except binascii.Error as exc:
                 env_var = field_name.upper()
                 raise ValueError(
                     f"{env_var} is not valid base64. "

@@ -25,6 +25,16 @@ def _get_settings() -> AuthSettings:
     return AuthSettings()
 
 
+_USERS: dict[str, dict] | None = None
+
+
+def _get_users() -> dict[str, dict]:
+    global _USERS
+    if _USERS is None:
+        _USERS = _build_users(_get_settings())
+    return _USERS
+
+
 def _build_users(settings: AuthSettings) -> dict[str, dict]:
     """Build the in-memory user table from settings.
 
@@ -68,7 +78,7 @@ def login(
     Accepts application/x-www-form-urlencoded with username + password fields
     (standard OAuth2 password flow — compatible with OpenAPI UI and curl).
     """
-    users = _build_users(settings)
+    users = _get_users()
     user = users.get(form.username)
 
     # Constant-time failure path — always verify hash even on unknown user
@@ -94,6 +104,6 @@ def login(
     token = _issue_token(form.username, user, settings)
     return {
         "access_token": token,
-        "token_type": "bearer",
+        "token_type": "Bearer",
         "expires_in": settings.token_expire_minutes * 60,
     }

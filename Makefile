@@ -9,7 +9,7 @@ export COMPOSE_PROJECT_NAME
 
 ## help: Print this help message
 help:
-	@echo "DICOM Platform — Developer Makefile"
+	@echo "RadiantShield — Developer Makefile"
 	@echo ""
 	@echo "Usage: make <target> [option=value]"
 	@echo ""

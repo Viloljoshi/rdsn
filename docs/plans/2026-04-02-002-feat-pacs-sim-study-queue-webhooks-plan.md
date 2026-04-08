@@ -1,7 +1,7 @@
 ---
 title: "feat: PACS Simulator — study-level queue and webhook-driven status"
 type: feat
-status: active
+status: completed
 date: 2026-04-02
 origin: docs/brainstorms/2026-04-02-002-pacs-simulator-study-queue-webhooks-requirements.md
 ---

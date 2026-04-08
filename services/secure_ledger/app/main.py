@@ -33,7 +33,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         settings.database_url,
         min_size=2,
         max_size=10,
-        connection_timeout=10,  # fail fast if Postgres is unreachable at startup
+        command_timeout=10,  # fail fast if Postgres is unreachable at startup
     )
     yield
     await app.state.db_pool.close()
@@ -44,7 +44,7 @@ def create_app() -> FastAPI:
     configure_logging(level=settings.log_level, service_name=settings.service_name)
 
     app = FastAPI(
-        title="DICOM Platform — Secure Ledger",
+        title="RadiantShield — Secure Ledger",
         description=(
             "Internal service for AES-256-GCM encrypted PHI↔alias_id mapping storage. "
             "Not reachable from the frontend network."

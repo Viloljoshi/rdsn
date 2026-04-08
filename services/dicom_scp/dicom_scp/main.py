@@ -18,6 +18,7 @@ Usage (local dev):
 import contextlib
 import json
 import logging
+import signal
 import threading
 from collections import defaultdict
 
@@ -30,6 +31,7 @@ from pynetdicom.sop_class import Verification
 from shared.logging import configure_logging
 from shared.study_status import StudyStatus
 
+from .audit_client import AuditClient
 from .config import DicomScpSettings
 from .deliver import run_deliver_worker
 from .handler import (
@@ -46,6 +48,7 @@ def _run_timer_loop(
     settings: DicomScpSettings,
     redis_client,
     db_factory,
+    audit_client=None,
 ) -> None:
     """Background timer: queue 'receiving' studies idle past the threshold.
 
@@ -73,7 +76,7 @@ def _run_timer_loop(
                         FROM studies
                         WHERE org_id = %s
                           AND status = %s
-                          AND last_file_received_at < now() - INTERVAL '%s minutes'
+                          AND last_file_received_at < now() - (%s * INTERVAL '1 minute')
                         """,
                         (org_id, StudyStatus.receiving, threshold),
                     )
@@ -92,7 +95,7 @@ def _run_timer_loop(
             # Import here to avoid circular-import at module level; handler module
             # only imports from shared — no cycles in practice.
             from .handler import _enqueue_studies  # noqa: PLC0415
-            _enqueue_studies(study_uids, redis_client, db_factory, org_id)
+            _enqueue_studies(study_uids, redis_client, db_factory, org_id, audit_client)
 
         except Exception:
             logger.exception("Timer loop: error during idle study check")
@@ -107,6 +110,7 @@ def _build_ae_and_handlers(
     db_factory,
     assoc_registry: dict,
     registry_lock: threading.Lock,
+    audit_client=None,
 ):
     """Configure a pynetdicom ApplicationEntity and return it with its handler list."""
     ae = AE(ae_title=settings.dicom_ae_title)
@@ -123,10 +127,10 @@ def _build_ae_and_handlers(
         assoc_registry, registry_lock,
     )
     released_handler = make_released_handler(
-        settings, assoc_registry, registry_lock, redis_client, db_factory,
+        settings, assoc_registry, registry_lock, redis_client, db_factory, audit_client,
     )
     aborted_handler = make_aborted_handler(
-        settings, assoc_registry, registry_lock, redis_client, db_factory,
+        settings, assoc_registry, registry_lock, redis_client, db_factory, audit_client,
     )
 
     handlers = [
@@ -177,9 +181,11 @@ def main() -> None:
     assoc_registry: dict = defaultdict(set)
     registry_lock = threading.Lock()
 
+    audit_client = AuditClient(base_url=settings.audit_log_url)
+
     ae, handlers = _build_ae_and_handlers(
         settings, minio_client, redis_client, db_factory,
-        assoc_registry, registry_lock,
+        assoc_registry, registry_lock, audit_client,
     )
 
     # Start SCP in non-blocking mode — frees the main thread for background loops.
@@ -196,7 +202,7 @@ def main() -> None:
     # Timer daemon thread — enqueues 'receiving' studies idle past the threshold.
     timer_thread = threading.Thread(
         target=_run_timer_loop,
-        args=(stop_event, settings, redis_client, db_factory),
+        args=(stop_event, settings, redis_client, db_factory, audit_client),
         daemon=True,
         name="scp-timer",
     )
@@ -211,6 +217,8 @@ def main() -> None:
     )
     deliver_thread.start()
 
+    signal.signal(signal.SIGTERM, lambda *_: stop_event.set())
+
     try:
         # Block main thread until interrupted; daemon threads exit automatically.
         stop_event.wait()
@@ -219,6 +227,7 @@ def main() -> None:
     finally:
         stop_event.set()
         scp.shutdown()
+        audit_client.close()
         logger.info("DICOM SCP: shutdown complete")
 
 

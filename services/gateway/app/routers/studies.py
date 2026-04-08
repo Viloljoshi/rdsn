@@ -4,6 +4,7 @@ Endpoints:
     GET  /studies                        — paginated list scoped to the caller's org
     GET  /studies/{alias_id}             — single study detail
     GET  /studies/{alias_id}/anonymised  — download anonymised DICOM as streaming ZIP
+    GET  /studies/{alias_id}/restored    — download restored DICOM ZIP
     POST /studies/{alias_id}/deliver     — enqueue C-STORE push job
     POST /studies/{alias_id}/restore     — upload processed ZIP, enqueue restore job
 
@@ -15,12 +16,15 @@ import json
 import logging
 import os
 from datetime import datetime
+from functools import lru_cache
 from typing import Iterator
 
 import asyncpg
+import httpx
 import redis
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
+from starlette.concurrency import iterate_in_threadpool
 from minio import Minio
 from minio.error import S3Error
 from pydantic import BaseModel, Field
@@ -31,7 +35,13 @@ from shared.study_status import StudyStatus
 from stream_zip import ZIP_64, stream_zip
 
 from .. import db, minio_client, redis_client
+from ..config import GatewaySettings
 from ..dependencies import get_current_user
+
+
+@lru_cache(maxsize=1)
+def _gateway_settings() -> GatewaySettings:
+    return GatewaySettings()
 
 logger = logging.getLogger(__name__)
 
@@ -171,6 +181,7 @@ async def _mark_delivered(
     alias_id: str,
     rdb,
     study_instance_uid: str | None,
+    actor: str | None = None,
 ) -> None:
     """Background task: advance status to 'delivered' after a successful download.
 
@@ -200,6 +211,26 @@ async def _mark_delivered(
     except Exception:
         logger.exception(
             "Failed to mark study delivered: org=%s alias_id=%s", org_id, alias_id
+        )
+
+    # Record audit event — separate try so a DB failure above doesn't skip audit.
+    try:
+        audit_url = _gateway_settings().audit_log_url
+        async with httpx.AsyncClient(base_url=audit_url, timeout=10.0) as client:
+            await client.post(
+                "/internal/events",
+                json={
+                    "event_type": "study.downloaded",
+                    "org_id": org_id,
+                    "alias_id": alias_id,
+                    "actor": actor,
+                    "outcome": "success",
+                    "metadata": {},
+                },
+            )
+    except Exception:
+        logger.warning(
+            "Failed to record study.downloaded audit event: org=%s alias_id=%s", org_id, alias_id
         )
 
 
@@ -264,7 +295,7 @@ async def download_anonymised(
                 _minio_chunks_generator(minio, "anonymised", key),
             )
 
-    background_tasks.add_task(_mark_delivered, pool, org_id, alias_id, rdb, study_instance_uid)
+    background_tasks.add_task(_mark_delivered, pool, org_id, alias_id, rdb, study_instance_uid, user.get("sub"))
 
     return StreamingResponse(
         stream_zip(_members()),
@@ -469,4 +500,110 @@ async def upload_restore(
     return JSONResponse(
         status_code=202,
         content={"alias_id": alias_id, "status": StudyStatus.restoring},
+    )
+
+
+async def _record_restore_download_audit(
+    org_id: str,
+    alias_id: str,
+    actor: str | None,
+) -> None:
+    """Background task: record a study.restored_downloaded audit event.
+
+    No DB status update — 'restored' is the terminal state; there is no
+    successor status to transition to.
+    """
+    try:
+        audit_url = _gateway_settings().audit_log_url
+        async with httpx.AsyncClient(base_url=audit_url, timeout=10.0) as client:
+            await client.post(
+                "/internal/events",
+                json={
+                    "event_type": "study.restored_downloaded",
+                    "org_id": org_id,
+                    "alias_id": alias_id,
+                    "actor": actor,
+                    "outcome": "success",
+                    "metadata": {},
+                },
+            )
+    except Exception:
+        logger.warning(
+            "Failed to record study.restored_downloaded audit event: org=%s alias_id=%s",
+            org_id,
+            alias_id,
+        )
+
+
+@router.get("/{alias_id}/restored")
+async def download_restored(
+    alias_id: str,
+    background_tasks: BackgroundTasks,
+    user: dict = Depends(get_current_user),
+    pool: asyncpg.Pool = Depends(db.get_pool),
+    minio: Minio = Depends(minio_client.get_client),
+):
+    """Stream the restored DICOM ZIP directly from MinIO.
+
+    The restore.zip is a pre-built ZIP written by the Restore Engine — it is
+    streamed as raw bytes without re-zipping (unlike the anonymised endpoint
+    which enumerates and assembles individual .dcm files on the fly).
+
+    Requires status == 'restored'. Returns 404 for any other status.
+    No status transition occurs on download — 'restored' is the terminal state;
+    re-downloads are allowed and idempotent.
+
+    Returns 404 when the study is not owned by the caller's org, when status is
+    not 'restored', or when the ZIP is absent from MinIO storage.
+    """
+    org_id = user["org_id"]
+
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            SELECT alias_id, status
+            FROM studies
+            WHERE org_id = $1 AND alias_id = $2::uuid
+            """,
+            org_id,
+            alias_id,
+        )
+
+    if row is None:
+        return JSONResponse(
+            status_code=404,
+            content=_err("study_not_found", "Study not found"),
+        )
+
+    if row["status"] != StudyStatus.restored:
+        return JSONResponse(
+            status_code=404,
+            content=_err("study_not_restored", "Study has not been restored yet"),
+        )
+
+    s3_key = f"processed/{org_id}/{alias_id}/restore.zip"
+    try:
+        minio.stat_object("processed", s3_key)
+    except S3Error as exc:
+        if exc.code == "NoSuchKey":
+            return JSONResponse(
+                status_code=404,
+                content=_err("file_not_found", "Restored ZIP not found in storage"),
+            )
+        raise
+
+    background_tasks.add_task(
+        _record_restore_download_audit,
+        org_id,
+        alias_id,
+        user.get("sub"),
+    )
+
+    return StreamingResponse(
+        iterate_in_threadpool(_minio_chunks_generator(minio, "processed", s3_key)),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="study_{alias_id}_restored.zip"',
+            "X-Accel-Buffering": "no",
+        },
     )

@@ -31,7 +31,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         settings.database_url,
         min_size=2,
         max_size=10,
-        connection_timeout=10,
+        command_timeout=10,
     )
     yield
     await app.state.db_pool.close()
@@ -42,7 +42,7 @@ def create_app() -> FastAPI:
     configure_logging(level=settings.log_level, service_name=settings.service_name)
 
     app = FastAPI(
-        title="DICOM Platform — Audit Log",
+        title="RadiantShield — Audit Log",
         description="Internal append-only audit event log.",
         version="0.1.0",
         lifespan=lifespan,

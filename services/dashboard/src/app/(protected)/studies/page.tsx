@@ -17,24 +17,38 @@ interface StudySummary {
 
 interface StudiesResponse {
   studies: StudySummary[];
+  page: number;
+  limit: number;
 }
 
-export default function StudiesListPage() {
+const TERMINAL_STATUSES = new Set(['restored']);
+
+export default function StudiesPage() {
   const { logout } = useAuth();
   const router = useRouter();
 
-  const { data, error, isLoading } = useSWR<StudiesResponse>(
+  const { data, error, isLoading, mutate } = useSWR<StudiesResponse>(
     '/studies',
     fetcher,
     {
       refreshInterval: 5000,
+      revalidateOnFocus: true,
       onError: (err) => {
-        if (err?.status === 401) { logout(); router.replace('/login'); }
+        if (err?.status === 401) {
+          logout();
+          router.replace('/login');
+        }
       },
     },
   );
 
   const studies = data?.studies ?? [];
+
+  const allTerminal =
+    !!studies.length &&
+    studies.every((s) => TERMINAL_STATUSES.has(s.status));
+
+  void mutate; // available for manual refresh if needed
 
   return (
     <div>
@@ -46,6 +60,19 @@ export default function StudiesListPage() {
           </p>
         </div>
       </div>
+
+      {/* Amber banner for non-401 errors */}
+      {error && error?.status !== 401 && (
+        <div className="mb-4 rounded-xl bg-amber-500/[0.08] border border-amber-500/20 px-4 py-3 text-[13px] text-amber-300">
+          Unable to refresh study data — retrying…
+        </div>
+      )}
+
+      {allTerminal && (
+        <div className="mb-4 rounded-xl bg-emerald-500/[0.08] border border-emerald-500/20 px-4 py-3 text-[13px] text-emerald-300">
+          All studies restored — pipeline complete.
+        </div>
+      )}
 
       {isLoading && !data && (
         <div className="flex items-center justify-center py-20 text-slate-500 text-sm">

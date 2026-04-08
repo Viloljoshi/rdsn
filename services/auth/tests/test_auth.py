@@ -32,7 +32,7 @@ def test_admin_login_returns_token(client):
     assert resp.status_code == 200
     body = resp.json()
     assert "access_token" in body
-    assert body["token_type"] == "bearer"
+    assert body["token_type"] == "Bearer"
 
 
 def test_token_response_includes_expires_in(client):

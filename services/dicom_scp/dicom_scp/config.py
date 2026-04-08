@@ -43,6 +43,9 @@ class DicomScpSettings(BaseAppSettings):
     completion_timer_interval_seconds: int = 60
     completion_timer_idle_threshold_minutes: int = 5
 
+    # Internal URL of the audit log service.
+    audit_log_url: str = "http://audit-log:8005"
+
     # Minimum number of files required to enqueue on EVT_ABORTED.
     # Aborted associations with fewer files are not queued (likely connection probes).
     min_files_for_enqueue_on_abort: int = 1

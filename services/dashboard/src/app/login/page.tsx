@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/contexts/auth-context';
 import { Shield, Loader2, Eye, EyeOff } from 'lucide-react';
@@ -15,22 +15,29 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    setLoading(true);
     setError(null);
+    setLoading(true);
+
+    const body = new URLSearchParams({ username, password, grant_type: 'password' });
 
     try {
-      const apiBase = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000';
-      const res = await fetch(`${apiBase}/auth/token`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password }),
-      });
+      const res = await fetch(
+        `${process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000'}/auth/token`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: body.toString(),
+        },
+      );
 
+      if (res.status === 401) {
+        setError('Invalid credentials');
+        return;
+      }
       if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        setError(body?.detail ?? 'Invalid credentials');
+        setError(`Server error (${res.status}) — please try again`);
         return;
       }
 
@@ -38,7 +45,7 @@ export default function LoginPage() {
       login(data.access_token);
       router.replace('/studies');
     } catch {
-      setError('Unable to connect — check that the server is running.');
+      setError('Unable to connect — is the server running?');
     } finally {
       setLoading(false);
     }
