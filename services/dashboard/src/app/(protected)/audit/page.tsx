@@ -5,7 +5,7 @@ import useSWR from 'swr';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/contexts/auth-context';
 import { fetcher } from '@/lib/api-client';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ScrollText, Loader2 } from 'lucide-react';
 
 interface AuditEvent {
   id: number;
@@ -26,11 +26,13 @@ interface AuditResponse {
 
 const PAGE_SIZE = 20;
 
-const OUTCOME_STYLE: Record<string, string> = {
-  success: 'bg-green-100 text-green-700',
-  failure: 'bg-red-100 text-red-700',
-  error:   'bg-red-100 text-red-700',
+const OUTCOME_STYLE: Record<string, { bg: string; ring: string; text: string }> = {
+  success: { bg: 'bg-emerald-500/[0.08]', ring: 'ring-emerald-500/20', text: 'text-emerald-300' },
+  failure: { bg: 'bg-rose-500/[0.08]',    ring: 'ring-rose-500/20',    text: 'text-rose-300' },
+  error:   { bg: 'bg-rose-500/[0.08]',    ring: 'ring-rose-500/20',    text: 'text-rose-300' },
 };
+
+const OUTCOME_FALLBACK = { bg: 'bg-slate-500/[0.08]', ring: 'ring-slate-500/20', text: 'text-slate-300' };
 
 export default function AuditPage() {
   const { logout } = useAuth();
@@ -53,74 +55,98 @@ export default function AuditPage() {
 
   return (
     <div>
-      <h1 className="text-2xl font-bold text-gray-900 mb-6">Audit Log</h1>
+      <div className="flex items-center justify-between mb-6">
+        <div>
+          <h1 className="text-xl font-bold text-white">Audit Log</h1>
+          <p className="text-[13px] text-slate-500 mt-0.5">Immutable record of all platform events</p>
+        </div>
+      </div>
 
       {error && error?.status !== 401 && (
-        <div className="mb-4 rounded-lg bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-800">
+        <div className="mb-4 rounded-xl bg-amber-500/[0.08] border border-amber-500/20 px-4 py-3 text-[13px] text-amber-300">
           Unable to load audit events — please refresh.
         </div>
       )}
 
-      <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-        <table className="w-full text-sm">
-          <thead className="bg-gray-50 border-b border-gray-200">
-            <tr>
-              <th className="text-left px-4 py-3 font-semibold text-gray-700">Event</th>
-              <th className="text-left px-4 py-3 font-semibold text-gray-700">Alias ID</th>
-              <th className="text-left px-4 py-3 font-semibold text-gray-700">Actor</th>
-              <th className="text-left px-4 py-3 font-semibold text-gray-700">Outcome</th>
-              <th className="text-left px-4 py-3 font-semibold text-gray-700">Time</th>
+      <div className="rounded-2xl bg-slate-900/50 border border-white/[0.06] backdrop-blur-sm overflow-hidden">
+        <table className="w-full text-[13px]">
+          <thead>
+            <tr className="border-b border-white/[0.06]">
+              <th className="text-left px-5 py-3 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500">Event</th>
+              <th className="text-left px-5 py-3 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500">Alias ID</th>
+              <th className="text-left px-5 py-3 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500">Actor</th>
+              <th className="text-left px-5 py-3 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500">Outcome</th>
+              <th className="text-left px-5 py-3 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500">Time</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-gray-100">
+          <tbody>
             {isLoading && !data && (
               <tr>
-                <td colSpan={5} className="px-4 py-8 text-center text-gray-400">Loading…</td>
+                <td colSpan={5} className="px-5 py-16 text-center">
+                  <div className="flex items-center justify-center text-slate-500 text-sm">
+                    <Loader2 className="w-5 h-5 mr-2.5 animate-spin text-indigo-400" /> Loading events...
+                  </div>
+                </td>
               </tr>
             )}
             {!isLoading && events.length === 0 && (
               <tr>
-                <td colSpan={5} className="px-4 py-8 text-center text-gray-400">No audit events recorded yet.</td>
+                <td colSpan={5} className="px-5 py-16 text-center">
+                  <div className="flex flex-col items-center">
+                    <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-white/[0.04] ring-1 ring-inset ring-white/[0.06] mb-4">
+                      <ScrollText className="h-6 w-6 text-slate-600" />
+                    </div>
+                    <p className="text-sm font-medium text-slate-400">No audit events recorded yet</p>
+                    <p className="text-[12px] text-slate-600 mt-1">Events will appear as studies are processed through the pipeline.</p>
+                  </div>
+                </td>
               </tr>
             )}
-            {events.map((event) => (
-              <tr key={event.id} className="hover:bg-gray-50 transition-colors">
-                <td className="px-4 py-3 font-mono text-xs text-gray-700">{event.event_type}</td>
-                <td className="px-4 py-3 font-mono text-xs text-gray-500">
-                  {event.alias_id ? event.alias_id.slice(0, 8) + '…' : '—'}
-                </td>
-                <td className="px-4 py-3 text-gray-600">{event.actor ?? '—'}</td>
-                <td className="px-4 py-3">
-                  <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${OUTCOME_STYLE[event.outcome] ?? 'bg-gray-100 text-gray-700'}`}>
-                    {event.outcome}
-                  </span>
-                </td>
-                <td className="px-4 py-3 text-gray-500 whitespace-nowrap">
-                  {new Date(event.created_at).toLocaleString()}
-                </td>
-              </tr>
-            ))}
+            {events.map((event) => {
+              const style = OUTCOME_STYLE[event.outcome] ?? OUTCOME_FALLBACK;
+              return (
+                <tr key={event.id} className="border-b border-white/[0.03] hover:bg-white/[0.02] transition-colors">
+                  <td className="px-5 py-3.5 font-mono text-[12px] text-slate-300">{event.event_type}</td>
+                  <td className="px-5 py-3.5 font-mono text-[12px] text-slate-500">
+                    {event.alias_id ? event.alias_id.slice(0, 8) + '...' : '—'}
+                  </td>
+                  <td className="px-5 py-3.5 text-[13px] text-slate-400">{event.actor ?? '—'}</td>
+                  <td className="px-5 py-3.5">
+                    <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[10px] font-semibold tracking-wide ring-1 ring-inset ${style.bg} ${style.ring} ${style.text}`}>
+                      {event.outcome}
+                    </span>
+                  </td>
+                  <td className="px-5 py-3.5 text-[12px] text-slate-500 font-mono whitespace-nowrap">
+                    {new Date(event.created_at).toLocaleString()}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
 
       {/* Pagination */}
-      <div className="flex items-center justify-between mt-4 text-sm text-gray-500">
-        <span>Showing {offset + 1}–{offset + events.length}</span>
+      <div className="flex items-center justify-between mt-4 text-[13px] text-slate-500">
+        <span>
+          {events.length > 0
+            ? `Showing ${offset + 1}–${offset + events.length}`
+            : 'No events'}
+        </span>
         <div className="flex gap-2">
           <button
             onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
             disabled={!hasPrev}
-            className="inline-flex items-center gap-1 rounded px-3 py-1 border border-gray-200 disabled:opacity-40 hover:bg-gray-50 transition-colors"
+            className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12px] font-medium border border-white/[0.06] bg-white/[0.03] text-slate-400 hover:bg-white/[0.06] hover:text-slate-200 disabled:opacity-30 disabled:cursor-not-allowed transition-all"
           >
-            <ChevronLeft className="w-4 h-4" /> Previous
+            <ChevronLeft className="w-3.5 h-3.5" /> Previous
           </button>
           <button
             onClick={() => setOffset(offset + PAGE_SIZE)}
             disabled={!hasNext}
-            className="inline-flex items-center gap-1 rounded px-3 py-1 border border-gray-200 disabled:opacity-40 hover:bg-gray-50 transition-colors"
+            className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12px] font-medium border border-white/[0.06] bg-white/[0.03] text-slate-400 hover:bg-white/[0.06] hover:text-slate-200 disabled:opacity-30 disabled:cursor-not-allowed transition-all"
           >
-            Next <ChevronRight className="w-4 h-4" />
+            Next <ChevronRight className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
