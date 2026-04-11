@@ -4,13 +4,20 @@ Written test-first (Execution note from plan). Uses synthetic pydicom Datasets
 rather than real DICOM files — no binary fixture dependencies.
 
 Tests verify:
-  - All 36 PS3.15 E.1 Safe Harbor PHI tags are absent after anonymise()
+  - All _PHI_TAGS (including AccessionNumber) are absent after Strict anonymise()
   - Private tags are removed (remove_private_tags())
   - StudyInstanceUID is replaced with the alias value
-  - PHI dict is extracted before stripping
+  - PHI dict is extracted before stripping (including StudyInstanceUID capture)
   - Missing PHI tags do not cause errors
   - Tags inside sequences are removed (ds.walk() recursion)
   - alias_id is stored in a private DICOM_PLATFORM block
+  - PS3.15 compliance tags (0012,0062) and (0012,0064) are set
+  - Profile 'keep' action retains demographic tags (AI-Friendly)
+  - Profile 'offset' action shifts date tags by the configured days
+  - Profile 'replace' action substitutes a VR-appropriate dummy
+  - Research profile retains safe private tags (skips remove_private_tags)
+  - Empty / None profile_config behaves as Strict
+  - AccessionNumber is absent from Strict-anonymized output (regression)
 """
 
 import io
@@ -22,7 +29,14 @@ from pydicom.sequence import Sequence
 from pydicom.tag import Tag
 from pydicom.uid import ExplicitVRLittleEndian, generate_uid
 
-from anon_engine.anonymise import _PHI_TAGS, anonymise, extract_phi
+from anon_engine.anonymise import (
+    _PHI_TAGS,
+    _determine_compliance_codes,
+    _offset_da,
+    _offset_dt,
+    anonymise,
+    extract_phi,
+)
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -35,6 +49,13 @@ def _make_dicom_bytes(
     patient_name: str = "Smith^John",
     patient_id: str = "MRN-12345",
     study_uid: str | None = None,
+    accession_number: str | None = "ACC-2024-0001",
+    patient_age: str | None = "044Y",
+    patient_sex: str | None = "M",
+    patient_size: str | None = None,  # not set by default (numeric DS type)
+    patient_weight: str | None = None,
+    study_date: str | None = "20240101",
+    study_time: str | None = "120000.000000",
     include_sequence_with_phi: bool = False,
     include_existing_private: bool = False,
 ) -> bytes:
@@ -52,17 +73,23 @@ def _make_dicom_bytes(
     ds.SOPInstanceUID = sop_uid
     ds.StudyInstanceUID = study_uid or _STUDY_UID
     ds.SeriesInstanceUID = generate_uid()
-    ds.StudyDate = "20240101"
-    ds.StudyTime = "120000.000000"
+    if study_date:
+        ds.StudyDate = study_date
+    if study_time:
+        ds.StudyTime = study_time
 
-    # PHI tags — the full set covered by anonymise()
+    # PHI tags
     ds.PatientName = patient_name
     ds.PatientID = patient_id
     ds.PatientBirthDate = "19800101"
-    ds.PatientSex = "M"
-    ds.PatientAge = "044Y"
-    ds.PatientWeight = "75.0"
-    ds.PatientSize = "1.75"
+    if patient_sex:
+        ds.PatientSex = patient_sex
+    if patient_age:
+        ds.PatientAge = patient_age
+    if patient_size is not None:
+        ds.PatientSize = patient_size
+    if patient_weight is not None:
+        ds.PatientWeight = patient_weight
     ds.ReferringPhysicianName = "Jones^Mary"
     ds.InstitutionName = "General Hospital"
     ds.InstitutionAddress = "123 Main St"
@@ -75,16 +102,16 @@ def _make_dicom_bytes(
     ds.StudyDescription = "Chest CT"
     ds.SeriesDescription = "Axial"
 
+    if accession_number:
+        ds.AccessionNumber = accession_number
+
     if include_sequence_with_phi:
-        # RequestAttributesSequence — PHI-bearing tags inside a sequence item
-        # ds.walk() must recurse into sequences to strip these.
         seq_item = Dataset()
         seq_item.PatientName = "PHI_Inside_Sequence"
         seq_item.ScheduledPerformingPhysicianName = "SchedPhysician^Name"
         ds.RequestAttributesSequence = Sequence([seq_item])
 
     if include_existing_private:
-        # Private tag that remove_private_tags() should eliminate
         ds.add_new([0x0009, 0x0011], "LO", "ExistingPrivateValue")
 
     buf = io.BytesIO()
@@ -123,13 +150,22 @@ def test_patient_birth_date_absent_after_anonymise():
 
 
 def test_all_phi_tags_absent_after_anonymise():
-    """Every tag in _PHI_TAGS is absent from the anonymised output."""
+    """Every tag in _PHI_TAGS is absent from the anonymised output (Strict mode)."""
     raw = _make_dicom_bytes()
     result_bytes, _ = anonymise(raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID)
 
     ds = pydicom.dcmread(io.BytesIO(result_bytes))
     for tag in _PHI_TAGS:
         assert tag not in ds, f"PHI tag {tag} still present after anonymise()"
+
+
+def test_accession_number_absent_after_strict_anonymise():
+    """AccessionNumber (0008,0050) is stripped — regression for previously leaked tag."""
+    raw = _make_dicom_bytes(accession_number="ACC-REGRESSION-001")
+    result_bytes, _ = anonymise(raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID)
+
+    ds = pydicom.dcmread(io.BytesIO(result_bytes))
+    assert Tag(0x0008, 0x0050) not in ds, "AccessionNumber still present after Strict anonymise()"
 
 
 def test_private_tags_removed_after_anonymise():
@@ -180,6 +216,25 @@ def test_phi_dict_returned_by_anonymise():
     assert phi_dict.get("PatientBirthDate") == "19800101"
 
 
+def test_accession_number_captured_in_phi_dict():
+    """AccessionNumber is in the PHI dict so re-identification can restore it."""
+    raw = _make_dicom_bytes(accession_number="ACC-2024-RTEST")
+
+    _, phi_dict = anonymise(raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID)
+
+    assert phi_dict.get("AccessionNumber") == "ACC-2024-RTEST"
+
+
+def test_study_instance_uid_captured_in_phi_dict():
+    """Original StudyInstanceUID is captured before replacement for re-identification."""
+    original_uid = generate_uid()
+    raw = _make_dicom_bytes(study_uid=original_uid)
+
+    _, phi_dict = anonymise(raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID)
+
+    assert phi_dict.get("StudyInstanceUID") == original_uid
+
+
 def test_extract_phi_returns_present_tags():
     """extract_phi() returns a dict of present PHI tag values."""
     raw = _make_dicom_bytes(patient_name="Test^Patient", patient_id="MRN-001")
@@ -192,12 +247,22 @@ def test_extract_phi_returns_present_tags():
     assert phi["PatientBirthDate"] == "19800101"
 
 
+def test_extract_phi_captures_study_instance_uid():
+    """extract_phi() captures StudyInstanceUID even though it is not in _PHI_TAGS."""
+    original_uid = generate_uid()
+    raw = _make_dicom_bytes(study_uid=original_uid)
+    ds = pydicom.dcmread(io.BytesIO(raw))
+
+    phi = extract_phi(ds)
+
+    assert phi["StudyInstanceUID"] == original_uid
+
+
 # ── Edge cases ────────────────────────────────────────────────────────────────
 
 
 def test_missing_phi_tag_no_error():
     """anonymise() handles DICOM files missing optional PHI tags without KeyError."""
-    # Build a DICOM with only mandatory structural tags — no optional PHI tags set
     file_meta = FileMetaDataset()
     file_meta.MediaStorageSOPClassUID = "1.2.840.10008.5.1.4.1.1.2"
     sop_uid = generate_uid()
@@ -215,7 +280,6 @@ def test_missing_phi_tag_no_error():
     ds.save_as(buf, enforce_file_format=True)
     raw = buf.getvalue()
 
-    # Must not raise
     result_bytes, phi_dict = anonymise(raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID)
 
     assert result_bytes is not None
@@ -223,17 +287,12 @@ def test_missing_phi_tag_no_error():
 
 
 def test_phi_tags_in_sequences_removed():
-    """ds.walk() recursion strips PHI tags nested inside sequence items.
-
-    The sequence itself (RequestAttributesSequence) must survive — walk()
-    removes PHI *elements* within items, not the sequence container.
-    """
+    """ds.walk() recursion strips PHI tags nested inside sequence items."""
     raw = _make_dicom_bytes(include_sequence_with_phi=True)
 
     result_bytes, _ = anonymise(raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID)
 
     ds = pydicom.dcmread(io.BytesIO(result_bytes))
-    # The sequence container must survive — only PHI elements inside are stripped
     assert hasattr(ds, "RequestAttributesSequence"), (
         "RequestAttributesSequence was removed entirely; "
         "walk() should strip PHI elements within items, not the sequence itself"
@@ -242,6 +301,20 @@ def test_phi_tags_in_sequences_removed():
         assert Tag(0x0010, 0x0010) not in seq_item, (
             "PatientName (0010,0010) still present inside sequence item"
         )
+
+
+def test_empty_profile_config_behaves_as_strict():
+    """Empty profile_config {} removes all _PHI_TAGS — same as no profile."""
+    raw = _make_dicom_bytes(accession_number="ACC-EMPTY-PROFILE")
+    result_bytes_none, _ = anonymise(raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID, profile_config=None)
+    result_bytes_empty, _ = anonymise(raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID, profile_config={})
+
+    ds_none = pydicom.dcmread(io.BytesIO(result_bytes_none))
+    ds_empty = pydicom.dcmread(io.BytesIO(result_bytes_empty))
+
+    for tag in _PHI_TAGS:
+        assert tag not in ds_none, f"Tag {tag} present in none-profile output"
+        assert tag not in ds_empty, f"Tag {tag} present in empty-profile output"
 
 
 # ── Private alias block ───────────────────────────────────────────────────────
@@ -253,7 +326,6 @@ def test_alias_patient_id_stored_in_private_block():
     result_bytes, _ = anonymise(raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID)
 
     ds = pydicom.dcmread(io.BytesIO(result_bytes))
-    # Verify the DICOM_PLATFORM private block exists and holds alias_patient_id
     block = ds.private_block(0x0009, "DICOM_PLATFORM")
     assert block is not None
     elem = block[0x01]
@@ -262,14 +334,11 @@ def test_alias_patient_id_stored_in_private_block():
 
 def test_alias_added_after_remove_private_tags():
     """The alias private block survives even when existing private tags are stripped."""
-    # File has existing private data that remove_private_tags() should erase
     raw = _make_dicom_bytes(include_existing_private=True)
     result_bytes, _ = anonymise(raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID)
 
     ds = pydicom.dcmread(io.BytesIO(result_bytes))
-    # Original private tag gone
     assert pydicom.tag.Tag(0x0009, 0x0011) not in ds
-    # DICOM_PLATFORM alias block present
     block = ds.private_block(0x0009, "DICOM_PLATFORM")
     assert block[0x01].value == _ALIAS_PATIENT_ID
 
@@ -294,3 +363,256 @@ def test_anonymised_bytes_differ_from_original():
     result_bytes, _ = anonymise(raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID)
 
     assert result_bytes != raw
+
+
+# ── Profile: AI-Friendly — retain demographic tags ────────────────────────────
+
+# AI-Friendly profile keeps PatientAge, PatientSex, PatientSize, PatientWeight
+_AI_FRIENDLY_CONFIG: dict[str, str] = {
+    "00100040": "keep",   # PatientSex
+    "00101010": "keep",   # PatientAge
+    "00101020": "keep",   # PatientSize
+    "00101030": "keep",   # PatientWeight
+    "00100010": "remove", # PatientName still removed
+    "00100020": "remove", # PatientID still removed
+    "00100030": "remove", # PatientBirthDate still removed
+}
+
+
+def test_ai_friendly_retains_patient_sex():
+    """AI-Friendly profile with 'keep' action leaves PatientSex (0010,0040) intact."""
+    raw = _make_dicom_bytes(patient_sex="M")
+    result_bytes, _ = anonymise(
+        raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID,
+        profile_config=_AI_FRIENDLY_CONFIG, base_profile="ai_friendly",
+    )
+
+    ds = pydicom.dcmread(io.BytesIO(result_bytes))
+    assert Tag(0x0010, 0x0040) in ds
+    assert str(ds.PatientSex) == "M"
+
+
+def test_ai_friendly_retains_patient_age():
+    """AI-Friendly profile with 'keep' action leaves PatientAge (0010,1010) intact."""
+    raw = _make_dicom_bytes(patient_age="044Y")
+    result_bytes, _ = anonymise(
+        raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID,
+        profile_config=_AI_FRIENDLY_CONFIG, base_profile="ai_friendly",
+    )
+
+    ds = pydicom.dcmread(io.BytesIO(result_bytes))
+    assert Tag(0x0010, 0x1010) in ds
+    assert str(ds.PatientAge) == "044Y"
+
+
+def test_ai_friendly_still_removes_patient_name():
+    """AI-Friendly profile removes PatientName even though demographics are kept."""
+    raw = _make_dicom_bytes(patient_name="Test^Patient")
+    result_bytes, _ = anonymise(
+        raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID,
+        profile_config=_AI_FRIENDLY_CONFIG, base_profile="ai_friendly",
+    )
+
+    ds = pydicom.dcmread(io.BytesIO(result_bytes))
+    assert Tag(0x0010, 0x0010) not in ds
+
+
+# ── Profile: date offset ──────────────────────────────────────────────────────
+
+
+def test_date_offset_shifts_study_date():
+    """'offset' action on StudyDate (0008,0020) shifts the date by date_offset_days."""
+    raw = _make_dicom_bytes(study_date="20240315")
+    profile = {"00080020": "offset"}  # offset StudyDate only
+
+    result_bytes, _ = anonymise(
+        raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID,
+        profile_config=profile, date_offset_days=30,
+    )
+
+    ds = pydicom.dcmread(io.BytesIO(result_bytes))
+    # 20240315 + 30 days = 20240414
+    assert str(ds.StudyDate) == "20240414"
+
+
+def test_date_offset_consistent_within_study():
+    """The same date_offset_days applied to two files shifts both by the same amount."""
+    raw1 = _make_dicom_bytes(study_date="20240101")
+    raw2 = _make_dicom_bytes(study_date="20240201")
+    profile = {"00080020": "offset"}
+    offset = 60
+
+    result1, _ = anonymise(raw1, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID, profile_config=profile, date_offset_days=offset)
+    result2, _ = anonymise(raw2, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID, profile_config=profile, date_offset_days=offset)
+
+    ds1 = pydicom.dcmread(io.BytesIO(result1))
+    ds2 = pydicom.dcmread(io.BytesIO(result2))
+    # 20240101 + 60 = 20240301, 20240201 + 60 = 20240401
+    assert str(ds1.StudyDate) == "20240301"
+    assert str(ds2.StudyDate) == "20240401"
+
+
+def test_offset_on_non_date_tag_falls_back_to_remove():
+    """'offset' applied to a non-date VR tag deletes the element (safe fallback)."""
+    raw = _make_dicom_bytes(patient_name="Smith^John")
+    # Applying offset to PatientName (PN VR) should delete it
+    profile = {"00100010": "offset"}
+
+    result_bytes, _ = anonymise(raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID, profile_config=profile, date_offset_days=10)
+
+    ds = pydicom.dcmread(io.BytesIO(result_bytes))
+    assert Tag(0x0010, 0x0010) not in ds
+
+
+def test_offset_da_helper():
+    """_offset_da shifts YYYYMMDD correctly across month boundaries."""
+    assert _offset_da("20240101", 31) == "20240201"
+    assert _offset_da("20240228", 1) == "20240229"   # 2024 is a leap year
+    assert _offset_da("20240101", -1) == "20231231"  # crosses year boundary
+
+
+def test_offset_dt_helper():
+    """_offset_dt shifts date portion of DT string, preserving time component."""
+    result = _offset_dt("20240101120000.000000", 10)
+    assert result == "20240111120000.000000"
+
+
+def test_offset_da_invalid_string_returned_unchanged():
+    """_offset_da returns original string when it cannot be parsed."""
+    assert _offset_da("INVALID", 10) == "INVALID"
+    assert _offset_da("", 10) == ""
+
+
+# ── Profile: replace action ───────────────────────────────────────────────────
+
+
+def test_replace_action_sets_dummy_patient_name():
+    """'replace' action on PatientName sets a dummy PN value, does not remove."""
+    raw = _make_dicom_bytes(patient_name="Real^Patient")
+    profile = {"00100010": "replace"}
+
+    result_bytes, _ = anonymise(raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID, profile_config=profile)
+
+    ds = pydicom.dcmread(io.BytesIO(result_bytes))
+    assert Tag(0x0010, 0x0010) in ds
+    assert str(ds.PatientName) != "Real^Patient"  # value replaced
+    assert "ANONYMOUS" in str(ds.PatientName).upper()
+
+
+# ── Profile: Research — retain safe private tags ──────────────────────────────
+
+
+def test_research_profile_retains_private_tags():
+    """Research (base_profile='research') does NOT call remove_private_tags()."""
+    raw = _make_dicom_bytes(include_existing_private=True)
+
+    result_bytes, _ = anonymise(
+        raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID,
+        profile_config={}, base_profile="research",
+    )
+
+    ds = pydicom.dcmread(io.BytesIO(result_bytes))
+    # Original private tag (0009,0011) should survive for 'research' profile
+    assert pydicom.tag.Tag(0x0009, 0x0011) in ds
+
+
+def test_non_research_profile_removes_private_tags():
+    """Non-research profiles always call remove_private_tags()."""
+    raw = _make_dicom_bytes(include_existing_private=True)
+
+    for bp in (None, "strict", "ai_friendly"):
+        result_bytes, _ = anonymise(
+            raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID,
+            profile_config={}, base_profile=bp,
+        )
+        ds = pydicom.dcmread(io.BytesIO(result_bytes))
+        assert pydicom.tag.Tag(0x0009, 0x0011) not in ds, (
+            f"Private tag survived for base_profile={bp!r}"
+        )
+
+
+# ── Compliance tags ───────────────────────────────────────────────────────────
+
+
+def test_patient_identity_removed_tag_set():
+    """(0012,0062) PatientIdentityRemoved is set to 'YES' after anonymise()."""
+    raw = _make_dicom_bytes()
+    result_bytes, _ = anonymise(raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID)
+
+    ds = pydicom.dcmread(io.BytesIO(result_bytes))
+    assert Tag(0x0012, 0x0062) in ds
+    assert str(ds.PatientIdentityRemoved) == "YES"
+
+
+def test_deidentification_code_sequence_set():
+    """(0012,0064) DeidentificationMethodCodeSequence is populated after anonymise()."""
+    raw = _make_dicom_bytes()
+    result_bytes, _ = anonymise(raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID)
+
+    ds = pydicom.dcmread(io.BytesIO(result_bytes))
+    assert Tag(0x0012, 0x0064) in ds
+    seq = ds.DeidentificationMethodCodeSequence
+    assert len(seq) >= 1
+    code_values = [item.CodeValue for item in seq]
+    assert "113100" in code_values  # Basic Profile always present
+
+
+def test_strict_profile_only_113100_code():
+    """Strict profile sets only code 113100 (no date offset, no demographics retained)."""
+    codes = _determine_compliance_codes({}, base_profile=None)
+    assert codes == ["113100"]
+
+
+def test_ai_friendly_includes_113106_and_113108():
+    """AI-Friendly profile sets 113100 + 113106 (offset dates) + 113108 (keep demographics)."""
+    profile = {
+        "00080020": "offset",
+        "00101010": "keep",
+        "00101020": "keep",
+        "00101030": "keep",
+        "00100040": "keep",
+    }
+    codes = _determine_compliance_codes(profile, base_profile="ai_friendly")
+    assert "113100" in codes
+    assert "113106" in codes
+    assert "113108" in codes
+
+
+def test_research_profile_includes_113111():
+    """Research profile adds 113111 (Retain Safe Private) to the code sequence."""
+    profile = {
+        "00080020": "offset",
+        "00101010": "keep",
+        "00101020": "keep",
+        "00101030": "keep",
+        "00100040": "keep",
+    }
+    codes = _determine_compliance_codes(profile, base_profile="research")
+    assert "113111" in codes
+
+
+def test_no_113106_when_no_date_offsets():
+    """113106 is absent when no date tags have 'offset' action."""
+    codes = _determine_compliance_codes({"00100010": "remove"}, base_profile=None)
+    assert "113106" not in codes
+
+
+def test_no_113108_when_demographics_partially_kept():
+    """113108 is absent if only some (not all) demographic tags are 'keep'."""
+    # Only PatientSex kept — PatientAge, Size, Weight are missing → not 113108
+    codes = _determine_compliance_codes({"00100040": "keep"}, base_profile=None)
+    assert "113108" not in codes
+
+
+# ── Unknown tag action ─────────────────────────────────────────────────────────
+
+
+def test_unknown_profile_action_falls_back_to_remove():
+    """An unrecognised action string in profile_config removes the tag."""
+    raw = _make_dicom_bytes(patient_name="ShouldBeGone")
+    profile = {"00100010": "frobnicate"}  # unknown action
+
+    result_bytes, _ = anonymise(raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID, profile_config=profile)
+
+    ds = pydicom.dcmread(io.BytesIO(result_bytes))
+    assert Tag(0x0010, 0x0010) not in ds

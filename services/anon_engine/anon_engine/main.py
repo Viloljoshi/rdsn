@@ -21,6 +21,7 @@ import hashlib
 import io
 import json
 import logging
+import random
 import time
 import uuid
 
@@ -40,6 +41,7 @@ from .anonymise import anonymise
 from .audit_client import AuditClient
 from .config import AnonEngineSettings
 from .ledger_client import LedgerClient
+from .profiles import load_profile
 
 logger = logging.getLogger(__name__)
 
@@ -372,11 +374,17 @@ def _process_job(
     job = json.loads(raw_job)
     org_id = job["org_id"]
     study_uid = job["study_uid"]
+    # Optional routing fields — present only when a routing rule matched (Unit 3+).
+    # profile_id=None falls back to Strict Safe Harbor in load_profile().
+    profile_id: int | None = job.get("profile_id")
     # Note: 's3_key' is intentionally not read here — it was dropped from the
     # anon_jobs payload in the study-level processing refactor. The restore_jobs
     # payload is unchanged and still uses 's3_key'.
 
-    logger.info("Processing anon_job: org=%s study=%s", org_id, study_uid)
+    logger.info(
+        "Processing anon_job: org=%s study=%s profile_id=%s",
+        org_id, study_uid, profile_id,
+    )
 
     # ── Mark as anonymising (conditional — only from 'received') ─────────────
     with contextlib.closing(db_factory()) as conn:
@@ -395,6 +403,14 @@ def _process_job(
         org_id=org_id,
         status=StudyStatus.anonymising,
     )
+
+    # ── Load anonymization profile ────────────────────────────────────────────
+    # Falls back to ({}, None) → Strict behaviour when profile_id is absent.
+    tag_actions, base_profile = load_profile(db_factory, profile_id)
+
+    # Generate a per-study date offset once, shared across all files.
+    # Using ±180 days keeps re-identified dates plausible for clinical review.
+    date_offset_days = random.randint(-180, 180)
 
     # ── Generate study-level aliases (once, shared by all files) ─────────────
     alias_id = str(uuid.uuid4())
@@ -461,11 +477,15 @@ def _process_job(
 
         original_sha256 = hashlib.sha256(raw_bytes).hexdigest()
 
-        # Anonymise — reuses alias_study_uid for all files; new SOPInstanceUID per file
+        # Anonymise — reuses alias_study_uid for all files; new SOPInstanceUID per file.
+        # profile_config and date_offset_days are consistent across all files in the study.
         anon_bytes, file_phi_dict = anonymise(
             raw_bytes,
             alias_patient_id=alias_id,
             alias_study_uid=alias_study_uid,
+            profile_config=tag_actions,
+            base_profile=base_profile,
+            date_offset_days=date_offset_days,
         )
         anon_sha256 = hashlib.sha256(anon_bytes).hexdigest()
 
