@@ -443,6 +443,45 @@ services:
     restart: unless-stopped
 
   # ---------------------------------------------------------------------------
+  # forward-engine — Multi-Protocol Forward Engine worker (Unit 4)
+  # Consumes forward_jobs from Valkey, reads anonymised files from MinIO,
+  # and sends them to AI vendor destinations via DICOMweb STOW-RS, REST API,
+  # or C-STORE SCU. Needs frontend network for outbound HTTPS to AI vendors.
+  # Prometheus metrics on port 8006 (monitoring network only).
+  # ---------------------------------------------------------------------------
+  forward-engine:
+    build:
+      context: .
+      dockerfile: services/forward_engine/Dockerfile
+      target: runtime
+    environment:
+      ENV: ${ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      ORG_ID: ${DEMO_ORG_ID:-demo-org}
+      DATABASE_URL: postgresql://${LEDGER_DB_USER}:${LEDGER_DB_PASSWORD}@db-ledger/alias_ledger
+      REDIS_URL: redis://:${VALKEY_PASSWORD}@valkey:6379/0
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+      CREDENTIALS_ENCRYPTION_KEY: ${CREDENTIALS_ENCRYPTION_KEY}
+      AUDIT_LOG_URL: http://audit-log:8005
+    networks:
+      - backend
+      - storage
+      - frontend
+      - monitoring
+    depends_on:
+      db-ledger:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+      audit-log:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
   # Secure Ledger — internal AES-256-GCM PHI ↔ alias_id store (Phase 6)
   # Only on the backend network — not reachable from the frontend.
   # ---------------------------------------------------------------------------
