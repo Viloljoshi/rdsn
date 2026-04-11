@@ -96,14 +96,12 @@ def _trim_history() -> None:
 # Public API
 # ---------------------------------------------------------------------------
 
-def add_study_file(filename: str, data: bytes) -> str:
-    """Queue ``data`` for C-STORE, grouped by StudyInstanceUID.
+def _parse_dicom_header(filename: str, data: bytes) -> tuple[str, str]:
+    """Parse DICOM header to extract study UID and display name.
 
-    Returns the ``study_uid`` under which the file was registered.
+    Returns ``(study_uid, display_name)``. Falls back to ``file:{filename}``
+    when pydicom cannot parse the data.
     """
-    # ── Parse DICOM and extract study UID ────────────────────────────────────
-    study_uid: str
-    display_name: str
     try:
         ds = pydicom.dcmread(io.BytesIO(data), stop_before_pixels=True)
         raw_uid = getattr(ds, "StudyInstanceUID", None)
@@ -116,45 +114,102 @@ def add_study_file(filename: str, data: bytes) -> str:
     except Exception:
         study_uid = f"file:{filename}"
         display_name = filename
+    return study_uid, display_name
+
+
+def _insert_file(study_uid: str, display_name: str, data: bytes) -> bool:
+    """Insert one file into the queue under ``_lock`` (caller must hold it).
+
+    Returns True if a new study entry was created (added to _pending_studies),
+    False if the file was appended to an existing entry.
+    """
+    if study_uid in _studies:
+        entry = _studies[study_uid]
+        if entry["status"] in ("queued", "sending"):
+            entry["files"].append(data)
+            entry["files_total"] += 1
+            return False
+        # Study already completed (done/failed) — treat as a fresh submission.
+
+    entry = {
+        "study_uid": study_uid,
+        "display_name": display_name,
+        "files": [data],
+        "status": "queued",
+        "error": None,
+        "files_total": 1,
+        "files_sent": 0,
+    }
+    _studies[study_uid] = entry
+    _pending_studies.append(study_uid)
+    _trim_history()
+    return True
+
+
+def add_study_file(filename: str, data: bytes) -> str:
+    """Queue ``data`` for C-STORE, grouped by StudyInstanceUID.
+
+    Returns the ``study_uid`` under which the file was registered.
+    """
+    study_uid, display_name = _parse_dicom_header(filename, data)
 
     with _lock:
-        if study_uid in _studies:
-            entry = _studies[study_uid]
-            if entry["status"] in ("queued", "sending"):
-                # Late-arriving file for an active study — append without re-queueing.
-                entry["files"].append(data)
-                entry["files_total"] += 1
-                _broadcast({
-                    "type": "queue_update",
-                    "study_uid": study_uid,
-                    "status": entry["status"],
-                    "files_total": entry["files_total"],
-                    "files_sent": entry["files_sent"],
-                })
-                return study_uid
-            # Study already completed (done/failed) — treat as a fresh submission.
-
-        entry = {
-            "study_uid": study_uid,
-            "display_name": display_name,
-            "files": [data],
-            "status": "queued",
-            "error": None,
-            "files_total": 1,
-            "files_sent": 0,
-        }
-        _studies[study_uid] = entry
-        _pending_studies.append(study_uid)
-        _trim_history()
+        is_new = _insert_file(study_uid, display_name, data)
 
     _broadcast({
         "type": "queue_update",
         "study_uid": study_uid,
-        "status": "queued",
-        "files_total": 1,
-        "files_sent": 0,
+        "status": _studies[study_uid]["status"],
+        "files_total": _studies[study_uid]["files_total"],
+        "files_sent": _studies[study_uid]["files_sent"],
     })
     return study_uid
+
+
+def add_study_files_batch(files: list[tuple[str, bytes]]) -> int:
+    """Add multiple DICOM files to the send queue atomically.
+
+    All files are grouped by StudyInstanceUID. DICOM header parsing happens
+    outside the lock (CPU-intensive), then all insertions happen under a single
+    lock acquisition — preventing the worker thread from picking up a partial
+    batch.
+
+    Returns the total number of files queued.
+    """
+    if not files:
+        return 0
+
+    # Parse all headers outside the lock
+    parsed: list[tuple[str, str, bytes]] = []
+    for filename, data in files:
+        study_uid, display_name = _parse_dicom_header(filename, data)
+        parsed.append((study_uid, display_name, data))
+
+    # Insert all under a single lock acquisition
+    new_studies: set[str] = set()
+    with _lock:
+        for study_uid, display_name, data in parsed:
+            is_new = _insert_file(study_uid, display_name, data)
+            if is_new:
+                new_studies.add(study_uid)
+
+    # Broadcast one event per study with final totals
+    seen: set[str] = set()
+    for study_uid, _, _ in parsed:
+        if study_uid in seen:
+            continue
+        seen.add(study_uid)
+        entry = _studies.get(study_uid)
+        if entry:
+            _broadcast({
+                "type": "queue_update",
+                "study_uid": study_uid,
+                "status": entry["status"],
+                "files_total": entry["files_total"],
+                "files_sent": entry["files_sent"],
+            })
+
+    return len(parsed)
 
 
 def get_status() -> list[dict]:

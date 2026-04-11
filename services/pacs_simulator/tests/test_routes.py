@@ -5,6 +5,7 @@ for all HTTP assertions.
 """
 
 import io
+import zipfile
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -156,3 +157,130 @@ def test_send_back_downloads_and_reuploads(client):
 
     assert resp.status_code == 202
     assert resp.get_json()["status"] == "restoring"
+
+
+# ── /api/send — ZIP extraction ───────────────────────────────────────────────
+
+def _make_zip(entries: dict[str, bytes]) -> bytes:
+    """Build an in-memory ZIP archive from a {name: data} dict."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for name, data in entries.items():
+            zf.writestr(name, data)
+    return buf.getvalue()
+
+
+def test_send_zip_calls_batch_with_all_entries(client):
+    """Upload a ZIP → add_study_files_batch called with all non-metadata entries."""
+    zip_bytes = _make_zip({
+        "scan1.dcm": b"dicom1",
+        "scan2.ima": b"dicom2",
+        "no_ext_file": b"dicom3",
+    })
+
+    with patch("app.main.queue.add_study_files_batch", return_value=3) as mock_batch:
+        resp = client.post(
+            "/api/send",
+            data={"file": (io.BytesIO(zip_bytes), "study.zip")},
+            content_type="multipart/form-data",
+        )
+
+    assert resp.status_code == 200
+    assert resp.get_json()["queued"] == 3
+    mock_batch.assert_called_once()
+    batch_arg = mock_batch.call_args[0][0]
+    names = {name for name, _ in batch_arg}
+    assert names == {"scan1.dcm", "scan2.ima", "no_ext_file"}
+
+
+def test_send_zip_skips_macosx_and_dot_underscore(client):
+    """ZIP entries under __MACOSX/ and ._ prefixed files are excluded."""
+    zip_bytes = _make_zip({
+        "real.dcm": b"dicom",
+        "__MACOSX/._real.dcm": b"metadata",
+        "._hidden": b"metadata2",
+    })
+
+    with patch("app.main.queue.add_study_files_batch", return_value=1) as mock_batch:
+        resp = client.post(
+            "/api/send",
+            data={"file": (io.BytesIO(zip_bytes), "study.zip")},
+            content_type="multipart/form-data",
+        )
+
+    assert resp.status_code == 200
+    assert resp.get_json()["queued"] == 1
+    batch_arg = mock_batch.call_args[0][0]
+    assert len(batch_arg) == 1
+    assert batch_arg[0][0] == "real.dcm"
+
+
+def test_send_zip_skips_directories(client):
+    """ZIP directory entries are excluded from the batch."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.mkdir("subdir")
+        zf.writestr("subdir/file.dcm", b"dicom")
+    zip_bytes = buf.getvalue()
+
+    with patch("app.main.queue.add_study_files_batch", return_value=1) as mock_batch:
+        resp = client.post(
+            "/api/send",
+            data={"file": (io.BytesIO(zip_bytes), "study.zip")},
+            content_type="multipart/form-data",
+        )
+
+    assert resp.status_code == 200
+    batch_arg = mock_batch.call_args[0][0]
+    names = [name for name, _ in batch_arg]
+    assert "subdir/" not in names
+    assert "file.dcm" in names
+
+
+def test_send_corrupt_zip_falls_through_to_single_file(client):
+    """A corrupt ZIP falls through to add_study_file (not batch)."""
+    corrupt = b"PK\x03\x04" + b"\x00" * 50  # ZIP magic but corrupt
+
+    with patch("app.main.queue.add_study_file", return_value="id") as mock_single, \
+         patch("app.main.queue.add_study_files_batch") as mock_batch:
+        resp = client.post(
+            "/api/send",
+            data={"file": (io.BytesIO(corrupt), "bad.zip")},
+            content_type="multipart/form-data",
+        )
+
+    assert resp.status_code == 200
+    assert resp.get_json()["queued"] == 1
+    mock_single.assert_called_once()
+    mock_batch.assert_not_called()
+
+
+def test_send_non_zip_uses_add_study_file(client):
+    """A regular (non-ZIP) file uses add_study_file, not the batch function."""
+    with patch("app.main.queue.add_study_file", return_value="id") as mock_single, \
+         patch("app.main.queue.add_study_files_batch") as mock_batch:
+        resp = client.post(
+            "/api/send",
+            data={"file": (io.BytesIO(b"\x00" * 16), "scan.dcm")},
+            content_type="multipart/form-data",
+        )
+
+    assert resp.status_code == 200
+    mock_single.assert_called_once()
+    mock_batch.assert_not_called()
+
+
+def test_send_zip_detected_by_magic_bytes(client):
+    """A ZIP without .zip extension is detected via PK magic bytes."""
+    zip_bytes = _make_zip({"file.dcm": b"dicom"})
+
+    with patch("app.main.queue.add_study_files_batch", return_value=1) as mock_batch:
+        resp = client.post(
+            "/api/send",
+            data={"file": (io.BytesIO(zip_bytes), "study.dat")},
+            content_type="multipart/form-data",
+        )
+
+    assert resp.status_code == 200
+    assert resp.get_json()["queued"] == 1
+    mock_batch.assert_called_once()

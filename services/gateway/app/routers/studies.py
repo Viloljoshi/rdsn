@@ -543,18 +543,18 @@ async def download_restored(
     pool: asyncpg.Pool = Depends(db.get_pool),
     minio: Minio = Depends(minio_client.get_client),
 ):
-    """Stream the restored DICOM ZIP directly from MinIO.
+    """Stream restored DICOM files as a ZIP archive.
 
-    The restore.zip is a pre-built ZIP written by the Restore Engine — it is
-    streamed as raw bytes without re-zipping (unlike the anonymised endpoint
-    which enumerates and assembles individual .dcm files on the fly).
+    Enumerates individual restored .dcm files written by the Restore Engine
+    under the processed/{org_id}/{alias_id}/restored/ prefix and assembles
+    them into a streaming ZIP without buffering into memory.
 
     Requires status == 'restored'. Returns 404 for any other status.
     No status transition occurs on download — 'restored' is the terminal state;
     re-downloads are allowed and idempotent.
 
     Returns 404 when the study is not owned by the caller's org, when status is
-    not 'restored', or when the ZIP is absent from MinIO storage.
+    not 'restored', or when no restored files exist in storage.
     """
     org_id = user["org_id"]
 
@@ -581,16 +581,28 @@ async def download_restored(
             content=_err("study_not_restored", "Study has not been restored yet"),
         )
 
-    s3_key = f"processed/{org_id}/{alias_id}/restore.zip"
-    try:
-        minio.stat_object("processed", s3_key)
-    except S3Error as exc:
-        if exc.code == "NoSuchKey":
-            return JSONResponse(
-                status_code=404,
-                content=_err("file_not_found", "Restored ZIP not found in storage"),
+    prefix = f"processed/{org_id}/{alias_id}/restored/"
+    objects = list(minio.list_objects("processed", prefix=prefix, recursive=True))
+
+    if not objects:
+        return JSONResponse(
+            status_code=404,
+            content=_err("file_not_found", "No restored files found in storage"),
+        )
+
+    mtime = datetime.now()
+
+    def _members():
+        for obj in objects:
+            key = obj.object_name
+            filename = os.path.basename(key)
+            yield (
+                filename,
+                mtime,
+                0o600,
+                ZIP_64,
+                _minio_chunks_generator(minio, "processed", key),
             )
-        raise
 
     background_tasks.add_task(
         _record_restore_download_audit,
@@ -600,7 +612,7 @@ async def download_restored(
     )
 
     return StreamingResponse(
-        iterate_in_threadpool(_minio_chunks_generator(minio, "processed", s3_key)),
+        stream_zip(_members()),
         media_type="application/zip",
         headers={
             "Content-Disposition": f'attachment; filename="study_{alias_id}_restored.zip"',

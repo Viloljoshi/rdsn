@@ -420,7 +420,7 @@
         </div>
         <div>
           <div class="panel-title">Send DICOM Files</div>
-          <div class="panel-subtitle">Upload .dcm files for anonymisation</div>
+          <div class="panel-subtitle">Upload .dcm files or a DICOM ZIP archive for anonymisation</div>
         </div>
       </div>
 
@@ -429,7 +429,7 @@
           <div class="drop-icon">
             <svg viewBox="0 0 24 24"><path d="M14.5 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 12 15 15"/></svg>
           </div>
-          <div class="drop-title">Drop .dcm files or folders here</div>
+          <div class="drop-title">Drop .dcm files, folders, or a DICOM ZIP here</div>
           <div class="drop-hint">Supports individual files, multiple selection, and folder uploads</div>
           <div class="drop-buttons">
             <button class="btn btn-primary" id="browse-files-btn">Browse Files</button>
@@ -476,7 +476,7 @@
           <svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
         </div>
         <div class="studies-empty-title">No studies yet</div>
-        <div class="studies-empty-hint">Drop a .dcm file to begin the anonymisation pipeline</div>
+        <div class="studies-empty-hint">Drop .dcm files, a folder, or a DICOM ZIP to begin the anonymisation pipeline</div>
       </div>
     </div>
   </div>
@@ -621,6 +621,12 @@ async function loadAutoSendConfig() {
 // ── Studies rendering ────────────────────────────────────────────────────────
 const restoreInFlight = new Set();
 const _pendingRestores = new Set();
+const _downloadedAnonymised = new Set();
+
+function markAnonymisedDownloaded(aliasId) {
+  _downloadedAnonymised.add(aliasId);
+  setTimeout(() => loadStudies(), 400);
+}
 
 function statusBadge(status) {
   const s = (status || 'unknown').toLowerCase();
@@ -658,7 +664,7 @@ function renderStudies(data) {
     el.innerHTML = `<div class="studies-empty">
       <div class="studies-empty-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg></div>
       <div class="studies-empty-title">No studies yet</div>
-      <div class="studies-empty-hint">Drop a .dcm file to begin the anonymisation pipeline</div>
+      <div class="studies-empty-hint">Drop .dcm files, a folder, or a DICOM ZIP to begin the anonymisation pipeline</div>
     </div>`;
     return;
   }
@@ -670,16 +676,20 @@ function renderStudies(data) {
     let actions = '';
 
     if (status === 'anonymised' || status === 'delivered') {
-      const inFlight = restoreInFlight.has(s.alias_id);
-      const isPending = _pendingRestores.has(s.alias_id);
-      const sendBackEnabled = _autoSendMode !== 'off';
-      const sendBackBtn = sendBackEnabled ? `<button class="btn btn-primary" onclick="sendBack('${s.alias_id}', this)" ${inFlight || isPending ? 'disabled' : ''}>${inFlight ? '<span class="spinner"></span> Sending\u2026' : isPending ? 'Restoring\u2026' : 'Send Back \u2192'}</button>` : '';
-      const dlBtn = `<a class="btn btn-secondary" href="/api/studies/${s.alias_id}/anonymised" download>\u2193 Anonymised</a>`;
-      actions = sendBackBtn + dlBtn;
-    } else if (status === 'restoring' && _autoSendMode !== 'off') {
+      const hasDownloaded = _downloadedAnonymised.has(s.alias_id);
+      if (hasDownloaded) {
+        const inFlight = restoreInFlight.has(s.alias_id);
+        const isPending = _pendingRestores.has(s.alias_id);
+        const sendBackBtn = `<button class="btn btn-primary" onclick="sendBack('${s.alias_id}', this)" ${inFlight || isPending ? 'disabled' : ''}>${inFlight ? '<span class="spinner"></span> Sending\u2026' : isPending ? 'Restoring\u2026' : 'Send Back \u2192'}</button>`;
+        const dlBtn = `<a class="btn btn-secondary" href="/api/studies/${s.alias_id}/anonymised" download>\u2193 Anonymised</a>`;
+        actions = sendBackBtn + dlBtn;
+      } else {
+        actions = `<a class="btn btn-secondary" href="/api/studies/${s.alias_id}/anonymised" download onclick="markAnonymisedDownloaded('${s.alias_id}')">\u2193 Get Anonymised</a>`;
+      }
+    } else if (status === 'restoring') {
       actions = `<button class="btn btn-primary" disabled><span class="spinner"></span> Restoring\u2026</button>`;
     } else if (status === 'restored') {
-      actions = `<a class="btn btn-secondary" href="/api/studies/${s.alias_id}/anonymised" download>\u2193 Anonymised</a><a class="btn btn-violet" href="/api/studies/${s.alias_id}/restored" download>\u2193 Restored</a>`;
+      actions = `<a class="btn btn-violet" href="/api/studies/${s.alias_id}/restored" download>\u2193 Get Restored</a>`;
     }
 
     return `<tr data-alias-id="${escHtml(s.alias_id || '')}">
