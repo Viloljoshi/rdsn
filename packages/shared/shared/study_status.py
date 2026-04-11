@@ -3,11 +3,19 @@
 All services import from here — never use bare strings for status values.
 The values must match the CHECK constraint in infra/postgres/ledger/init/01_schema.sql.
 
-Pipeline order:
+Pipeline order (existing path):
     receiving → received → anonymising → anonymised → delivered → restoring → restored
+
+AI routing branch (post-anonymised):
+    anonymised → pending_review → forwarding → forwarded → results_received
+                                                                      → reidentifying → ai_completed
+    pending_review → blocked  (admin rejected)
+    forwarding → forwarding_failed  (retries exhausted)
 """
 
 from enum import Enum
+
+_TERMINAL_STATUSES = frozenset({"restored", "ai_completed", "blocked", "forwarding_failed"})
 
 
 class StudyStatus(str, Enum):
@@ -17,6 +25,7 @@ class StudyStatus(str, Enum):
     without calling .value (e.g. json.dumps(StudyStatus.received) == '"received"').
     """
 
+    # Existing linear pipeline
     receiving = "receiving"
     received = "received"
     anonymising = "anonymising"
@@ -25,7 +34,17 @@ class StudyStatus(str, Enum):
     restoring = "restoring"
     restored = "restored"
 
+    # AI routing branch (R22a)
+    pending_review = "pending_review"
+    blocked = "blocked"
+    forwarding = "forwarding"
+    forwarded = "forwarded"
+    results_received = "results_received"
+    reidentifying = "reidentifying"
+    ai_completed = "ai_completed"
+    forwarding_failed = "forwarding_failed"
+
     @property
     def is_terminal(self) -> bool:
-        """True only for the final state. Use this to decide when to stop polling."""
-        return self == StudyStatus.restored
+        """True for states from which no further transitions occur."""
+        return self.value in _TERMINAL_STATUSES
