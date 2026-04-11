@@ -10,6 +10,7 @@ import { PipelineProgress } from '@/components/PipelineProgress';
 import { ArrowLeft, Download, Loader2, Upload, Clock, Hash, Calendar } from 'lucide-react';
 import Link from 'next/link';
 import { authToken } from '@/lib/auth-token';
+import { ForwardingStatus } from '@/components/ForwardingStatus';
 
 interface StudyDetail {
   alias_id: string;
@@ -18,6 +19,9 @@ interface StudyDetail {
   sha256_restored: string | null;
   created_at: string | null;
   updated_at: string | null;
+  // AI routing fields (present when study matched a routing rule)
+  rule_name?: string | null;
+  destination_name?: string | null;
 }
 
 export default function StudyDetailPage({ params }: { params: Promise<{ aliasId: string }> }) {
@@ -180,6 +184,16 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
             <h2 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500 mb-5">Pipeline Status</h2>
             <PipelineProgress status={study.status} updatedAt={study.updated_at} />
           </div>
+
+          {/* ── AI Routing section (shown only for routed studies) ── */}
+          <ForwardingStatus
+            info={{
+              status: study.status,
+              rule_name: study.rule_name,
+              destination_name: study.destination_name,
+              updated_at: study.updated_at,
+            }}
+          />
 
           {/* ── Actions ── */}
           <div className="rounded-2xl bg-slate-900/50 border border-white/[0.06] p-6 backdrop-blur-sm space-y-5">
