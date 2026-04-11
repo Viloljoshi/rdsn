@@ -3,15 +3,58 @@
 import { useEffect } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { useAuth } from '@/contexts/auth-context';
+import useSWR from 'swr';
 import Link from 'next/link';
 import { ComplianceBadgeStrip } from '@/components/ComplianceBadgeStrip';
-import { LogOut, Shield, BarChart3, FileText, Settings, Activity } from 'lucide-react';
+import { fetcher } from '@/lib/api-client';
+import {
+  LogOut, Shield, BarChart3, FileText, Settings, Activity,
+  Cpu, MapPin, SlidersHorizontal, GitBranch, ClipboardList,
+} from 'lucide-react';
 
 const NAV_ITEMS = [
   { href: '/studies',  label: 'Studies',   icon: FileText },
   { href: '/audit',    label: 'Audit Log', icon: BarChart3 },
   { href: '/settings', label: 'Settings',  icon: Settings },
 ];
+
+const AI_ROUTING_ITEMS = [
+  { href: '/ai-routing/destinations',   label: 'Destinations',   icon: MapPin },
+  { href: '/ai-routing/routing-rules',  label: 'Routing Rules',  icon: GitBranch },
+  { href: '/ai-routing/profiles',       label: 'Profiles',       icon: SlidersHorizontal },
+];
+
+function ReviewQueueNavItem({ pathname }: { pathname: string }) {
+  const { data } = useSWR<{ studies: unknown[] }>(
+    '/review',
+    fetcher,
+    { refreshInterval: 10000, revalidateOnFocus: true },
+  );
+  const count = data?.studies?.length ?? 0;
+  const isActive = pathname.startsWith('/review');
+
+  return (
+    <Link
+      href="/review"
+      className={`group mt-1 flex items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-medium transition-all duration-200 ${
+        isActive
+          ? 'bg-white/[0.07] text-white shadow-sm'
+          : 'text-slate-400 hover:bg-white/[0.04] hover:text-slate-200'
+      }`}
+    >
+      <ClipboardList className={`h-[18px] w-[18px] transition-colors ${isActive ? 'text-indigo-400' : 'text-slate-500 group-hover:text-slate-400'}`} />
+      Review Queue
+      {count > 0 && (
+        <span className="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-500/20 px-1.5 text-[11px] font-semibold text-amber-400">
+          {count > 99 ? '99+' : count}
+        </span>
+      )}
+      {isActive && count === 0 && (
+        <span className="ml-auto h-1.5 w-1.5 rounded-full bg-indigo-400" />
+      )}
+    </Link>
+  );
+}
 
 export default function ProtectedLayout({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, logout } = useAuth();
@@ -55,7 +98,7 @@ export default function ProtectedLayout({ children }: { children: React.ReactNod
         </div>
 
         {/* Navigation */}
-        <nav className="flex-1 px-3 space-y-0.5">
+        <nav className="flex-1 px-3 space-y-0.5 overflow-y-auto">
           {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
             const isActive = href === '/studies'
               ? pathname.startsWith('/studies')
@@ -79,6 +122,39 @@ export default function ProtectedLayout({ children }: { children: React.ReactNod
               </Link>
             );
           })}
+
+          {/* AI Routing group */}
+          <div className="pt-3 pb-1">
+            <div className="flex items-center gap-2 px-3 py-1">
+              <Cpu className="h-3.5 w-3.5 text-indigo-400/60" />
+              <span className="text-[10px] font-semibold uppercase tracking-[0.15em] text-indigo-400/60">
+                AI Routing
+              </span>
+            </div>
+            {AI_ROUTING_ITEMS.map(({ href, label, icon: Icon }) => {
+              const isActive = pathname.startsWith(href);
+              return (
+                <Link
+                  key={href}
+                  href={href}
+                  className={`group flex items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-medium transition-all duration-200 ${
+                    isActive
+                      ? 'bg-white/[0.07] text-white shadow-sm'
+                      : 'text-slate-400 hover:bg-white/[0.04] hover:text-slate-200'
+                  }`}
+                >
+                  <Icon className={`h-[18px] w-[18px] transition-colors ${isActive ? 'text-indigo-400' : 'text-slate-500 group-hover:text-slate-400'}`} />
+                  {label}
+                  {isActive && (
+                    <span className="ml-auto h-1.5 w-1.5 rounded-full bg-indigo-400" />
+                  )}
+                </Link>
+              );
+            })}
+          </div>
+
+          {/* Review Queue */}
+          <ReviewQueueNavItem pathname={pathname} />
         </nav>
 
         {/* Compliance + logout */}
