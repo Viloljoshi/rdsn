@@ -12,9 +12,11 @@ members = [
     "audit-log",
     "auth",
     "dicom-scp",
+    "forward-engine",
     "gateway",
     "pacs-simulator",
     "restore-engine",
+    "result-engine",
     "secure-ledger",
     "shared",
 ]
@@ -487,6 +489,35 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/26/00/35d85dcce6c57fdc871f3867d465d780f302a175ea360f62533f12b27e2b/flask-3.1.3.tar.gz", hash = "sha256:0ef0e52b8a9cd932855379197dd8f94047b359ca0a78695144304cb45f87c9eb", size = 759004, upload-time = "2026-02-19T05:00:57.678Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/7f/9c/34f6962f9b9e9c71f6e5ed806e0d0ff03c9d1b0b2340088a0cf4bce09b18/flask-3.1.3-py3-none-any.whl", hash = "sha256:f4bcbefc124291925f1a26446da31a5178f9483862233b23c0c96a20701f670c", size = 103424, upload-time = "2026-02-19T05:00:56.027Z" },
+]
+
+[[package]]
+name = "forward-engine"
+version = "0.1.0"
+source = { virtual = "services/forward_engine" }
+dependencies = [
+    { name = "httpx" },
+    { name = "minio" },
+    { name = "prometheus-client" },
+    { name = "psycopg2-binary" },
+    { name = "pydicom" },
+    { name = "pynetdicom" },
+    { name = "redis" },
+    { name = "requests" },
+    { name = "shared" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.27" },
+    { name = "minio", specifier = ">=7.2" },
+    { name = "prometheus-client", specifier = ">=0.20" },
+    { name = "psycopg2-binary", specifier = ">=2.9" },
+    { name = "pydicom", specifier = ">=3.0.2" },
+    { name = "pynetdicom", specifier = ">=2.1" },
+    { name = "redis", specifier = ">=5" },
+    { name = "requests", specifier = ">=2.32" },
+    { name = "shared", editable = "packages/shared" },
 ]
 
 [[package]]
@@ -1249,6 +1280,31 @@ wheels = [
 name = "restore-engine"
 version = "0.1.0"
 source = { virtual = "services/restore_engine" }
+dependencies = [
+    { name = "httpx" },
+    { name = "minio" },
+    { name = "prometheus-client" },
+    { name = "psycopg2-binary" },
+    { name = "pydicom" },
+    { name = "redis" },
+    { name = "shared" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.27" },
+    { name = "minio", specifier = ">=7.2" },
+    { name = "prometheus-client", specifier = ">=0.20" },
+    { name = "psycopg2-binary", specifier = ">=2.9" },
+    { name = "pydicom", specifier = ">=3.0.2" },
+    { name = "redis", specifier = ">=5" },
+    { name = "shared", editable = "packages/shared" },
+]
+
+[[package]]
+name = "result-engine"
+version = "0.1.0"
+source = { virtual = "services/result_engine" }
 dependencies = [
     { name = "httpx" },
     { name = "minio" },

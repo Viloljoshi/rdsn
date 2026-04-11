@@ -27,6 +27,7 @@ from .routers.config import router as config_router
 from .routers.destinations import router as destinations_router
 from .routers.health import health_router
 from .routers.profiles import router as profiles_router
+from .routers.results import router as results_router
 from .routers.routing_rules import router as routing_rules_router
 from .routers.studies import router as studies_router
 
@@ -102,6 +103,8 @@ def create_app() -> FastAPI:
     app.include_router(destinations_router)
     app.include_router(routing_rules_router)
     app.include_router(profiles_router)
+    # Webhook endpoint — no JWT auth, uses its own HMAC/bearer per-destination auth
+    app.include_router(results_router)
 
     return app
 
