@@ -24,7 +24,10 @@ from .config import GatewaySettings
 from .routers.audit import router as audit_router
 from .routers.auth_proxy import router as auth_proxy_router
 from .routers.config import router as config_router
+from .routers.destinations import router as destinations_router
 from .routers.health import health_router
+from .routers.profiles import router as profiles_router
+from .routers.routing_rules import router as routing_rules_router
 from .routers.studies import router as studies_router
 
 settings = GatewaySettings()
@@ -96,6 +99,9 @@ def create_app() -> FastAPI:
     app.include_router(studies_router)
     app.include_router(audit_router)
     app.include_router(config_router)
+    app.include_router(destinations_router)
+    app.include_router(routing_rules_router)
+    app.include_router(profiles_router)
 
     return app
 

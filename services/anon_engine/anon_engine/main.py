@@ -34,7 +34,7 @@ from pydicom.uid import generate_uid
 
 from shared.event_publisher import publish_study_status
 from shared.logging import configure_logging
-from shared.queue_names import ANON_JOBS, ANON_JOBS_PROCESSING, DELIVER_JOBS
+from shared.queue_names import ANON_JOBS, ANON_JOBS_PROCESSING, DELIVER_JOBS, FORWARD_JOBS
 from shared.study_status import StudyStatus
 
 from .anonymise import anonymise
@@ -81,8 +81,12 @@ def _update_anonymised(
     alias_study_uid: str,
     sha256_original: str,
     sha256_anonymised: str,
+    matched_rule_id: int | None = None,
+    matched_destination_id: int | None = None,
 ) -> None:
     """Set status=anonymised and record alias_id, alias_study_uid, + SHA-256 checksums.
+
+    Also records matched_rule_id and matched_destination_id when a routing rule matched.
 
     Raises RuntimeError if the UPDATE matched 0 rows — indicates a concurrent
     state change moved the study out of 'anonymising' unexpectedly. Leaving the
@@ -99,6 +103,8 @@ def _update_anonymised(
                     alias_study_uid = %s,
                     sha256_original = %s,
                     sha256_anonymised = %s,
+                    matched_rule_id = %s,
+                    matched_destination_id = %s,
                     updated_at = now()
                 WHERE org_id = %s AND study_instance_uid = %s AND status = %s
                 """,
@@ -108,6 +114,8 @@ def _update_anonymised(
                     alias_study_uid,
                     sha256_original,
                     sha256_anonymised,
+                    matched_rule_id,
+                    matched_destination_id,
                     org_id,
                     study_uid,
                     StudyStatus.anonymising,
@@ -139,6 +147,184 @@ def _compute_manifest_hash(pairs: list[tuple[str, str]]) -> str:
     sorted_pairs = sorted(pairs, key=lambda p: p[0])
     canonical = json.dumps(sorted_pairs, sort_keys=True).encode()
     return hashlib.sha256(canonical).hexdigest()
+
+
+# ── Routing constants ─────────────────────────────────────────────────────────
+
+# Modalities that require human review before forwarding (burned-in PHI risk: R23).
+_PHI_FLAGGED_MODALITIES: frozenset[str] = frozenset({"US", "SC", "NM"})
+
+# Maps DICOM keyword used in rule conditions to the studies table column.
+_CONDITION_TAG_TO_COLUMN: dict[str, str] = {
+    "Modality": "modality",
+    "BodyPartExamined": "body_part_examined",
+    "StudyDescription": "study_description",
+    "ReferringPhysicianName": "referring_physician",
+    "InstitutionName": "institution_name",
+}
+
+
+# ── Routing helpers ───────────────────────────────────────────────────────────
+
+
+def _rule_matches(conditions: list, study_tags: dict[str, str | None]) -> bool:
+    """Return True if ALL conditions match the study tags (AND logic).
+
+    Empty conditions always match (catch-all rule).
+    Unknown tag keywords are silently skipped (condition treated as non-matching
+    when the stored value is absent).
+    Comparison is case-insensitive.
+    """
+    for condition in conditions:
+        tag = condition.get("tag")
+        expected = condition.get("value")
+        if not tag or expected is None:
+            continue  # skip malformed condition objects
+        actual = study_tags.get(tag)
+        if actual is None:
+            return False  # required tag was not stored for this study
+        if str(actual).upper() != str(expected).upper():
+            return False
+    return True
+
+
+def _evaluate_routing_rules(
+    org_id: str,
+    study_uid: str,
+    db_factory,
+) -> tuple[int | None, int | None, int | None, str | None]:
+    """Evaluate routing rules against stored study metadata.
+
+    Queries routing_rules ordered by priority ASC, applies AND-logic condition
+    matching against the study's stored tag columns.
+
+    Returns:
+        (matched_rule_id, matched_destination_id, matched_profile_id, modality)
+        All None on no match or error.
+    """
+    try:
+        with contextlib.closing(db_factory()) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT modality, body_part_examined, study_description,
+                           referring_physician, institution_name
+                    FROM studies
+                    WHERE org_id = %s AND study_instance_uid = %s
+                    """,
+                    (org_id, study_uid),
+                )
+                study_row = cur.fetchone()
+
+        if study_row is None:
+            logger.warning(
+                "Routing: no studies row for org=%s study=%s", org_id, study_uid
+            )
+            return None, None, None, None
+
+        modality, body_part, study_desc, referring_physician, institution = study_row
+        study_tags: dict[str, str | None] = {
+            "Modality": modality,
+            "BodyPartExamined": body_part,
+            "StudyDescription": study_desc,
+            "ReferringPhysicianName": referring_physician,
+            "InstitutionName": institution,
+        }
+
+        with contextlib.closing(db_factory()) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT id, destination_id, profile_id, conditions
+                    FROM routing_rules
+                    WHERE org_id = %s AND enabled = TRUE
+                    ORDER BY priority ASC
+                    """,
+                    (org_id,),
+                )
+                rules = cur.fetchall()
+
+        for rule_id, destination_id, rule_profile_id, conditions in rules:
+            if not conditions:
+                conditions = []
+            if _rule_matches(conditions, study_tags):
+                logger.info(
+                    "Routing: rule %d matched for org=%s study=%s → destination=%s profile=%s",
+                    rule_id, org_id, study_uid, destination_id, rule_profile_id,
+                )
+                return rule_id, destination_id, rule_profile_id, modality
+
+        logger.debug("Routing: no rule matched for org=%s study=%s", org_id, study_uid)
+        return None, None, None, modality
+
+    except Exception:
+        logger.exception(
+            "Routing: failed to evaluate rules for org=%s study=%s — using Strict fallback",
+            org_id, study_uid,
+        )
+        return None, None, None, None
+
+
+def _dispatch_after_anonymised(
+    org_id: str,
+    study_uid: str,
+    alias_id: str,
+    matched_rule_id: int | None,
+    matched_destination_id: int | None,
+    modality: str | None,
+    redis_client,
+    db_factory,
+) -> None:
+    """Dispatch the study after anonymization.
+
+    - Rule matched + PHI-flagged modality (US/SC/NM): set status pending_review.
+    - Rule matched + non-flagged modality: enqueue forward_jobs, set status forwarding.
+    - No rule matched: fall back to auto-send (_maybe_enqueue_deliver).
+
+    All errors are caught and logged — this helper must never crash the caller.
+    """
+    if matched_rule_id is None or matched_destination_id is None:
+        _maybe_enqueue_deliver(org_id, study_uid, alias_id, redis_client, db_factory)
+        return
+
+    if modality and modality.upper() in _PHI_FLAGGED_MODALITIES:
+        # Hold for human review — do not forward automatically
+        try:
+            with contextlib.closing(db_factory()) as conn:
+                _update_status(
+                    conn, org_id, study_uid,
+                    StudyStatus.pending_review, StudyStatus.anonymised,
+                )
+            logger.info(
+                "Study %s (org=%s) set to pending_review (modality=%s, rule=%d)",
+                study_uid, org_id, modality, matched_rule_id,
+            )
+        except Exception:
+            logger.exception(
+                "Failed to set pending_review for org=%s study=%s", org_id, study_uid
+            )
+    else:
+        # Enqueue for AI destination forwarding
+        try:
+            job_payload = json.dumps({
+                "org_id": org_id,
+                "alias_id": alias_id,
+                "destination_id": matched_destination_id,
+            })
+            redis_client.rpush(FORWARD_JOBS, job_payload)
+            with contextlib.closing(db_factory()) as conn:
+                _update_status(
+                    conn, org_id, study_uid,
+                    StudyStatus.forwarding, StudyStatus.anonymised,
+                )
+            logger.info(
+                "Enqueued forward_job for org=%s alias_id=%s → destination=%d (rule=%d)",
+                org_id, alias_id, matched_destination_id, matched_rule_id,
+            )
+        except Exception:
+            logger.exception(
+                "Failed to enqueue forward_job for org=%s alias_id=%s", org_id, alias_id
+            )
 
 
 # ── Auto-deliver helper ───────────────────────────────────────────────────────
@@ -293,8 +479,21 @@ def _recover_orphaned_jobs(redis_client, db_factory, org_id: str) -> None:
                 logger.warning("Orphan: no DB row for study %s — re-queuing", study_uid)
                 redis_client.lpush(ANON_JOBS, raw_job)
                 redis_client.lrem(ANON_JOBS_PROCESSING, 1, raw_job)
-            elif row[0] in (StudyStatus.anonymised, StudyStatus.delivered,
-                            StudyStatus.restoring, StudyStatus.restored):
+            elif row[0] in {
+                StudyStatus.anonymised,
+                StudyStatus.delivered,
+                StudyStatus.restoring,
+                StudyStatus.restored,
+                # AI routing statuses — treated as "already completed" for orphan recovery
+                StudyStatus.pending_review,
+                StudyStatus.blocked,
+                StudyStatus.forwarding,
+                StudyStatus.forwarded,
+                StudyStatus.results_received,
+                StudyStatus.reidentifying,
+                StudyStatus.ai_completed,
+                StudyStatus.forwarding_failed,
+            }:
                 # Already completed — just clean up the processing queue entry
                 logger.info("Orphan: study %s already at status=%s — removing from queue", study_uid, row[0])
                 redis_client.lrem(ANON_JOBS_PROCESSING, 1, raw_job)
@@ -404,9 +603,17 @@ def _process_job(
         status=StudyStatus.anonymising,
     )
 
+    # ── Evaluate routing rules ────────────────────────────────────────────────
+    # Query DB for enabled routing rules and match against stored study tags.
+    # Falls back gracefully (all None) on error — Strict profile, no forwarding.
+    matched_rule_id, matched_destination_id, matched_profile_id, matched_modality = \
+        _evaluate_routing_rules(org_id, study_uid, db_factory)
+
     # ── Load anonymization profile ────────────────────────────────────────────
-    # Falls back to ({}, None) → Strict behaviour when profile_id is absent.
-    tag_actions, base_profile = load_profile(db_factory, profile_id)
+    # Routing rule's profile takes precedence over job payload profile_id.
+    # Falls back to ({}, None) → Strict behaviour when no profile is resolved.
+    effective_profile_id = matched_profile_id if matched_profile_id is not None else profile_id
+    tag_actions, base_profile = load_profile(db_factory, effective_profile_id)
 
     # Generate a per-study date offset once, shared across all files.
     # Using ±180 days keeps re-identified dates plausible for clinical review.
@@ -432,6 +639,8 @@ def _process_job(
             _update_anonymised(
                 conn, org_id, study_uid, alias_id, alias_study_uid,
                 sha256_original, sha256_anonymised,
+                matched_rule_id=matched_rule_id,
+                matched_destination_id=matched_destination_id,
             )
         publish_study_status(
             study_instance_uid=study_uid,
@@ -448,7 +657,11 @@ def _process_job(
                 outcome="success",
                 study_instance_uid=study_uid,
             )
-        _maybe_enqueue_deliver(org_id, study_uid, alias_id, redis_client, db_factory)
+        _dispatch_after_anonymised(
+            org_id, study_uid, alias_id,
+            matched_rule_id, matched_destination_id, matched_modality,
+            redis_client, db_factory,
+        )
         redis_client.lrem(ANON_JOBS_PROCESSING, 1, raw_job)
         return
 
@@ -538,6 +751,8 @@ def _process_job(
         _update_anonymised(
             conn, org_id, study_uid, alias_id, alias_study_uid,
             sha256_original, sha256_anonymised,
+            matched_rule_id=matched_rule_id,
+            matched_destination_id=matched_destination_id,
         )
     logger.info("Study %s anonymised → alias_id=%s", study_uid, alias_id)
     publish_study_status(
@@ -555,7 +770,11 @@ def _process_job(
             outcome="success",
             study_instance_uid=study_uid,
         )
-    _maybe_enqueue_deliver(org_id, study_uid, alias_id, redis_client, db_factory)
+    _dispatch_after_anonymised(
+        org_id, study_uid, alias_id,
+        matched_rule_id, matched_destination_id, matched_modality,
+        redis_client, db_factory,
+    )
 
     # ── Remove from processing queue ─────────────────────────────────────────
     # Use the original raw_job bytes — never re-serialise (JSON key order may differ).

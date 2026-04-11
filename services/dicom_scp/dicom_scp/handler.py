@@ -166,12 +166,28 @@ def make_store_handler(
             source_host = None
             source_port = None
 
+        # ── 6b. Extract DICOM routing tags for rule evaluation ───────────────
+        # Tags are stored on first file only (first-file-wins via DO NOTHING on conflict).
+        # Values are truncated to 200 chars to guard against pathological inputs.
+        def _get_tag(keyword: str) -> str | None:
+            try:
+                val = str(getattr(event.dataset, keyword, None) or "").strip()
+                return val[:200] if val else None
+            except Exception:
+                return None
+
+        dicom_modality = _get_tag("Modality")
+        dicom_body_part = _get_tag("BodyPartExamined")
+        dicom_study_desc = _get_tag("StudyDescription")
+        dicom_referring_physician = _get_tag("ReferringPhysicianName")
+        dicom_institution = _get_tag("InstitutionName")
+
         # ── 7. Atomic upsert — increment files_received ──────────────────────
         # INSERT on first file; ON CONFLICT increments counter and timestamp.
         # Never a read-modify-write — the increment expression is evaluated by
         # PostgreSQL under row-level lock, so concurrent handlers are safe.
-        # Source PACS columns are set on INSERT only — not overwritten on conflict,
-        # so the first file's connection info is authoritative.
+        # Source PACS and routing tag columns are set on INSERT only — not
+        # overwritten on conflict, so the first file's values are authoritative.
         try:
             with contextlib.closing(db_factory()) as conn:
                 with conn:
@@ -181,8 +197,11 @@ def make_store_handler(
                             INSERT INTO studies
                                 (org_id, study_instance_uid, status,
                                  files_received, last_file_received_at,
-                                 source_ae_title, source_host, source_port)
-                            VALUES (%s, %s, %s, 1, now(), %s, %s, %s)
+                                 source_ae_title, source_host, source_port,
+                                 modality, body_part_examined, study_description,
+                                 referring_physician, institution_name)
+                            VALUES (%s, %s, %s, 1, now(), %s, %s, %s,
+                                    %s, %s, %s, %s, %s)
                             ON CONFLICT (org_id, study_instance_uid)
                             DO UPDATE SET
                                 files_received = studies.files_received + 1,
@@ -192,6 +211,8 @@ def make_store_handler(
                             (
                                 settings.org_id, study_uid, StudyStatus.receiving,
                                 source_ae_title, source_host, source_port,
+                                dicom_modality, dicom_body_part, dicom_study_desc,
+                                dicom_referring_physician, dicom_institution,
                             ),
                         )
                         upsert_row = cur.fetchone()

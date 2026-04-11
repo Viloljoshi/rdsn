@@ -45,3 +45,9 @@ class GatewaySettings(BaseAppSettings):
     auto_send_ae: str = ""
     auto_send_host: str = ""
     auto_send_port: str = "0"
+
+    # AES-256-GCM key for encrypting AI destination credentials at rest.
+    # Must be a base64-encoded 32-byte secret.
+    # Generate: python3 -c "import base64,os; print(base64.b64encode(os.urandom(32)).decode())"
+    # Default: 32 zero bytes — for local development only; override in production.
+    credentials_encryption_key: str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
