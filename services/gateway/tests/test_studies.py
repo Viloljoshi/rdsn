@@ -673,7 +673,9 @@ def _restored_row(alias_id: str = ALIAS_ID) -> dict:
 async def test_download_restored_returns_zip_headers(app, mock_conn, mock_minio):
     """GET /{alias_id}/restored returns 200 with correct Content-Type and headers."""
     mock_conn.fetchrow.return_value = _restored_row()
-    mock_minio.get_object.return_value = _make_minio_stream_response(b"FAKE_RESTORE_ZIP")
+    obj = _make_minio_object(f"processed/{ORG_ID}/{ALIAS_ID}/restored/0001.dcm")
+    mock_minio.list_objects.return_value = [obj]
+    mock_minio.get_object.return_value = _make_minio_stream_response(b"FAKE_RESTORE_DCM")
     token = _make_token()
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -689,10 +691,12 @@ async def test_download_restored_returns_zip_headers(app, mock_conn, mock_minio)
 
 
 async def test_download_restored_streams_zip_bytes(app, mock_conn, mock_minio):
-    """GET /{alias_id}/restored streams the raw bytes from MinIO restore.zip."""
-    zip_bytes = b"PK\x03\x04FAKE_ZIP_CONTENT"
+    """GET /{alias_id}/restored assembles a ZIP from individual restored files."""
+    dcm_content = b"DICOM_RESTORED_BYTES"
     mock_conn.fetchrow.return_value = _restored_row()
-    mock_minio.get_object.return_value = _make_minio_stream_response(zip_bytes)
+    obj = _make_minio_object(f"processed/{ORG_ID}/{ALIAS_ID}/restored/0001.dcm")
+    mock_minio.list_objects.return_value = [obj]
+    mock_minio.get_object.return_value = _make_minio_stream_response(dcm_content)
     token = _make_token()
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -702,10 +706,13 @@ async def test_download_restored_streams_zip_bytes(app, mock_conn, mock_minio):
         )
 
     assert resp.status_code == 200
-    assert resp.content == zip_bytes
-    # Verify correct bucket and key were used
+    # Response is a streaming ZIP containing the restored .dcm file
+    zf = zipfile.ZipFile(io.BytesIO(resp.content))
+    assert "0001.dcm" in zf.namelist()
+    assert zf.read("0001.dcm") == dcm_content
+    # Verify correct bucket and key were fetched
     mock_minio.get_object.assert_called_once_with(
-        "processed", f"processed/{ORG_ID}/{ALIAS_ID}/restore.zip"
+        "processed", f"processed/{ORG_ID}/{ALIAS_ID}/restored/0001.dcm"
     )
 
 
@@ -740,7 +747,7 @@ async def test_download_restored_wrong_status_returns_404(app, mock_conn):
         )
 
     assert resp.status_code == 404
-    assert resp.json()["error"]["code"] == "study_not_found"
+    assert resp.json()["error"]["code"] == "study_not_restored"
 
 
 async def test_download_restored_file_not_found_in_minio(app, mock_conn, mock_minio):
@@ -772,7 +779,9 @@ async def test_download_restored_returns_401_without_token(app):
 async def test_download_restored_triggers_audit_background_task(app, mock_conn, mock_minio):
     """Successful download fires a study.restored_downloaded audit event."""
     mock_conn.fetchrow.return_value = _restored_row()
-    mock_minio.get_object.return_value = _make_minio_stream_response(b"ZIP")
+    obj = _make_minio_object(f"processed/{ORG_ID}/{ALIAS_ID}/restored/0001.dcm")
+    mock_minio.list_objects.return_value = [obj]
+    mock_minio.get_object.return_value = _make_minio_stream_response(b"DICOM")
     token = _make_token()
 
     with patch("app.routers.studies.httpx.AsyncClient") as mock_http_cls:
@@ -799,8 +808,10 @@ async def test_download_restored_triggers_audit_background_task(app, mock_conn, 
 async def test_download_restored_redownload_succeeds(app, mock_conn, mock_minio):
     """Re-downloading a restored study succeeds — no status mutation means idempotent reads."""
     mock_conn.fetchrow.return_value = _restored_row()
-    zip_bytes = b"ZIP_CONTENT"
-    mock_minio.get_object.return_value = _make_minio_stream_response(zip_bytes)
+    dcm_content = b"DICOM_CONTENT"
+    obj = _make_minio_object(f"processed/{ORG_ID}/{ALIAS_ID}/restored/0001.dcm")
+    mock_minio.list_objects.return_value = [obj]
+    mock_minio.get_object.return_value = _make_minio_stream_response(dcm_content)
     token = _make_token()
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -809,7 +820,7 @@ async def test_download_restored_redownload_succeeds(app, mock_conn, mock_minio)
             headers={"Authorization": f"Bearer {token}"},
         )
 
-    mock_minio.get_object.return_value = _make_minio_stream_response(zip_bytes)
+    mock_minio.get_object.return_value = _make_minio_stream_response(dcm_content)
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         resp2 = await client.get(

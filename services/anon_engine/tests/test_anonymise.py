@@ -477,10 +477,16 @@ def test_offset_dt_helper():
     assert result == "20240111120000.000000"
 
 
-def test_offset_da_invalid_string_returned_unchanged():
-    """_offset_da returns original string when it cannot be parsed."""
-    assert _offset_da("INVALID", 10) == "INVALID"
-    assert _offset_da("", 10) == ""
+def test_offset_da_raises_on_invalid_string():
+    """_offset_da raises ValueError/IndexError for unparseable input.
+
+    Callers (e.g. _apply_date_offset) must catch and delete the element to
+    avoid writing through an unshifted value that may still contain PHI.
+    """
+    with pytest.raises((ValueError, IndexError)):
+        _offset_da("INVALID", 10)
+    with pytest.raises((ValueError, IndexError)):
+        _offset_da("", 10)
 
 
 # ── Profile: replace action ───────────────────────────────────────────────────

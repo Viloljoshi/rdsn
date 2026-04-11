@@ -134,13 +134,15 @@ _VR_DUMMY_VALUES: dict[str, Any] = {
 
 
 def _offset_da(da_str: str, days: int) -> str:
-    """Shift a DICOM DA value (YYYYMMDD) by the given number of days."""
-    try:
-        original = date(int(da_str[:4]), int(da_str[4:6]), int(da_str[6:8]))
-        shifted = original + timedelta(days=days)
-        return shifted.strftime("%Y%m%d")
-    except (ValueError, IndexError):
-        return da_str  # unparseable — leave as-is
+    """Shift a DICOM DA value (YYYYMMDD) by the given number of days.
+
+    Raises ValueError or IndexError if da_str is not parseable as YYYYMMDD.
+    Callers must catch the exception and delete the element rather than writing
+    through an unparsed value that may still contain PHI.
+    """
+    original = date(int(da_str[:4]), int(da_str[4:6]), int(da_str[6:8]))
+    shifted = original + timedelta(days=days)
+    return shifted.strftime("%Y%m%d")
 
 
 def _offset_dt(dt_str: str, days: int) -> str:
@@ -154,16 +156,17 @@ def _offset_dt(dt_str: str, days: int) -> str:
 def _apply_date_offset(ds: Dataset, element: Any, days: int) -> None:
     """Apply date offset in place for DA/DT; fall back to remove for other VRs."""
     vr = element.VR
+    if vr not in ("DA", "DT"):
+        # 'offset' applied to a non-date tag: default to remove
+        del ds[element.tag]
+        return
     try:
         if vr == "DA":
             element.value = _offset_da(str(element.value), days)
-        elif vr == "DT":
-            element.value = _offset_dt(str(element.value), days)
         else:
-            # 'offset' applied to a non-date tag: default to remove
-            del ds[element.tag]
+            element.value = _offset_dt(str(element.value), days)
     except Exception:
-        # Corrupt value — remove rather than leave as-is
+        # Corrupt or unparseable value — remove rather than leave as-is
         del ds[element.tag]
 
 
@@ -192,8 +195,7 @@ _CODE_MEANINGS: dict[str, str] = {
 # Date/time tags used to detect whether 113106 should be asserted
 _DATE_TAGS_HEX: frozenset[str] = frozenset({
     "00080020", "00080021", "00080022", "00080023", "00080025",
-    "00080030", "00080031", "00080032", "00080033", "00080035",
-    "00100030",  # PatientBirthDate
+    "00100030",  # PatientBirthDate — DA VR only; TM tags excluded (_offset_da handles DA, not TM)
 })
 
 # Patient characteristics tags used to detect whether 113108 should be asserted
@@ -203,24 +205,37 @@ _DEMO_TAGS_HEX: frozenset[str] = frozenset({
     "00101030",  # PatientWeight
     "00100040",  # PatientSex
 })
+# Guard: every tag in _DEMO_TAGS_HEX must also be in _PHI_TAGS so that absence
+# from profile_config defaults to 'remove' rather than silently passing through.
+assert all(
+    Tag(int(h[:4], 16), int(h[4:], 16)) in _PHI_TAGS for h in _DEMO_TAGS_HEX
+), "DEMO_TAGS_HEX/PHI_TAGS drift — a tag in _DEMO_TAGS_HEX is missing from _PHI_TAGS"
 
 
 def _determine_compliance_codes(
     profile_config: dict[str, str],
     base_profile: str | None,
+    ds: Dataset | None = None,
 ) -> list[str]:
     """Derive applicable PS3.15 compliance codes from the active profile.
 
     113100 (Basic Profile) is always included.
-    113106 (Retain Longitudinal Temporal Info — Modified Dates) is asserted when
-    any date/time tag is configured with 'offset' action.
+    113106 (Retain Longitudinal Temporal Info — Modified Dates) is asserted only
+    when at least one date tag is configured with 'offset' AND was actually present
+    in ds. Pass ds (before the walk) to avoid asserting 113106 when the configured
+    tags were absent from the actual DICOM file. When ds is None the presence check
+    is skipped (for direct unit-test calls without a dataset).
     113108 (Retain Patient Characteristics) is asserted when all four demographic
     tags (age, size, weight, sex) are configured with 'keep' action.
     113111 (Retain Safe Private) is asserted only for 'research' base_profile.
     """
     codes = ["113100"]
 
-    if any(profile_config.get(t) == "offset" for t in _DATE_TAGS_HEX):
+    if any(
+        profile_config.get(t) == "offset"
+        and (ds is None or Tag(int(t[:4], 16), int(t[4:], 16)) in ds)
+        for t in _DATE_TAGS_HEX
+    ):
         codes.append("113106")
 
     if all(profile_config.get(t) == "keep" for t in _DEMO_TAGS_HEX):
@@ -248,6 +263,10 @@ def _set_compliance_tags(ds: Dataset, codes: list[str]) -> None:
 
 
 # ── Walk callback factory ─────────────────────────────────────────────────────
+
+# Recognised action values in profile_config. Unrecognised values are logged as
+# warnings and treated as 'remove' by the fallback branch in the walk callback.
+_VALID_ACTIONS: frozenset[str] = frozenset({"keep", "remove", "replace", "offset"})
 
 
 def _make_action_callback(
@@ -318,7 +337,7 @@ def extract_phi(ds: Dataset) -> dict[str, str]:
         if tag not in ds:
             continue
         elem = ds[tag]
-        key = elem.keyword if elem.keyword else f"{tag.group:04X},{tag.element:04X}"
+        key = elem.keyword if elem.keyword else f"{tag.group:04x}{tag.element:04x}"
         try:
             phi[key] = str(elem.value)
         except Exception:
@@ -374,10 +393,24 @@ def anonymise(
     """
     effective_config: dict[str, str] = profile_config or {}
 
+    # Warn on unrecognised action values — they fall back to 'remove' in the walk
+    if effective_config:
+        invalid = {v for v in effective_config.values() if v not in _VALID_ACTIONS}
+        if invalid:
+            logger.warning(
+                "profile_config contains unrecognised action(s) %s — treating as 'remove'",
+                invalid,
+            )
+
     ds = pydicom.dcmread(io.BytesIO(raw_bytes))
 
     # ── Step 2: Extract PHI (including StudyInstanceUID) before modification ──
     phi_dict = extract_phi(ds)
+
+    # Determine compliance codes while original tags are still present in ds.
+    # _determine_compliance_codes checks tag presence for 113106 accuracy; must
+    # be called before the walk strips/offsets those tags.
+    codes = _determine_compliance_codes(effective_config, base_profile, ds)
 
     # ── Step 3: Apply profile-driven tag actions ──────────────────────────────
     callback = _make_action_callback(effective_config, date_offset_days)
@@ -408,7 +441,6 @@ def anonymise(
     block.add_new(0x01, "LO", alias_patient_id)
 
     # ── Step 8: Set PS3.15 compliance tags ───────────────────────────────────
-    codes = _determine_compliance_codes(effective_config, base_profile)
     _set_compliance_tags(ds, codes)
 
     # ── Step 9: Serialise ────────────────────────────────────────────────────
