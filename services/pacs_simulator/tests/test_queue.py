@@ -266,3 +266,115 @@ def test_broadcast_called_on_status_transitions(reset_queue):
     statuses = [p["status"] for p in payloads]
     assert "queued" in statuses
     assert "done" in statuses
+
+
+# ---------------------------------------------------------------------------
+# Test 8 — batch: same StudyInstanceUID → 1 entry with correct files_total
+# ---------------------------------------------------------------------------
+
+def test_batch_same_study_uid_groups_into_one_entry():
+    """Batch of 5 files with same StudyInstanceUID produces 1 entry."""
+    import app.queue as q
+
+    uid = "1.2.3.batch.same"
+    files = [("f{}.dcm".format(i), _make_dicom_bytes(uid)) for i in range(5)]
+
+    queued = q.add_study_files_batch(files)
+
+    assert queued == 5
+    items = q.get_status()
+    assert len(items) == 1
+    assert items[0]["study_uid"] == uid
+    assert items[0]["files_total"] == 5
+    assert items[0]["status"] == "queued"
+    assert q._pending_studies.count(uid) == 1
+
+
+# ---------------------------------------------------------------------------
+# Test 9 — batch: 2 different StudyInstanceUIDs → 2 entries
+# ---------------------------------------------------------------------------
+
+def test_batch_different_study_uids_produce_two_entries():
+    """Batch of 3 files spanning 2 StudyInstanceUIDs creates two entries."""
+    import app.queue as q
+
+    uid_a = "1.2.3.batch.a"
+    uid_b = "1.2.3.batch.b"
+    files = [
+        ("a1.dcm", _make_dicom_bytes(uid_a)),
+        ("b1.dcm", _make_dicom_bytes(uid_b)),
+        ("a2.dcm", _make_dicom_bytes(uid_a)),
+    ]
+
+    queued = q.add_study_files_batch(files)
+
+    assert queued == 3
+    items = q.get_status()
+    assert len(items) == 2
+    uids = {i["study_uid"] for i in items}
+    assert uid_a in uids
+    assert uid_b in uids
+    # Each study appears once in pending
+    assert q._pending_studies.count(uid_a) == 1
+    assert q._pending_studies.count(uid_b) == 1
+
+
+# ---------------------------------------------------------------------------
+# Test 10 — batch: empty list → returns 0
+# ---------------------------------------------------------------------------
+
+def test_batch_empty_returns_zero():
+    """Empty batch returns 0 and creates no entries."""
+    import app.queue as q
+
+    queued = q.add_study_files_batch([])
+
+    assert queued == 0
+    assert q.get_status() == []
+
+
+# ---------------------------------------------------------------------------
+# Test 11 — batch: non-DICOM files get file: prefix UIDs
+# ---------------------------------------------------------------------------
+
+def test_batch_non_dicom_files_get_fallback_uids():
+    """Non-parseable files in a batch get file:{name} study UIDs."""
+    import app.queue as q
+
+    uid = "1.2.3.batch.mixed"
+    files = [
+        ("real.dcm", _make_dicom_bytes(uid)),
+        ("garbage.txt", b"not dicom"),
+        ("also_bad.ima", b"still not dicom"),
+    ]
+
+    queued = q.add_study_files_batch(files)
+
+    assert queued == 3
+    items = q.get_status()
+    uids = {i["study_uid"] for i in items}
+    assert uid in uids
+    assert "file:garbage.txt" in uids
+    assert "file:also_bad.ima" in uids
+
+
+# ---------------------------------------------------------------------------
+# Test 12 — batch: worker cannot see partial batch (lock guarantee)
+# ---------------------------------------------------------------------------
+
+def test_batch_atomic_insertion():
+    """After add_study_files_batch returns, the pending study has all files."""
+    import app.queue as q
+
+    uid = "1.2.3.batch.atomic"
+    files = [("f{}.dcm".format(i), _make_dicom_bytes(uid)) for i in range(10)]
+
+    q.add_study_files_batch(files)
+
+    # Verify all files are in the entry before worker could pick it up
+    with q._lock:
+        entry = q._studies[uid]
+        assert entry["files_total"] == 10
+        assert len(entry["files"]) == 10
+        assert entry["status"] == "queued"
+        assert q._pending_studies.count(uid) == 1

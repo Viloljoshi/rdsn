@@ -17,9 +17,11 @@ Usage (Gunicorn entry point):
     gunicorn app.main:app --bind 0.0.0.0:3002 --workers 1 --threads 4
 """
 
+import io
 import json
 import logging
 import os
+import zipfile
 
 import requests
 from flask import Flask, Response, jsonify, make_response, request, send_from_directory, stream_with_context
@@ -55,9 +57,33 @@ def create_app() -> Flask:
 
         queued = 0
         for f in files:
-            if f.filename:
-                queue.add_study_file(f.filename, f.read())
-                queued += 1
+            if not f.filename:
+                continue
+            data = f.read()
+            # If the upload is a ZIP archive, extract all files inside it
+            # so users can drop their full study ZIP directly.  Files are
+            # added atomically via add_study_files_batch to prevent the
+            # worker from picking up a partial batch.
+            fname_lower = f.filename.lower()
+            if fname_lower.endswith(".zip") or data[:2] == b"PK":
+                try:
+                    batch: list[tuple[str, bytes]] = []
+                    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                        for entry in zf.namelist():
+                            # Skip directories, macOS metadata, and dot-underscore files
+                            if entry.endswith("/"):
+                                continue
+                            if entry.startswith("__MACOSX") or os.path.basename(entry).startswith("._"):
+                                continue
+                            entry_data = zf.read(entry)
+                            if entry_data:
+                                batch.append((os.path.basename(entry), entry_data))
+                    queued += queue.add_study_files_batch(batch)
+                    continue
+                except zipfile.BadZipFile:
+                    pass  # Not a valid ZIP — fall through and treat as a regular file
+            queue.add_study_file(f.filename, data)
+            queued += 1
 
         return jsonify({"queued": queued})
 
