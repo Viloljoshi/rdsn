@@ -5,7 +5,7 @@ import useSWR from 'swr';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/contexts/auth-context';
 import { fetcher, apiFetch } from '@/lib/api-client';
-import { ProfileEditor, type ProfilePayload } from '@/components/ProfileEditor';
+import { ProfileEditor, type ProfilePayload, type TagAction } from '@/components/ProfileEditor';
 import { SlidersHorizontal, Copy, Pencil, Trash2, Loader2, CheckCircle2, XCircle, Lock } from 'lucide-react';
 
 interface AnonymisationProfile {
@@ -13,7 +13,7 @@ interface AnonymisationProfile {
   name: string;
   description: string | null;
   base_profile: string | null;
-  tag_actions: Record<string, string>;
+  tag_actions: Record<string, TagAction>;
   is_preset: boolean;
   created_at: string;
 }

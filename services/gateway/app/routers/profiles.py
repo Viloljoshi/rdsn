@@ -11,6 +11,7 @@ Preset profiles (is_preset=true) are read-only and shared across all orgs.
 Admins can clone a preset to create an editable org-scoped copy.
 """
 
+import json
 import logging
 
 import asyncpg
@@ -242,7 +243,7 @@ async def update_profile(
     if body.base_profile is not None:
         _add("base_profile", body.base_profile)
     if body.tag_actions is not None:
-        _add("tag_actions", body.tag_actions, "::jsonb")
+        _add("tag_actions", json.dumps(body.tag_actions), "::jsonb")
 
     if not updates:
         async with pool.acquire() as conn:

@@ -13,6 +13,11 @@ import logging
 
 import pydicom
 
+# Treat malformed private tags (odd byte length) as Unknown VR instead of raising
+# BytesLengthException — matches the setting in anon_engine/anonymise.py so the
+# same vendor DICOM files that can be anonymised can also be re-identified.
+pydicom.config.convert_wrong_length_to_UN = True
+
 logger = logging.getLogger(__name__)
 
 

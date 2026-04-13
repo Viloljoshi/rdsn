@@ -16,9 +16,15 @@ import uuid
 import zipfile
 
 import pydicom
-import requests
-from pynetdicom import AE
-from pynetdicom.sop_class import Verification
+
+# Treat malformed private tags (odd byte length) as Unknown VR instead of raising
+# BytesLengthException — some scanner vendors embed non-standard private elements
+# that pydicom cannot parse strictly (e.g. GE tag 0009,109D).
+pydicom.config.convert_wrong_length_to_UN = True
+
+import requests  # noqa: E402
+from pynetdicom import AE  # noqa: E402
+from pynetdicom.sop_class import Verification  # noqa: E402
 
 logger = logging.getLogger(__name__)
 

@@ -804,6 +804,10 @@ def _process_job(
                     study_instance_uid=study_uid,
                     metadata={"violations": violations},
                 )
+            # Transition to 'blocked' so the study is visibly stranded in the
+            # dashboard rather than silently staying at 'anonymised'.
+            with contextlib.closing(db_factory()) as conn:
+                _update_status(conn, org_id, study_uid, StudyStatus.blocked, StudyStatus.anonymised)
             removed = redis_client.lrem(ANON_JOBS_PROCESSING, 1, raw_job)
             if removed == 0:
                 logger.warning("LREM found 0 matches for job after validation failure")

@@ -1380,6 +1380,7 @@ dependencies = [
     { name = "prometheus-client" },
     { name = "prometheus-fastapi-instrumentator" },
     { name = "pydantic-settings" },
+    { name = "pydicom" },
     { name = "structlog" },
 ]
 
@@ -1390,6 +1391,7 @@ requires-dist = [
     { name = "prometheus-client", specifier = ">=0.20" },
     { name = "prometheus-fastapi-instrumentator", specifier = ">=7.1" },
     { name = "pydantic-settings", specifier = ">=2" },
+    { name = "pydicom", specifier = ">=2.3" },
     { name = "structlog", specifier = ">=24" },
 ]
 
