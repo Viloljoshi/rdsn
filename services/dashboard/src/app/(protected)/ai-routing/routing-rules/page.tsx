@@ -46,7 +46,7 @@ export default function RoutingRulesPage() {
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const { data: rulesData, error: rulesError, isLoading, mutate } = useSWR<{ rules: RoutingRule[] }>(
+  const { data: rulesData, error: rulesError, isLoading, mutate } = useSWR<{ routing_rules: RoutingRule[] }>(
     '/routing-rules',
     fetcher,
     {
@@ -61,7 +61,7 @@ export default function RoutingRulesPage() {
   const { data: destData } = useSWR<{ destinations: Destination[] }>('/destinations', fetcher);
   const { data: profData } = useSWR<{ profiles: Profile[] }>('/profiles', fetcher);
 
-  const rules = (rulesData?.rules ?? []).slice().sort((a, b) => a.priority - b.priority);
+  const rules = (rulesData?.routing_rules ?? []).slice().sort((a, b) => a.priority - b.priority);
   const destinations = destData?.destinations ?? [];
   const profiles = profData?.profiles ?? [];
 
