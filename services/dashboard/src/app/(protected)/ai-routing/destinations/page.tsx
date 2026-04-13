@@ -13,7 +13,7 @@ interface Destination {
   name: string;
   protocol: string;
   endpoint_url: string;
-  auth_type: string;
+  auth_type: string | null;
   is_active: boolean;
   created_at: string;
 }
@@ -209,7 +209,7 @@ export default function DestinationsPage() {
                     </span>
                   </td>
                   <td className="px-5 py-4 text-[12px] text-slate-400 capitalize">
-                    {dest.auth_type.replace('_', ' ')}
+                    {(dest.auth_type ?? 'none').replace('_', ' ')}
                   </td>
                   <td className="px-5 py-4">
                     {dest.is_active ? (
