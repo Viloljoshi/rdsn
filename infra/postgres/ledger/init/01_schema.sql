@@ -195,10 +195,12 @@ CREATE TABLE routing_rules (
   priority       INTEGER     NOT NULL,
   destination_id INTEGER     REFERENCES ai_destinations(id) ON DELETE SET NULL,
   profile_id     INTEGER     REFERENCES anon_profiles(id)   ON DELETE SET NULL,
-  conditions     JSONB       NOT NULL DEFAULT '[]',
-  enabled        BOOLEAN     NOT NULL DEFAULT TRUE,
-  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  conditions               JSONB       NOT NULL DEFAULT '[]',
+  enabled                  BOOLEAN     NOT NULL DEFAULT TRUE,
+  assurance_enabled        BOOLEAN     NOT NULL DEFAULT FALSE,
+  assurance_alert_webhook  TEXT,
+  created_at               TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at               TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (org_id, priority)
 );
 

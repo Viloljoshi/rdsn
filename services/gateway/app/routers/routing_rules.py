@@ -13,7 +13,10 @@ Conditions are AND-logic: all must match. Supported tags: Modality, BodyPartExam
 StudyDescription, ReferringPhysicianName, InstitutionName.
 """
 
+import ipaddress
+import json
 import logging
+import urllib.parse
 
 import asyncpg
 from fastapi import APIRouter, Depends
@@ -39,6 +42,34 @@ _VALID_CONDITION_TAGS = frozenset({
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 
+def _is_ssrf_host(host: str) -> bool:
+    """Return True if the host resolves to a private/loopback/internal address."""
+    if not host:
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+        return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
+    except ValueError:
+        host_lower = host.lower().rstrip(".")
+        if host_lower == "localhost":
+            return True
+        if "." not in host_lower:
+            return True  # single-label hostname
+        return False
+
+
+def _validate_webhook_url(url: str | None) -> str | None:
+    """Return an error message if the webhook URL is invalid or unsafe, else None."""
+    if url is None:
+        return None
+    if not url.lower().startswith("https://"):
+        return "assurance_alert_webhook must use HTTPS"
+    parsed = urllib.parse.urlparse(url)
+    if _is_ssrf_host(parsed.hostname or ""):
+        return "assurance_alert_webhook must not target a private, loopback, or internal address"
+    return None
+
+
 def _err(code: str, message: str) -> dict:
     return {"error": {"code": code, "message": message}}
 
@@ -53,6 +84,8 @@ def _row_to_rule(row: dict) -> dict:
         "profile_id": row["profile_id"],
         "conditions": row["conditions"],
         "enabled": row["enabled"],
+        "assurance_enabled": row["assurance_enabled"],
+        "assurance_alert_webhook": row["assurance_alert_webhook"],
         "created_at": row["created_at"].isoformat() if row.get("created_at") else None,
         "updated_at": row["updated_at"].isoformat() if row.get("updated_at") else None,
     }
@@ -85,6 +118,8 @@ class RuleCreate(BaseModel):
     profile_id: int | None = None
     conditions: list = Field(default_factory=list)
     enabled: bool = True
+    assurance_enabled: bool = False
+    assurance_alert_webhook: str | None = None
 
 
 class RulePatch(BaseModel):
@@ -94,6 +129,8 @@ class RulePatch(BaseModel):
     profile_id: int | None = None
     conditions: list | None = None
     enabled: bool | None = None
+    assurance_enabled: bool | None = None
+    assurance_alert_webhook: str | None = None
 
 
 class PrioritySwapBody(BaseModel):
@@ -115,7 +152,8 @@ async def list_routing_rules(
         rows = await conn.fetch(
             """
             SELECT id, org_id, name, priority, destination_id, profile_id,
-                   conditions, enabled, created_at, updated_at
+                   conditions, enabled, assurance_enabled, assurance_alert_webhook,
+                   created_at, updated_at
             FROM routing_rules
             WHERE org_id = $1
             ORDER BY priority ASC
@@ -142,6 +180,10 @@ async def create_routing_rule(
     cond_err = _validate_conditions(body.conditions)
     if cond_err:
         return JSONResponse(status_code=422, content=_err("invalid_conditions", cond_err))
+
+    webhook_err = _validate_webhook_url(body.assurance_alert_webhook)
+    if webhook_err:
+        return JSONResponse(status_code=422, content=_err("invalid_webhook_url", webhook_err))
 
     # Verify destination belongs to the same org
     async with pool.acquire() as conn:
@@ -172,13 +214,18 @@ async def create_routing_rule(
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
                 """
-                INSERT INTO routing_rules (org_id, name, priority, destination_id, profile_id, conditions, enabled)
-                VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)
+                INSERT INTO routing_rules (
+                    org_id, name, priority, destination_id, profile_id, conditions, enabled,
+                    assurance_enabled, assurance_alert_webhook
+                )
+                VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9)
                 RETURNING id, org_id, name, priority, destination_id, profile_id,
-                          conditions, enabled, created_at, updated_at
+                          conditions, enabled, assurance_enabled, assurance_alert_webhook,
+                          created_at, updated_at
                 """,
                 org_id, body.name, body.priority, body.destination_id,
-                body.profile_id, body.conditions, body.enabled,
+                body.profile_id, json.dumps(body.conditions), body.enabled,
+                body.assurance_enabled, body.assurance_alert_webhook,
             )
     except asyncpg.UniqueViolationError:
         return JSONResponse(
@@ -203,7 +250,8 @@ async def get_routing_rule(
         row = await conn.fetchrow(
             """
             SELECT id, org_id, name, priority, destination_id, profile_id,
-                   conditions, enabled, created_at, updated_at
+                   conditions, enabled, assurance_enabled, assurance_alert_webhook,
+                   created_at, updated_at
             FROM routing_rules
             WHERE id = $1 AND org_id = $2
             """,
@@ -230,6 +278,11 @@ async def update_routing_rule(
         cond_err = _validate_conditions(body.conditions)
         if cond_err:
             return JSONResponse(status_code=422, content=_err("invalid_conditions", cond_err))
+
+    if body.assurance_alert_webhook is not None:
+        webhook_err = _validate_webhook_url(body.assurance_alert_webhook)
+        if webhook_err:
+            return JSONResponse(status_code=422, content=_err("invalid_webhook_url", webhook_err))
 
     async with pool.acquire() as conn:
         existing = await conn.fetchrow(
@@ -283,16 +336,21 @@ async def update_routing_rule(
     if body.profile_id is not None:
         _add("profile_id", body.profile_id)
     if body.conditions is not None:
-        _add("conditions", body.conditions, "::jsonb")
+        _add("conditions", json.dumps(body.conditions), "::jsonb")
     if body.enabled is not None:
         _add("enabled", body.enabled)
+    if body.assurance_enabled is not None:
+        _add("assurance_enabled", body.assurance_enabled)
+    if body.assurance_alert_webhook is not None:
+        _add("assurance_alert_webhook", body.assurance_alert_webhook)
 
     if not updates:
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
                 """
                 SELECT id, org_id, name, priority, destination_id, profile_id,
-                       conditions, enabled, created_at, updated_at
+                       conditions, enabled, assurance_enabled, assurance_alert_webhook,
+                       created_at, updated_at
                 FROM routing_rules WHERE id = $1 AND org_id = $2
                 """,
                 rule_id, org_id,
@@ -312,7 +370,8 @@ async def update_routing_rule(
                 SET {set_clause}, updated_at = now()
                 WHERE id = ${id_param} AND org_id = ${org_param}
                 RETURNING id, org_id, name, priority, destination_id, profile_id,
-                          conditions, enabled, created_at, updated_at
+                          conditions, enabled, assurance_enabled, assurance_alert_webhook,
+                          created_at, updated_at
                 """,
                 *params,
             )

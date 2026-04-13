@@ -7,7 +7,7 @@ import { useAuth } from '@/contexts/auth-context';
 import { fetcher, apiFetch } from '@/lib/api-client';
 import { StatusBadge } from '@/components/StatusBadge';
 import { PipelineProgress } from '@/components/PipelineProgress';
-import { ArrowLeft, Download, Loader2, Upload, Clock, Hash, Calendar } from 'lucide-react';
+import { ArrowLeft, Download, Loader2, Upload, Clock, Hash, Calendar, ShieldCheck, ShieldX } from 'lucide-react';
 import Link from 'next/link';
 import { authToken } from '@/lib/auth-token';
 import { ForwardingStatus } from '@/components/ForwardingStatus';
@@ -24,6 +24,17 @@ interface StudyDetail {
   destination_name?: string | null;
 }
 
+interface AuditEvent {
+  id: number;
+  event_type: string;
+  alias_id: string | null;
+  metadata: Record<string, unknown> | null;
+}
+
+interface AuditResponse {
+  events: AuditEvent[];
+}
+
 export default function StudyDetailPage({ params }: { params: Promise<{ aliasId: string }> }) {
   const { aliasId } = use(params);
   const { logout } = useAuth();
@@ -38,6 +49,12 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
         if (err?.status === 401) { logout(); router.replace('/login'); }
       },
     },
+  );
+
+  const assuranceQuery = `/audit-events?event_types=assurance_blocked&event_types=assurance_passed&alias_id=${aliasId}&limit=10`;
+  const { data: assuranceData } = useSWR<AuditResponse>(
+    aliasId ? assuranceQuery : null,
+    fetcher,
   );
 
   const [restoreStatus, setRestoreStatus] = useState<
@@ -93,6 +110,15 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
 
   const canDownload = study?.status === 'anonymised' || study?.status === 'delivered';
   const canRestore = study?.status === 'anonymised' || study?.status === 'delivered';
+
+  // Derive the most recent assurance event for this study
+  const assuranceEvents = assuranceData?.events ?? [];
+  const latestAssurance = assuranceEvents.length > 0 ? assuranceEvents[0] : null;
+  const isAssuranceBlocked = latestAssurance?.event_type === 'assurance_blocked';
+  const isAssurancePassed  = latestAssurance?.event_type === 'assurance_passed';
+  const blockedTags = isAssuranceBlocked && latestAssurance?.metadata
+    ? (latestAssurance.metadata['blocked_tags'] as string[] | undefined)
+    : undefined;
 
   if (error && !study) {
     return (
@@ -194,6 +220,30 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
               updated_at: study.updated_at,
             }}
           />
+
+          {/* ── Assurance Gate status (shown when an assurance event exists) ── */}
+          {(isAssurancePassed || isAssuranceBlocked) && (
+            <div className="rounded-2xl bg-slate-900/50 border border-white/[0.06] p-6 backdrop-blur-sm">
+              <h2 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500 mb-4">Assurance Gate</h2>
+              {isAssurancePassed && (
+                <div className="inline-flex items-center gap-2 rounded-full bg-emerald-500/[0.12] border border-emerald-500/30 px-3.5 py-1.5 text-[13px] font-semibold text-emerald-300">
+                  <ShieldCheck className="w-4 h-4" />
+                  Assurance: Passed
+                </div>
+              )}
+              {isAssuranceBlocked && (
+                <div className="space-y-2">
+                  <div className="inline-flex items-center gap-2 rounded-full bg-rose-500/[0.12] border border-rose-500/30 px-3.5 py-1.5 text-[13px] font-semibold text-rose-300">
+                    <ShieldX className="w-4 h-4" />
+                    Assurance: Blocked
+                    {blockedTags && blockedTags.length > 0 && (
+                      <span className="font-normal text-rose-400">— {blockedTags.join(', ')}</span>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* ── Actions ── */}
           <div className="rounded-2xl bg-slate-900/50 border border-white/[0.06] p-6 backdrop-blur-sm space-y-5">

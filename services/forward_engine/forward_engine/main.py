@@ -18,11 +18,14 @@ Usage (Docker CMD):
 
 import base64
 import contextlib
+import io
 import json
 import logging
 import time
 
+import httpx
 import psycopg2
+import pydicom
 import redis
 from minio import Minio
 from prometheus_client import start_http_server
@@ -31,6 +34,7 @@ from shared.crypto import decrypt_phi
 from shared.logging import configure_logging
 from shared.queue_names import FORWARD_JOBS, FORWARD_JOBS_PROCESSING
 from shared.study_status import StudyStatus
+from shared.validation import assess_phi_tags
 
 from .audit_client import AuditClient
 from .config import ForwardEngineSettings
@@ -50,7 +54,6 @@ _COMPLETED_STATUSES = frozenset({
     StudyStatus.pending_review,
     StudyStatus.blocked,
     StudyStatus.restored,
-    StudyStatus.ai_completed,
 })
 
 
@@ -152,6 +155,60 @@ def _update_forwarding_failed(conn, org_id: str, alias_id: str) -> None:
             )
 
 
+def _load_rule_assurance(conn, org_id: str, alias_id: str) -> tuple[bool, str | None]:
+    """Return (assurance_enabled, alert_webhook) for the rule matched to this study.
+
+    Returns (False, None) if no matched rule exists (rule deleted or no rule_id).
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT r.assurance_enabled, r.assurance_alert_webhook
+            FROM routing_rules r
+            JOIN studies s ON s.matched_rule_id = r.id
+            WHERE s.org_id = %s AND s.alias_id = %s::uuid
+            """,
+            (org_id, alias_id),
+        )
+        row = cur.fetchone()
+
+    if row is None:
+        return (False, None)
+    return (row[0], row[1])
+
+
+def _update_blocked(conn, org_id: str, alias_id: str) -> None:
+    """Transition study status to 'blocked' from 'forwarding'."""
+    with conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE studies
+                SET status = %s, updated_at = now()
+                WHERE org_id = %s AND alias_id = %s::uuid AND status = %s
+                """,
+                (StudyStatus.blocked, org_id, alias_id, StudyStatus.forwarding),
+            )
+
+
+def _fire_assurance_alert(webhook_url: str, payload: dict) -> None:
+    """POST assurance violation alert to webhook_url. Fire-and-forget; never raises."""
+    try:
+        with httpx.Client(timeout=3.0) as client:
+            client.post(webhook_url, json=payload)
+    except Exception:
+        logger.warning("Failed to fire assurance alert to %s", webhook_url)
+
+
+def _extract_sop_uid(dcm_bytes: bytes) -> str:
+    """Return SOPInstanceUID from DICOM bytes, or 'unknown' on any error."""
+    try:
+        ds = pydicom.dcmread(io.BytesIO(dcm_bytes), stop_before_pixels=True)
+        return str(ds.SOPInstanceUID) if hasattr(ds, "SOPInstanceUID") else "unknown"
+    except Exception:
+        return "unknown"
+
+
 # ── Orphan recovery ───────────────────────────────────────────────────────────
 
 
@@ -204,7 +261,7 @@ def _recover_orphaned_jobs(redis_client, db_factory, org_id: str) -> None:
 
 def _download_anonymised_files(minio_client, org_id: str, alias_id: str) -> list[bytes]:
     """Download all anonymised DICOM files for this study from MinIO."""
-    prefix = f"anonymised/{org_id}/{alias_id}/"
+    prefix = f"{org_id}/{alias_id}/"
     objects = list(minio_client.list_objects("anonymised", prefix=prefix, recursive=True))
     if not objects:
         return []
@@ -284,6 +341,73 @@ def _process_forward_job(
             audit_client, dest["name"], dest["protocol"], "no_files_in_minio",
         )
         return
+
+    # ── Assurance gate ────────────────────────────────────────────────────────
+    with contextlib.closing(db_factory()) as conn:
+        assurance_enabled, alert_url = _load_rule_assurance(conn, org_id, alias_id)
+    if assurance_enabled:
+        violations_by_sop: dict[str, list[str]] = {}
+        warnings_metadata: dict[str, dict] = {}
+        for sop_bytes in files:
+            try:
+                result = assess_phi_tags(sop_bytes, strict=False)
+            except Exception:
+                # Treat unreadable or invalid DICOM as a violation to be safe
+                sop_uid = _extract_sop_uid(sop_bytes)
+                violations_by_sop[sop_uid] = ["InvalidDicom"]
+                continue
+            sop_uid = _extract_sop_uid(sop_bytes)
+            if result.violations:
+                violations_by_sop[sop_uid] = result.violations
+            if result.warnings or result.private_tag_groups:
+                warnings_metadata[sop_uid] = {
+                    "warnings": result.warnings,
+                    "private_tags": result.private_tag_groups,
+                }
+        if violations_by_sop:
+            with contextlib.closing(db_factory()) as conn:
+                _update_blocked(conn, org_id, alias_id)
+            audit_client.record(
+                event_type="assurance_blocked",
+                org_id=org_id,
+                alias_id=alias_id,
+                actor="forward_engine",
+                outcome="failure",
+                metadata={
+                    "violations_by_sop": violations_by_sop,
+                    "warnings": warnings_metadata,
+                    "destination_name": dest["name"],
+                },
+            )
+            if alert_url:
+                try:
+                    _fire_assurance_alert(alert_url, {
+                        "alias_id": alias_id,
+                        "org_id": org_id,
+                        "destination_name": dest["name"],
+                        "violations_by_sop": violations_by_sop,
+                        "summary": (
+                            f"Study blocked: PHI found in {len(violations_by_sop)} SOP instance(s)"
+                        ),
+                    })
+                except Exception:
+                    logger.warning("Assurance alert dispatch failed for alias_id=%s", alias_id)
+            redis_client.lrem(FORWARD_JOBS_PROCESSING, 1, raw_job)
+            logger.warning(
+                "Assurance gate BLOCKED study org=%s alias_id=%s — PHI found in %d SOP(s): %s",
+                org_id, alias_id, len(violations_by_sop), list(violations_by_sop.values())[:3],
+            )
+            return
+        else:
+            audit_client.record(
+                event_type="assurance_passed",
+                org_id=org_id,
+                alias_id=alias_id,
+                actor="forward_engine",
+                outcome="success",
+                metadata={"warnings": warnings_metadata} if warnings_metadata else None,
+            )
+            logger.info("Assurance gate PASSED study org=%s alias_id=%s", org_id, alias_id)
 
     # ── Send via configured protocol ──────────────────────────────────────────
     try:

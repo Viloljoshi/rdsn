@@ -10,4 +10,5 @@ dependencies = [
     "prometheus-client>=0.20",
     "pydantic-settings>=2",
     "cryptography>=42",
+    "pydicom>=2.3",
 ]

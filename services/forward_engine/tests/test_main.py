@@ -7,13 +7,23 @@ from unittest.mock import MagicMock, call, patch
 
 import pytest
 
+import io
+
+import pydicom
+from pydicom.dataset import FileDataset, FileMetaDataset
+from pydicom.uid import ExplicitVRLittleEndian, generate_uid
+
 from forward_engine.main import (
     _check_forwarding_status,
     _download_anonymised_files,
+    _extract_sop_uid,
+    _fire_assurance_alert,
     _handle_failure,
     _load_destination,
+    _load_rule_assurance,
     _process_forward_job,
     _recover_orphaned_jobs,
+    _update_blocked,
     _update_forwarded,
     _update_forwarding_failed,
 )
@@ -251,9 +261,9 @@ def test_status_advances_to_forwarded_on_success():
     cursor = MagicMock()
     cursor.__enter__ = lambda s: s
     cursor.__exit__ = MagicMock(return_value=False)
-    # fetchone calls: _load_destination, _check_forwarding_status, _update_forwarded
+    # fetchone calls: _load_destination, _check_forwarding_status, _load_rule_assurance
     dest_row = _make_dest_row(protocol="dicomweb")
-    cursor.fetchone.side_effect = [dest_row, ("forwarding",)]
+    cursor.fetchone.side_effect = [dest_row, ("forwarding",), None]  # None → gate disabled
     conn = MagicMock()
     conn.__enter__ = lambda s: s
     conn.__exit__ = MagicMock(return_value=False)
@@ -350,7 +360,7 @@ def test_re_enqueues_on_failure_when_retries_remain():
     cursor.__enter__ = lambda s: s
     cursor.__exit__ = MagicMock(return_value=False)
     dest_row = _make_dest_row(protocol="rest")
-    cursor.fetchone.side_effect = [dest_row, ("forwarding",)]
+    cursor.fetchone.side_effect = [dest_row, ("forwarding",), None]  # None → gate disabled
     conn = MagicMock()
     conn.__enter__ = lambda s: s
     conn.__exit__ = MagicMock(return_value=False)
@@ -385,7 +395,7 @@ def test_sets_forwarding_failed_when_retries_exhausted():
     cursor.__enter__ = lambda s: s
     cursor.__exit__ = MagicMock(return_value=False)
     dest_row = _make_dest_row(protocol="rest")
-    cursor.fetchone.side_effect = [dest_row, ("forwarding",)]
+    cursor.fetchone.side_effect = [dest_row, ("forwarding",), None]  # None → gate disabled
     conn = MagicMock()
     conn.__enter__ = lambda s: s
     conn.__exit__ = MagicMock(return_value=False)
@@ -425,7 +435,7 @@ def test_uses_cstore_egress_for_cstore_protocol():
     cursor.__enter__ = lambda s: s
     cursor.__exit__ = MagicMock(return_value=False)
     dest_row = _make_dest_row(protocol="cstore")
-    cursor.fetchone.side_effect = [dest_row, ("forwarding",)]
+    cursor.fetchone.side_effect = [dest_row, ("forwarding",), None]  # None → gate disabled
     conn = MagicMock()
     conn.__enter__ = lambda s: s
     conn.__exit__ = MagicMock(return_value=False)
@@ -456,7 +466,7 @@ def test_audit_event_logged_on_success():
     cursor.__enter__ = lambda s: s
     cursor.__exit__ = MagicMock(return_value=False)
     dest_row = _make_dest_row(protocol="dicomweb")
-    cursor.fetchone.side_effect = [dest_row, ("forwarding",)]
+    cursor.fetchone.side_effect = [dest_row, ("forwarding",), None]  # None → gate disabled
     conn = MagicMock()
     conn.__enter__ = lambda s: s
     conn.__exit__ = MagicMock(return_value=False)
@@ -536,3 +546,349 @@ def test_recover_orphaned_jobs_no_op_when_queue_empty():
 
     redis.lpush.assert_not_called()
     redis.lrem.assert_not_called()
+
+
+# ── Assurance gate helpers ────────────────────────────────────────────────────
+
+
+def _make_clean_dcm_bytes(
+    patient_name: str | None = None,
+    patient_id: str | None = None,
+    sop_uid: str | None = None,
+) -> bytes:
+    """Build a minimal valid DICOM Part-10 file for use in gate tests."""
+    file_meta = FileMetaDataset()
+    file_meta.MediaStorageSOPClassUID = "1.2.840.10008.5.1.4.1.1.2"
+    file_meta.MediaStorageSOPInstanceUID = sop_uid or generate_uid()
+    file_meta.TransferSyntaxUID = ExplicitVRLittleEndian
+
+    ds = FileDataset(None, {}, file_meta=file_meta, preamble=b"\x00" * 128)
+    ds.SOPClassUID = "1.2.840.10008.5.1.4.1.1.2"
+    ds.SOPInstanceUID = sop_uid or generate_uid()
+    ds.StudyInstanceUID = generate_uid()
+    ds.Modality = "CT"
+
+    if patient_name is not None:
+        ds.PatientName = patient_name
+    if patient_id is not None:
+        ds.PatientID = patient_id
+
+    buf = io.BytesIO()
+    ds.save_as(buf, enforce_file_format=True)
+    return buf.getvalue()
+
+
+def _make_conn_with_side_effects(*fetchone_values):
+    """Return a mock connection whose cursor.fetchone() returns values in sequence."""
+    cursor = MagicMock()
+    cursor.__enter__ = lambda s: s
+    cursor.__exit__ = MagicMock(return_value=False)
+    cursor.fetchone.side_effect = list(fetchone_values)
+    conn = MagicMock()
+    conn.__enter__ = lambda s: s
+    conn.__exit__ = MagicMock(return_value=False)
+    conn.cursor.return_value = cursor
+    return conn
+
+
+def _make_assurance_job_setup(
+    assurance_enabled: bool,
+    alert_webhook: str | None,
+    dcm_files: list[bytes],
+    protocol: str = "dicomweb",
+):
+    """Build the full mock setup for assurance gate tests.
+
+    Returns (job, raw_job, conn_sequence, minio, redis_mock, audit, settings, factory).
+    The factory hands out connections in order:
+      [0] _load_destination
+      [1] _check_forwarding_status
+      [2] _load_rule_assurance
+      [3] _update_blocked  (only when violations) OR _update_forwarded (on pass + egress)
+    """
+    job, raw_job = _make_job()
+    dest_row = _make_dest_row(protocol=protocol)
+
+    # conn 0: _load_destination
+    conn0 = _make_conn_with_side_effects(dest_row)
+    # conn 1: _check_forwarding_status
+    conn1 = _make_conn_with_side_effects(("forwarding",))
+    # conn 2: _load_rule_assurance
+    if assurance_enabled:
+        conn2 = _make_conn_with_side_effects((True, alert_webhook))
+    else:
+        conn2 = _make_conn_with_side_effects(None)  # no row → (False, None)
+    # conn 3: _update_blocked or _update_forwarded
+    conn3 = _make_conn_with_side_effects(None)
+
+    conns = [conn0, conn1, conn2, conn3]
+    conn_iter = iter(conns)
+
+    def factory():
+        return next(conn_iter)
+
+    minio = MagicMock()
+    objs = [_make_minio_object(f"anonymised/{ORG_ID}/{ALIAS_ID}/file{i}.dcm")
+            for i in range(len(dcm_files))]
+    minio.list_objects.return_value = objs
+    minio.get_object.side_effect = [_make_minio_stream(b) for b in dcm_files]
+
+    redis_mock = MagicMock()
+    audit = MagicMock()
+    settings = _make_settings()
+
+    return job, raw_job, factory, minio, redis_mock, audit, settings
+
+
+# ── _load_rule_assurance ──────────────────────────────────────────────────────
+
+
+def test_load_rule_assurance_returns_false_when_no_row():
+    """Returns (False, None) when no matching routing rule exists."""
+    cursor = MagicMock()
+    cursor.__enter__ = lambda s: s
+    cursor.__exit__ = MagicMock(return_value=False)
+    cursor.fetchone.return_value = None
+    conn = MagicMock()
+    conn.cursor.return_value = cursor
+
+    result = _load_rule_assurance(conn, ORG_ID, ALIAS_ID)
+    assert result == (False, None)
+
+
+def test_load_rule_assurance_returns_values_from_row():
+    """Returns (True, webhook_url) when a matched rule exists."""
+    cursor = MagicMock()
+    cursor.__enter__ = lambda s: s
+    cursor.__exit__ = MagicMock(return_value=False)
+    cursor.fetchone.return_value = (True, "https://alerts.example.com/hook")
+    conn = MagicMock()
+    conn.cursor.return_value = cursor
+
+    enabled, url = _load_rule_assurance(conn, ORG_ID, ALIAS_ID)
+    assert enabled is True
+    assert url == "https://alerts.example.com/hook"
+
+
+# ── _extract_sop_uid ──────────────────────────────────────────────────────────
+
+
+def test_extract_sop_uid_returns_uid_from_valid_dicom():
+    """_extract_sop_uid parses SOPInstanceUID from valid DICOM bytes."""
+    sop_uid = "1.2.3.4.5.6.7.8.9"
+    dcm_bytes = _make_clean_dcm_bytes(sop_uid=sop_uid)
+    assert _extract_sop_uid(dcm_bytes) == sop_uid
+
+
+def test_extract_sop_uid_returns_unknown_for_garbage():
+    """_extract_sop_uid returns 'unknown' when bytes are not valid DICOM."""
+    assert _extract_sop_uid(b"not-a-dicom-file") == "unknown"
+
+
+# ── _fire_assurance_alert ─────────────────────────────────────────────────────
+
+
+def test_fire_assurance_alert_posts_json():
+    """_fire_assurance_alert POSTs payload to the webhook URL."""
+    with patch("forward_engine.main.httpx.Client") as mock_client_cls:
+        mock_client = MagicMock()
+        mock_client_cls.return_value.__enter__ = lambda s: mock_client
+        mock_client_cls.return_value.__exit__ = MagicMock(return_value=False)
+
+        _fire_assurance_alert("https://example.com/hook", {"key": "value"})
+
+    mock_client.post.assert_called_once_with("https://example.com/hook", json={"key": "value"})
+
+
+def test_fire_assurance_alert_swallows_exception():
+    """_fire_assurance_alert never raises, even on network error."""
+    with patch("forward_engine.main.httpx.Client") as mock_client_cls:
+        mock_client_cls.side_effect = Exception("network error")
+        # Must not raise
+        _fire_assurance_alert("https://example.com/hook", {"key": "value"})
+
+
+# ── Assurance gate integration tests ─────────────────────────────────────────
+
+
+def test_process_job_assurance_disabled():
+    """Assurance gate is skipped and egress called when assurance_enabled=False."""
+    clean_dcm = _make_clean_dcm_bytes()
+    job, raw_job, factory, minio, redis_mock, audit, settings = _make_assurance_job_setup(
+        assurance_enabled=False,
+        alert_webhook=None,
+        dcm_files=[clean_dcm],
+    )
+
+    with patch("forward_engine.main.send_dicomweb") as mock_send:
+        _process_forward_job(
+            job, raw_job, settings, minio, redis_mock, factory, audit, _TEST_KEY
+        )
+
+    # Egress must be called
+    mock_send.assert_called_once()
+    # No assurance audit events
+    called_event_types = [c.kwargs["event_type"] for c in audit.record.call_args_list]
+    assert "assurance_blocked" not in called_event_types
+    assert "assurance_passed" not in called_event_types
+
+
+def test_process_job_assurance_passes():
+    """Clean files with assurance_enabled=True → assurance_passed audit event, egress called."""
+    clean_dcm = _make_clean_dcm_bytes()
+    job, raw_job, factory, minio, redis_mock, audit, settings = _make_assurance_job_setup(
+        assurance_enabled=True,
+        alert_webhook=None,
+        dcm_files=[clean_dcm],
+    )
+
+    with patch("forward_engine.main.send_dicomweb") as mock_send:
+        _process_forward_job(
+            job, raw_job, settings, minio, redis_mock, factory, audit, _TEST_KEY
+        )
+
+    # Egress must be called
+    mock_send.assert_called_once()
+    # assurance_passed audit event recorded
+    called_event_types = [c.kwargs["event_type"] for c in audit.record.call_args_list]
+    assert "assurance_passed" in called_event_types
+    assert "assurance_blocked" not in called_event_types
+
+
+def test_process_job_assurance_blocks_on_violation():
+    """One SOP with PHI violation → blocked status, assurance_blocked audit event, no egress."""
+    dirty_dcm = _make_clean_dcm_bytes(patient_name="Smith^John", patient_id="MRN-001")
+    job, raw_job, factory, minio, redis_mock, audit, settings = _make_assurance_job_setup(
+        assurance_enabled=True,
+        alert_webhook=None,
+        dcm_files=[dirty_dcm],
+    )
+
+    with patch("forward_engine.main.send_dicomweb") as mock_send:
+        _process_forward_job(
+            job, raw_job, settings, minio, redis_mock, factory, audit, _TEST_KEY
+        )
+
+    # Egress must NOT be called
+    mock_send.assert_not_called()
+    # lrem must be called to remove from processing queue
+    redis_mock.lrem.assert_called_once_with(FORWARD_JOBS_PROCESSING, 1, raw_job)
+    # assurance_blocked audit event recorded
+    called_event_types = [c.kwargs["event_type"] for c in audit.record.call_args_list]
+    assert "assurance_blocked" in called_event_types
+    assert "assurance_passed" not in called_event_types
+
+
+def test_process_job_assurance_blocks_entire_study():
+    """First SOP clean, second has violation → entire study blocked."""
+    clean_dcm = _make_clean_dcm_bytes()
+    dirty_dcm = _make_clean_dcm_bytes(patient_name="Doe^Jane")
+
+    # Need 5 connections now: load_dest, check_status, load_rule, update_blocked + extra for update
+    dest_row = _make_dest_row(protocol="dicomweb")
+    conn0 = _make_conn_with_side_effects(dest_row)
+    conn1 = _make_conn_with_side_effects(("forwarding",))
+    conn2 = _make_conn_with_side_effects((True, None))
+    conn3 = _make_conn_with_side_effects(None)  # _update_blocked
+
+    conns = iter([conn0, conn1, conn2, conn3])
+
+    job, raw_job = _make_job()
+    minio = MagicMock()
+    objs = [
+        _make_minio_object(f"anonymised/{ORG_ID}/{ALIAS_ID}/file0.dcm"),
+        _make_minio_object(f"anonymised/{ORG_ID}/{ALIAS_ID}/file1.dcm"),
+    ]
+    minio.list_objects.return_value = objs
+    minio.get_object.side_effect = [
+        _make_minio_stream(clean_dcm),
+        _make_minio_stream(dirty_dcm),
+    ]
+
+    redis_mock = MagicMock()
+    audit = MagicMock()
+    settings = _make_settings()
+
+    with patch("forward_engine.main.send_dicomweb") as mock_send:
+        _process_forward_job(
+            job, raw_job, settings, minio, redis_mock,
+            lambda: next(conns), audit, _TEST_KEY
+        )
+
+    mock_send.assert_not_called()
+    called_event_types = [c.kwargs["event_type"] for c in audit.record.call_args_list]
+    assert "assurance_blocked" in called_event_types
+
+    # The blocked audit event metadata should list violations for the dirty SOP
+    blocked_call = next(c for c in audit.record.call_args_list
+                        if c.kwargs["event_type"] == "assurance_blocked")
+    assert blocked_call.kwargs["metadata"]["violations_by_sop"]
+
+
+def test_process_job_assurance_alert_fired():
+    """Violation with alert_url set → _fire_assurance_alert called."""
+    dirty_dcm = _make_clean_dcm_bytes(patient_name="Alert^Test")
+    alert_url = "https://webhook.example.com/alert"
+    job, raw_job, factory, minio, redis_mock, audit, settings = _make_assurance_job_setup(
+        assurance_enabled=True,
+        alert_webhook=alert_url,
+        dcm_files=[dirty_dcm],
+    )
+
+    with patch("forward_engine.main._fire_assurance_alert") as mock_alert:
+        with patch("forward_engine.main.send_dicomweb"):
+            _process_forward_job(
+                job, raw_job, settings, minio, redis_mock, factory, audit, _TEST_KEY
+            )
+
+    mock_alert.assert_called_once()
+    alert_call_args = mock_alert.call_args
+    assert alert_call_args.args[0] == alert_url
+    payload = alert_call_args.args[1]
+    assert payload["alias_id"] == ALIAS_ID
+    assert payload["org_id"] == ORG_ID
+    assert "violations_by_sop" in payload
+    assert "PHI found" in payload["summary"]
+
+
+def test_process_job_assurance_alert_exception_swallowed():
+    """_fire_assurance_alert raising does not crash the job — study is still blocked."""
+    dirty_dcm = _make_clean_dcm_bytes(patient_name="Crash^Test")
+    alert_url = "https://crash.example.com/hook"
+    job, raw_job, factory, minio, redis_mock, audit, settings = _make_assurance_job_setup(
+        assurance_enabled=True,
+        alert_webhook=alert_url,
+        dcm_files=[dirty_dcm],
+    )
+
+    with patch("forward_engine.main._fire_assurance_alert", side_effect=Exception("boom")):
+        with patch("forward_engine.main.send_dicomweb") as mock_send:
+            # Must not raise
+            _process_forward_job(
+                job, raw_job, settings, minio, redis_mock, factory, audit, _TEST_KEY
+            )
+
+    mock_send.assert_not_called()
+    called_event_types = [c.kwargs["event_type"] for c in audit.record.call_args_list]
+    assert "assurance_blocked" in called_event_types
+
+
+def test_process_job_no_matched_rule():
+    """Gate skipped when study has no matched rule (load_rule_assurance returns False, None)."""
+    clean_dcm = _make_clean_dcm_bytes()
+    job, raw_job, factory, minio, redis_mock, audit, settings = _make_assurance_job_setup(
+        assurance_enabled=False,
+        alert_webhook=None,
+        dcm_files=[clean_dcm],
+    )
+
+    with patch("forward_engine.main.send_dicomweb") as mock_send:
+        _process_forward_job(
+            job, raw_job, settings, minio, redis_mock, factory, audit, _TEST_KEY
+        )
+
+    # Gate skipped → egress called
+    mock_send.assert_called_once()
+    called_event_types = [c.kwargs["event_type"] for c in audit.record.call_args_list]
+    assert "assurance_blocked" not in called_event_types
+    assert "assurance_passed" not in called_event_types

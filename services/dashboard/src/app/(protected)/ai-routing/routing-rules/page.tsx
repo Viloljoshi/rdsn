@@ -8,7 +8,7 @@ import { fetcher, apiFetch } from '@/lib/api-client';
 import { RuleBuilder, type RulePayload } from '@/components/RuleBuilder';
 import {
   GitBranch, Plus, Pencil, Trash2, Loader2, CheckCircle2, XCircle,
-  ChevronUp, ChevronDown,
+  ChevronUp, ChevronDown, ShieldCheck,
 } from 'lucide-react';
 
 interface RoutingRule {
@@ -19,6 +19,8 @@ interface RoutingRule {
   profile_id: number | null;
   conditions: { tag: string; value: string }[];
   enabled: boolean;
+  assurance_enabled: boolean;
+  assurance_alert_webhook: string | null;
   created_at: string;
 }
 
@@ -195,6 +197,8 @@ export default function RoutingRulesPage() {
               profile_id: editing.profile_id,
               conditions: editing.conditions as RulePayload['conditions'],
               enabled: editing.enabled,
+              assurance_enabled: editing.assurance_enabled,
+              assurance_alert_webhook: editing.assurance_alert_webhook,
             } : undefined}
             destinations={destinations}
             profiles={profiles}
@@ -259,7 +263,16 @@ export default function RoutingRulesPage() {
                       </div>
                     </div>
                   </td>
-                  <td className="px-5 py-4 text-[13px] font-medium text-white">{rule.name}</td>
+                  <td className="px-5 py-4">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[13px] font-medium text-white">{rule.name}</span>
+                      {rule.assurance_enabled && (
+                        <span title="PHI Assurance Gate enabled" className="flex-shrink-0">
+                          <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                        </span>
+                      )}
+                    </div>
+                  </td>
                   <td className="px-5 py-4">
                     {rule.conditions.length === 0 ? (
                       <span className="text-[12px] italic text-slate-500">Match all</span>

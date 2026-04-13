@@ -59,6 +59,8 @@ def _make_rule_row(
     priority: int = 10,
     conditions=None,
     enabled: bool = True,
+    assurance_enabled: bool = False,
+    assurance_alert_webhook: str | None = None,
 ) -> dict:
     return {
         "id": rule_id,
@@ -69,6 +71,8 @@ def _make_rule_row(
         "profile_id": None,
         "conditions": conditions or [{"tag": "Modality", "value": "CT"}],
         "enabled": enabled,
+        "assurance_enabled": assurance_enabled,
+        "assurance_alert_webhook": assurance_alert_webhook,
         "created_at": _NOW,
         "updated_at": _NOW,
     }
@@ -286,4 +290,199 @@ async def test_delete_rule_not_found(app):
         )
 
     assert resp.status_code == 404
+    app.dependency_overrides.clear()
+
+
+# ── Tests: assurance fields ───────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_create_rule_with_assurance_fields(app):
+    """POST with assurance_enabled=True and assurance_alert_webhook stores and returns both fields."""
+    dest_row = {"id": 1}
+    rule_row = _make_rule_row(
+        assurance_enabled=True,
+        assurance_alert_webhook="https://hooks.example.com/alert",
+    )
+
+    pool, conn = _make_pool()
+
+    async def mock_fetchrow(query, *args, **kwargs):
+        if "ai_destinations" in query:
+            return dest_row
+        return rule_row
+
+    conn.fetchrow.side_effect = mock_fetchrow
+
+    from app import db
+    app.dependency_overrides[db.get_pool] = lambda: pool
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        resp = await ac.post(
+            "/routing-rules",
+            json={
+                "name": "CT Chest Rule",
+                "priority": 10,
+                "destination_id": 1,
+                "conditions": [{"tag": "Modality", "value": "CT"}],
+                "assurance_enabled": True,
+                "assurance_alert_webhook": "https://hooks.example.com/alert",
+            },
+            headers={"Authorization": f"Bearer {_make_token()}"},
+        )
+
+    assert resp.status_code == 201
+    body = resp.json()
+    assert body["assurance_enabled"] is True
+    assert body["assurance_alert_webhook"] == "https://hooks.example.com/alert"
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_create_rule_assurance_defaults_to_false(app):
+    """POST without assurance_enabled defaults to False in the response."""
+    dest_row = {"id": 1}
+    rule_row = _make_rule_row()  # assurance_enabled=False, assurance_alert_webhook=None
+
+    pool, conn = _make_pool()
+
+    async def mock_fetchrow(query, *args, **kwargs):
+        if "ai_destinations" in query:
+            return dest_row
+        return rule_row
+
+    conn.fetchrow.side_effect = mock_fetchrow
+
+    from app import db
+    app.dependency_overrides[db.get_pool] = lambda: pool
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        resp = await ac.post(
+            "/routing-rules",
+            json={
+                "name": "CT Chest Rule",
+                "priority": 10,
+                "destination_id": 1,
+                "conditions": [],
+            },
+            headers={"Authorization": f"Bearer {_make_token()}"},
+        )
+
+    assert resp.status_code == 201
+    body = resp.json()
+    assert body["assurance_enabled"] is False
+    assert body["assurance_alert_webhook"] is None
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_patch_rule_assurance_enabled_only(app):
+    """PATCH with only assurance_enabled updates that field, others unchanged."""
+    existing_row = {"id": 1}
+    updated_row = _make_rule_row(assurance_enabled=True)
+
+    pool, conn = _make_pool()
+
+    call_count = [0]
+
+    async def mock_fetchrow(query, *args, **kwargs):
+        call_count[0] += 1
+        if "SELECT id FROM routing_rules" in query:
+            return existing_row
+        return updated_row
+
+    conn.fetchrow.side_effect = mock_fetchrow
+
+    from app import db
+    app.dependency_overrides[db.get_pool] = lambda: pool
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        resp = await ac.patch(
+            "/routing-rules/1",
+            json={"assurance_enabled": True},
+            headers={"Authorization": f"Bearer {_make_token()}"},
+        )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["assurance_enabled"] is True
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_list_rules_includes_assurance_fields(app):
+    """GET list response includes assurance_enabled and assurance_alert_webhook on each rule."""
+    rules = [
+        _make_rule_row(rule_id=1, priority=5, assurance_enabled=True, assurance_alert_webhook="https://hooks.example.com/a"),
+        _make_rule_row(rule_id=2, priority=10),
+    ]
+    pool, conn = _make_pool(fetch_result=rules)
+
+    from app import db
+    app.dependency_overrides[db.get_pool] = lambda: pool
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        resp = await ac.get(
+            "/routing-rules",
+            headers={"Authorization": f"Bearer {_make_token()}"},
+        )
+
+    assert resp.status_code == 200
+    result_rules = resp.json()["routing_rules"]
+    assert result_rules[0]["assurance_enabled"] is True
+    assert result_rules[0]["assurance_alert_webhook"] == "https://hooks.example.com/a"
+    assert result_rules[1]["assurance_enabled"] is False
+    assert result_rules[1]["assurance_alert_webhook"] is None
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_create_rule_rejects_http_webhook(app):
+    """POST with non-HTTPS assurance_alert_webhook is rejected with 422."""
+    pool, _ = _make_pool()
+
+    from app import db
+    app.dependency_overrides[db.get_pool] = lambda: pool
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        resp = await ac.post(
+            "/routing-rules",
+            json={
+                "name": "Bad Webhook Rule",
+                "priority": 10,
+                "destination_id": 1,
+                "conditions": [],
+                "assurance_alert_webhook": "http://hooks.example.com/alert",
+            },
+            headers={"Authorization": f"Bearer {_make_token()}"},
+        )
+
+    assert resp.status_code == 422
+    assert resp.json()["error"]["code"] == "invalid_webhook_url"
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_create_rule_rejects_private_ip_webhook(app):
+    """POST with assurance_alert_webhook pointing to a private IP is rejected with 422."""
+    pool, _ = _make_pool()
+
+    from app import db
+    app.dependency_overrides[db.get_pool] = lambda: pool
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        resp = await ac.post(
+            "/routing-rules",
+            json={
+                "name": "Private IP Webhook Rule",
+                "priority": 10,
+                "destination_id": 1,
+                "conditions": [],
+                "assurance_alert_webhook": "https://192.168.1.1/hook",
+            },
+            headers={"Authorization": f"Bearer {_make_token()}"},
+        )
+
+    assert resp.status_code == 422
+    assert resp.json()["error"]["code"] == "invalid_webhook_url"
     app.dependency_overrides.clear()

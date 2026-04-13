@@ -23,6 +23,10 @@ logger = logging.getLogger(__name__)
 
 # ── PS3.15 E.1 Basic Confidentiality Profile — tags that MUST be absent ──────
 #
+# Source of truth is now packages/shared/shared/validation.py — kept here for
+# backward compatibility.  Any changes to this tag list must be mirrored in the
+# shared package.
+#
 # Mirrors the _PHI_TAGS set in anonymise.py (source of truth for anonymisation)
 # but stored as a keyword-name mapping so violation reports are human-readable.
 # Any tag present in this dict that is still in the dataset after anonymisation

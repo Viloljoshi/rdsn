@@ -22,6 +22,8 @@ export interface RulePayload {
   profile_id: number | null;
   conditions: RuleCondition[];
   enabled: boolean;
+  assurance_enabled: boolean;
+  assurance_alert_webhook?: string | null;
 }
 
 interface Destination {
@@ -69,6 +71,8 @@ export function RuleBuilder({
     initial?.conditions ?? [],
   );
   const [enabled, setEnabled] = useState(initial?.enabled ?? true);
+  const [assuranceEnabled, setAssuranceEnabled] = useState(initial?.assurance_enabled ?? false);
+  const [assuranceWebhook, setAssuranceWebhook] = useState(initial?.assurance_alert_webhook ?? '');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -103,6 +107,8 @@ export function RuleBuilder({
         profile_id: profileId,
         conditions,
         enabled,
+        assurance_enabled: assuranceEnabled,
+        assurance_alert_webhook: assuranceEnabled && assuranceWebhook.trim() ? assuranceWebhook.trim() : null,
       });
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to save rule');
@@ -266,6 +272,35 @@ export function RuleBuilder({
           <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${enabled ? 'translate-x-4' : 'translate-x-0.5'}`} />
         </button>
         <span className="text-[13px] text-slate-400">Rule enabled</span>
+      </div>
+
+      {/* PHI Assurance Gate */}
+      <div className="space-y-3">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={assuranceEnabled}
+            onClick={() => setAssuranceEnabled((v) => !v)}
+            data-testid="rule-assurance-toggle"
+            className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${assuranceEnabled ? 'bg-indigo-600' : 'bg-white/[0.1]'}`}
+          >
+            <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${assuranceEnabled ? 'translate-x-4' : 'translate-x-0.5'}`} />
+          </button>
+          <span className="text-[13px] text-slate-400">Enable PHI Assurance Gate</span>
+        </div>
+        {assuranceEnabled && (
+          <div>
+            <label className={labelCls}>Alert Webhook URL <span className="text-slate-500">(optional)</span></label>
+            <input
+              className={inputCls}
+              placeholder="https://hooks.example.com/alert"
+              value={assuranceWebhook}
+              onChange={(e) => setAssuranceWebhook(e.target.value)}
+              data-testid="rule-assurance-webhook"
+            />
+          </div>
+        )}
       </div>
 
       {/* Actions */}
