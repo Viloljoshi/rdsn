@@ -1,7 +1,7 @@
 ---
 title: "feat: Routing Assurance Gate — per-rule PHI validation before AI forwarding"
 type: feat
-status: active
+status: completed
 date: 2026-04-13
 origin: docs/brainstorms/2026-04-13-002-routing-assurance-gate-requirements.md
 ---
@@ -151,7 +151,7 @@ assess_phi_tags(dcm_bytes, strict=False):
 
 ## Implementation Units
 
-- [ ] **Unit 1: DB migration — add assurance columns to routing_rules**
+- [x] **Unit 1: DB migration — add assurance columns to routing_rules**
 
   **Goal:** Add `assurance_enabled` and `assurance_alert_webhook` columns to the live table and init schema.
 
@@ -180,7 +180,7 @@ assess_phi_tags(dcm_bytes, strict=False):
 
 ---
 
-- [ ] **Unit 2: Shared validation module with 3-tier PHI assessment**
+- [x] **Unit 2: Shared validation module with 3-tier PHI assessment**
 
   **Goal:** Create `packages/shared/shared/validation.py` with the enhanced `assess_phi_tags()` function that does 3-tier PS3.15 checking (violations / warnings / private_tags) and a `strict` mode for backward compatibility.
 
@@ -228,7 +228,7 @@ assess_phi_tags(dcm_bytes, strict=False):
 
 ---
 
-- [ ] **Unit 3: Gateway router — expose assurance fields on routing_rules CRUD**
+- [x] **Unit 3: Gateway router — expose assurance fields on routing_rules CRUD**
 
   **Goal:** Add `assurance_enabled` and `assurance_alert_webhook` to the routing_rules API so the dashboard and external callers can read and write them.
 
@@ -264,7 +264,7 @@ assess_phi_tags(dcm_bytes, strict=False):
 
 ---
 
-- [ ] **Unit 4: Forward engine — assurance gate validation and block logic**
+- [x] **Unit 4: Forward engine — assurance gate validation and block logic**
 
   **Goal:** Implement the PHI validation gate inside `_process_forward_job()`. When the matched routing rule has `assurance_enabled = true`, validate all SOP instances before any egress call. Block the study on violations; record `assurance_blocked` or `assurance_passed` audit events.
 
@@ -341,7 +341,7 @@ assess_phi_tags(dcm_bytes, strict=False):
 
 ---
 
-- [ ] **Unit 5: Dashboard — assurance toggle and shield in routing rules UI**
+- [x] **Unit 5: Dashboard — assurance toggle and shield in routing rules UI**
 
   **Goal:** Add the assurance toggle and webhook URL field to the routing rule create/edit form. Show a shield icon on rule cards where assurance is enabled.
 
@@ -377,7 +377,7 @@ assess_phi_tags(dcm_bytes, strict=False):
 
 ---
 
-- [ ] **Unit 6: Dashboard — study detail assurance badge and audit log filter chip**
+- [x] **Unit 6: Dashboard — study detail assurance badge and audit log filter chip**
 
   **Goal:** Show assurance pass/block status on the study detail page. Add `assurance_blocked` as a filterable incident type in the audit log.
 
