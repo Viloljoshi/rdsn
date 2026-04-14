@@ -5,6 +5,7 @@ import { authToken } from '@/lib/auth-token';
 
 interface AuthContextValue {
   isAuthenticated: boolean;
+  isReady: boolean;
   login: (token: string) => void;
   logout: () => void;
 }
@@ -13,9 +14,11 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [isReady, setIsReady] = useState(false);
 
   useEffect(() => {
     setIsAuthenticated(authToken.get() !== null);
+    setIsReady(true);
   }, []);
 
   const login = useCallback((token: string) => {
@@ -29,7 +32,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ isAuthenticated, login, logout }}>
+    <AuthContext.Provider value={{ isAuthenticated, isReady, login, logout }}>
       {children}
     </AuthContext.Provider>
   );
