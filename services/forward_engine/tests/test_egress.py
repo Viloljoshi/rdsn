@@ -1,7 +1,6 @@
 """Tests for forward_engine.egress — protocol-specific send functions."""
 
 import io
-import zipfile
 from unittest.mock import MagicMock, patch
 
 import pydicom
@@ -9,7 +8,7 @@ import pytest
 from pydicom.dataset import Dataset, FileDataset, FileMetaDataset
 from pydicom.uid import ExplicitVRLittleEndian
 
-from forward_engine.egress import send_cstore, send_dicomweb, send_rest
+from forward_engine.egress import send_cstore, send_dicomweb
 
 
 def _make_dicom_bytes(sop_uid: str = "1.2.3.4.5") -> bytes:
@@ -107,98 +106,6 @@ def test_send_dicomweb_strips_trailing_slash_from_url():
 
     call_url = mock_post.call_args.args[0] if mock_post.call_args.args else mock_post.call_args.kwargs["url"]
     assert call_url == "https://vendor.example.com/wado/studies"
-
-
-# ── REST API upload ───────────────────────────────────────────────────────────
-
-
-def test_send_rest_posts_zip_to_endpoint():
-    """send_rest POSTs a ZIP to the configured URL."""
-    mock_resp = MagicMock()
-    mock_resp.raise_for_status = MagicMock()
-
-    with patch("forward_engine.egress.requests.post", return_value=mock_resp) as mock_post:
-        send_rest([b"DCM1", b"DCM2"], "https://api.example.com/upload", "api-key")
-
-    call_url = mock_post.call_args.args[0] if mock_post.call_args.args else mock_post.call_args.kwargs["url"]
-    assert call_url == "https://api.example.com/upload"
-
-    headers = mock_post.call_args.kwargs.get("headers", {})
-    assert headers["Content-Type"] == "application/zip"
-    assert headers["Authorization"] == "Bearer api-key"
-
-
-def test_send_rest_body_is_valid_zip_containing_dicom_files():
-    """send_rest body is a valid ZIP containing parseable DICOM entries."""
-    dcm = _make_dicom_bytes("1.2.3")
-    mock_resp = MagicMock()
-    mock_resp.raise_for_status = MagicMock()
-
-    captured_body: list[bytes] = []
-
-    def _capture(*args, **kwargs):
-        captured_body.append(kwargs.get("data") or args[1])
-        return mock_resp
-
-    with patch("forward_engine.egress.requests.post", side_effect=_capture):
-        send_rest([dcm], "https://api.example.com/upload", None)
-
-    zf = zipfile.ZipFile(io.BytesIO(captured_body[0]))
-    names = zf.namelist()
-    assert len(names) == 1
-    assert names[0].endswith(".dcm")
-    assert zf.read(names[0]) == dcm
-
-
-def test_send_rest_raises_on_http_error():
-    """send_rest propagates HTTPError on failure."""
-    import requests as req_lib
-
-    mock_resp = MagicMock()
-    mock_resp.raise_for_status.side_effect = req_lib.HTTPError("500 Server Error")
-
-    with patch("forward_engine.egress.requests.post", return_value=mock_resp):
-        with pytest.raises(req_lib.HTTPError):
-            send_rest([b"DCM"], "https://api.example.com/upload", None)
-
-
-def test_send_rest_uses_sop_instance_uid_as_filename():
-    """send_rest uses SOPInstanceUID as the filename in the ZIP."""
-    dcm = _make_dicom_bytes("9.8.7.6.5")
-    mock_resp = MagicMock()
-    mock_resp.raise_for_status = MagicMock()
-
-    captured_body: list[bytes] = []
-
-    def _capture(*args, **kwargs):
-        captured_body.append(kwargs.get("data") or args[1])
-        return mock_resp
-
-    with patch("forward_engine.egress.requests.post", side_effect=_capture):
-        send_rest([dcm], "https://api.example.com/upload", None)
-
-    zf = zipfile.ZipFile(io.BytesIO(captured_body[0]))
-    assert "9.8.7.6.5.dcm" in zf.namelist()
-
-
-def test_send_rest_uses_fallback_filename_for_invalid_dicom():
-    """send_rest uses sequential fallback names for non-DICOM bytes."""
-    mock_resp = MagicMock()
-    mock_resp.raise_for_status = MagicMock()
-
-    captured_body: list[bytes] = []
-
-    def _capture(*args, **kwargs):
-        captured_body.append(kwargs.get("data") or args[1])
-        return mock_resp
-
-    with patch("forward_engine.egress.requests.post", side_effect=_capture):
-        send_rest([b"NOT_DICOM"], "https://api.example.com/upload", None)
-
-    zf = zipfile.ZipFile(io.BytesIO(captured_body[0]))
-    names = zf.namelist()
-    assert len(names) == 1
-    assert names[0] == "file_0000.dcm"
 
 
 # ── C-STORE SCU ───────────────────────────────────────────────────────────────

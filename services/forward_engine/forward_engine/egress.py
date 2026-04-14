@@ -1,8 +1,7 @@
 """Protocol-specific egress functions for forwarding anonymised DICOM files.
 
-Three protocols are supported:
+Two protocols are supported:
     dicomweb — HTTPS POST multipart/related (STOW-RS) to an AI vendor DICOMweb endpoint
-    rest      — HTTPS POST with files zipped as application/zip to a REST API endpoint
     cstore    — DICOM C-STORE SCU push to an AI vendor PACS AE
 
 Each function accepts the raw bytes of all anonymised files plus the destination
@@ -13,7 +12,6 @@ caller can handle retries.
 import io
 import logging
 import uuid
-import zipfile
 
 import pydicom
 
@@ -80,50 +78,6 @@ def send_dicomweb(
     resp = requests.post(stow_url, data=body, headers=headers, timeout=_HTTP_TIMEOUT)
     resp.raise_for_status()
     logger.info("STOW-RS success: HTTP %d from %s", resp.status_code, stow_url)
-
-
-# ── REST API upload ───────────────────────────────────────────────────────────
-
-
-def send_rest(
-    files: list[bytes],
-    endpoint_url: str,
-    credentials: str | None,
-) -> None:
-    """Send DICOM files to an AI vendor REST API as a ZIP archive.
-
-    Packages all files into a ZIP (using their SOPInstanceUID as filename when
-    parseable, or a sequential fallback name) and POSTs to the endpoint.
-
-    Args:
-        files: List of raw DICOM file bytes to forward.
-        endpoint_url: REST API URL to POST to.
-        credentials: Bearer token or API key; sent as ``Authorization: Bearer``.
-
-    Raises:
-        requests.HTTPError: On non-2xx response from the vendor.
-        requests.RequestException: On connection error, timeout, etc.
-    """
-    zip_buf = io.BytesIO()
-    with zipfile.ZipFile(zip_buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for idx, raw in enumerate(files):
-            try:
-                ds = pydicom.dcmread(io.BytesIO(raw))
-                sop_uid = getattr(ds, "SOPInstanceUID", None)
-                filename = f"{sop_uid}.dcm" if sop_uid else f"file_{idx:04d}.dcm"
-            except Exception:
-                filename = f"file_{idx:04d}.dcm"
-            zf.writestr(filename, raw)
-
-    zip_bytes = zip_buf.getvalue()
-    headers: dict[str, str] = {"Content-Type": "application/zip"}
-    if credentials:
-        headers["Authorization"] = f"Bearer {credentials}"
-
-    logger.info("REST POST to %s (%d files, %d bytes ZIP)", endpoint_url, len(files), len(zip_bytes))
-    resp = requests.post(endpoint_url, data=zip_bytes, headers=headers, timeout=_HTTP_TIMEOUT)
-    resp.raise_for_status()
-    logger.info("REST success: HTTP %d from %s", resp.status_code, endpoint_url)
 
 
 # ── C-STORE SCU ───────────────────────────────────────────────────────────────

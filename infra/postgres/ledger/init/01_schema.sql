@@ -158,7 +158,7 @@ CREATE TABLE ai_destinations (
   org_id                    TEXT         NOT NULL,
   name                      TEXT         NOT NULL,
   protocol                  TEXT         NOT NULL
-                              CHECK (protocol IN ('dicomweb', 'rest', 'cstore')),
+                              CHECK (protocol IN ('dicomweb', 'cstore')),
   endpoint_url              TEXT,
   ae_title                  TEXT,
   host                      TEXT,

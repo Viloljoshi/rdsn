@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Loader2 } from 'lucide-react';
 
 export type AuthType = 'none' | 'api_key' | 'bearer_token';
-export type Protocol = 'dicomweb' | 'rest' | 'cstore';
+export type Protocol = 'dicomweb' | 'cstore';
 export type ReturnMethod = 'none' | 'dicom_cstore' | 'webhook' | 'poll';
 export type ResultFormat = 'auto' | 'dicom_sr' | 'dicom_gsps' | 'dicom_seg' | 'json';
 
@@ -15,7 +15,7 @@ export interface DestinationPayload {
   ae_title?: string | null;
   host?: string | null;
   port?: number | null;
-  // dicomweb / rest fields
+  // dicomweb fields
   endpoint_url?: string | null;
   auth_type?: AuthType | null;
   auth_credentials?: string | null;
@@ -66,7 +66,7 @@ export function DestinationForm({ initial, onSubmit, onCancel, submitLabel = 'Sa
   const [host, setHost] = useState(initial?.host ?? '');
   const [port, setPort] = useState<number | ''>(initial?.port ?? 11112);
 
-  // dicomweb / rest fields
+  // dicomweb fields
   const [endpointUrl, setEndpointUrl] = useState(initial?.endpoint_url ?? '');
   const [authType, setAuthType] = useState<AuthType>(initial?.auth_type ?? 'none');
   const [credentialValue, setCredentialValue] = useState('');
@@ -85,7 +85,7 @@ export function DestinationForm({ initial, onSubmit, onCancel, submitLabel = 'Sa
   const [error, setError] = useState<string | null>(null);
 
   const isCstore = protocol === 'cstore';
-  const isWebProtocol = protocol === 'dicomweb' || protocol === 'rest';
+  const isWebProtocol = protocol === 'dicomweb';
   const isEditMode = !!initial;
 
   function buildCredentials(): string | null {
@@ -206,7 +206,6 @@ export function DestinationForm({ initial, onSubmit, onCancel, submitLabel = 'Sa
           data-testid="dest-protocol"
         >
           <option value="dicomweb">DICOMweb (STOW-RS)</option>
-          <option value="rest">REST API</option>
           <option value="cstore">DICOM C-STORE</option>
         </select>
       </div>

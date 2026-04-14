@@ -119,7 +119,7 @@ def test_load_destination_returns_none_when_not_found():
 
 def test_load_destination_returns_dict_with_protocol():
     """_load_destination returns a dict with the destination config."""
-    row = _make_dest_row(protocol="rest")
+    row = _make_dest_row(protocol="dicomweb")
     cursor = MagicMock()
     cursor.__enter__ = lambda s: s
     cursor.__exit__ = MagicMock(return_value=False)
@@ -129,7 +129,7 @@ def test_load_destination_returns_dict_with_protocol():
 
     dest = _load_destination(conn, DEST_ID, ORG_ID, _TEST_KEY)
     assert dest is not None
-    assert dest["protocol"] == "rest"
+    assert dest["protocol"] == "dicomweb"
     assert dest["name"] == "Test Vendor"
     assert dest["retry_max"] == 3
 
@@ -359,7 +359,7 @@ def test_re_enqueues_on_failure_when_retries_remain():
     cursor = MagicMock()
     cursor.__enter__ = lambda s: s
     cursor.__exit__ = MagicMock(return_value=False)
-    dest_row = _make_dest_row(protocol="rest")
+    dest_row = _make_dest_row(protocol="dicomweb")
     cursor.fetchone.side_effect = [dest_row, ("forwarding",), None]  # None → gate disabled
     conn = MagicMock()
     conn.__enter__ = lambda s: s
@@ -375,7 +375,7 @@ def test_re_enqueues_on_failure_when_retries_remain():
     audit = MagicMock()
     settings = _make_settings()
 
-    with patch("forward_engine.main.send_rest", side_effect=Exception("Connection timeout")):
+    with patch("forward_engine.main.send_dicomweb", side_effect=Exception("Connection timeout")):
         with patch("forward_engine.main.time.sleep"):  # skip backoff
             _process_forward_job(
                 job, raw_job, settings, minio, redis, _db_factory(conn), audit, _TEST_KEY
@@ -394,7 +394,7 @@ def test_sets_forwarding_failed_when_retries_exhausted():
     cursor = MagicMock()
     cursor.__enter__ = lambda s: s
     cursor.__exit__ = MagicMock(return_value=False)
-    dest_row = _make_dest_row(protocol="rest")
+    dest_row = _make_dest_row(protocol="dicomweb")
     cursor.fetchone.side_effect = [dest_row, ("forwarding",), None]  # None → gate disabled
     conn = MagicMock()
     conn.__enter__ = lambda s: s
@@ -410,7 +410,7 @@ def test_sets_forwarding_failed_when_retries_exhausted():
     audit = MagicMock()
     settings = _make_settings()
 
-    with patch("forward_engine.main.send_rest", side_effect=Exception("Timeout")):
+    with patch("forward_engine.main.send_dicomweb", side_effect=Exception("Timeout")):
         _process_forward_job(
             job, raw_job, settings, minio, redis, _db_factory(conn), audit, _TEST_KEY
         )

@@ -58,7 +58,7 @@ def _make_pool(fetchrow_result=None, fetch_result=None, execute_result="DELETE 1
 
 def _make_dest_row(
     dest_id: int = 1,
-    protocol: str = "rest",
+    protocol: str = "dicomweb",
     endpoint_url: str = "https://ai-vendor.example.com/api",
     credentials: bytes | None = None,
     credentials_nonce: bytes | None = None,
@@ -113,7 +113,7 @@ async def test_create_destination_requires_admin(app):
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         resp = await ac.post(
             "/destinations",
-            json={"name": "X", "protocol": "rest", "endpoint_url": "https://x.example.com"},
+            json={"name": "X", "protocol": "dicomweb", "endpoint_url": "https://x.example.com"},
             headers={"Authorization": f"Bearer {_make_token(role='readonly')}"},
         )
 
@@ -160,7 +160,7 @@ async def test_create_destination_rejects_private_url(app, bad_url):
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         resp = await ac.post(
             "/destinations",
-            json={"name": "Bad", "protocol": "rest", "endpoint_url": bad_url},
+            json={"name": "Bad", "protocol": "dicomweb", "endpoint_url": bad_url},
             headers={"Authorization": f"Bearer {_make_token()}"},
         )
 
@@ -171,7 +171,7 @@ async def test_create_destination_rejects_private_url(app, bad_url):
 
 @pytest.mark.asyncio
 async def test_create_destination_rejects_http_url(app):
-    """HTTP (non-HTTPS) URLs are rejected for REST and DICOMweb protocols."""
+    """HTTP (non-HTTPS) URLs are rejected for DICOMweb protocol."""
     pool, _ = _make_pool()
     from app import db
     app.dependency_overrides[db.get_pool] = lambda: pool
@@ -179,7 +179,7 @@ async def test_create_destination_rejects_http_url(app):
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         resp = await ac.post(
             "/destinations",
-            json={"name": "Insecure", "protocol": "rest", "endpoint_url": "http://ai-vendor.example.com/api"},
+            json={"name": "Insecure", "protocol": "dicomweb", "endpoint_url": "http://ai-vendor.example.com/api"},
             headers={"Authorization": f"Bearer {_make_token()}"},
         )
 
@@ -201,7 +201,7 @@ async def test_create_destination_accepts_public_https_url(app, monkeypatch):
             "/destinations",
             json={
                 "name": "Public AI Vendor",
-                "protocol": "rest",
+                "protocol": "dicomweb",
                 "endpoint_url": "https://ai-vendor.example.com/api",
             },
             headers={"Authorization": f"Bearer {_make_token()}"},
@@ -235,7 +235,7 @@ async def test_create_destination_encrypts_credentials(app, monkeypatch):
             "/destinations",
             json={
                 "name": "Vendor with Key",
-                "protocol": "rest",
+                "protocol": "dicomweb",
                 "endpoint_url": "https://ai.example.com/api",
                 "credentials": "my-secret-api-key",
             },
@@ -357,6 +357,29 @@ async def test_create_destination_invalid_protocol(app):
                 "name": "Bad Protocol",
                 "protocol": "ftp",
                 "endpoint_url": "https://vendor.example.com",
+            },
+            headers={"Authorization": f"Bearer {_make_token()}"},
+        )
+
+    assert resp.status_code == 422
+    assert resp.json()["error"]["code"] == "invalid_protocol"
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_create_destination_rest_protocol_rejected(app):
+    """The 'rest' protocol is no longer accepted — returns 422 invalid_protocol."""
+    pool, _ = _make_pool()
+    from app import db
+    app.dependency_overrides[db.get_pool] = lambda: pool
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        resp = await ac.post(
+            "/destinations",
+            json={
+                "name": "Legacy REST Vendor",
+                "protocol": "rest",
+                "endpoint_url": "https://vendor.example.com/api",
             },
             headers={"Authorization": f"Bearer {_make_token()}"},
         )

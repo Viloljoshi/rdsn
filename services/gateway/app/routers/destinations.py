@@ -14,7 +14,7 @@ credentials and webhook_secret fields.
 
 SSRF prevention: endpoint_url is validated to reject RFC 1918 private ranges,
 loopback, link-local, and single-label hostnames. HTTP-only (non-HTTPS) URLs are
-rejected for DICOMweb and REST protocols.
+rejected for DICOMweb (STOW-RS) protocol.
 """
 
 import base64
@@ -38,7 +38,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/destinations", tags=["destinations"])
 
-_VALID_PROTOCOLS = frozenset({"dicomweb", "rest", "cstore"})
+_VALID_PROTOCOLS = frozenset({"dicomweb", "cstore"})
 _VALID_RETURN_METHODS = frozenset({"webhook", "dicom_cstore", "poll", "none"})
 _CREDENTIALS_REDACTED = "**REDACTED**"
 
@@ -90,11 +90,11 @@ def _validate_endpoint(
     host: str | None,
 ) -> str | None:
     """Return a validation error message, or None if the endpoint is safe."""
-    if protocol in ("dicomweb", "rest"):
+    if protocol == "dicomweb":
         if not endpoint_url:
-            return "endpoint_url is required for dicomweb and rest protocols"
+            return "endpoint_url is required for dicomweb protocol"
         if not endpoint_url.lower().startswith("https://"):
-            return "endpoint_url must use HTTPS for dicomweb and rest protocols"
+            return "endpoint_url must use HTTPS for dicomweb protocol"
         parsed = urllib.parse.urlparse(endpoint_url)
         if _is_ssrf_host(parsed.hostname or ""):
             return "endpoint_url must not target a private, loopback, or internal address"
@@ -528,7 +528,7 @@ async def test_destination(
 
     protocol = row["protocol"]
 
-    if protocol in ("dicomweb", "rest"):
+    if protocol == "dicomweb":
         url = row["endpoint_url"]
         if not url:
             return JSONResponse(

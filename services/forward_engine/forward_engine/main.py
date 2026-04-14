@@ -38,7 +38,7 @@ from shared.validation import assess_phi_tags
 
 from .audit_client import AuditClient
 from .config import ForwardEngineSettings
-from .egress import send_cstore, send_dicomweb, send_rest
+from .egress import send_cstore, send_dicomweb
 
 logger = logging.getLogger(__name__)
 
@@ -414,8 +414,6 @@ def _process_forward_job(
         protocol = dest["protocol"]
         if protocol == "dicomweb":
             send_dicomweb(files, dest["endpoint_url"], dest["credentials"])
-        elif protocol == "rest":
-            send_rest(files, dest["endpoint_url"], dest["credentials"])
         elif protocol == "cstore":
             send_cstore(files, dest["ae_title"], dest["host"], dest["port"])
         else:
