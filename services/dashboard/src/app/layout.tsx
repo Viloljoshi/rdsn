@@ -3,8 +3,8 @@ import { AuthProvider } from '@/contexts/auth-context';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'RadiantShield — Dashboard',
-  description: 'DICOM PHI/PII Anonymisation & Restoration Platform',
+  title: 'RadiantShield — DICOM Security Platform',
+  description: 'Enterprise-grade DICOM PHI anonymisation, restoration, and audit platform. HIPAA & GDPR compliant.',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
