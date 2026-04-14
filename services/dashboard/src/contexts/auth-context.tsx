@@ -15,7 +15,9 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 function _decodeRole(token: string): string | null {
   try {
-    const payload = JSON.parse(atob(token.split('.')[1]));
+    // JWTs use base64url (RFC 4648 §5): replace - with + and _ with / before atob()
+    const b64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    const payload = JSON.parse(atob(b64));
     return typeof payload.role === 'string' ? payload.role : null;
   } catch {
     return null;

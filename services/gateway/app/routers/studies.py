@@ -621,9 +621,38 @@ async def download_restored(
     )
 
 
+async def _record_unblock_audit(
+    org_id: str,
+    alias_id: str,
+    actor: str | None,
+) -> None:
+    """Background task: record a study.unblocked audit event."""
+    try:
+        audit_url = _gateway_settings().audit_log_url
+        async with httpx.AsyncClient(base_url=audit_url, timeout=5.0) as client:
+            await client.post(
+                "/internal/events",
+                json={
+                    "event_type": "study.unblocked",
+                    "org_id": org_id,
+                    "alias_id": alias_id,
+                    "actor": actor,
+                    "outcome": "success",
+                    "metadata": {},
+                },
+            )
+    except Exception:
+        logger.warning(
+            "Failed to record study.unblocked audit event: org=%s alias_id=%s",
+            org_id,
+            alias_id,
+        )
+
+
 @router.patch("/{alias_id}/unblock")
 async def unblock_study(
     alias_id: str,
+    background_tasks: BackgroundTasks,
     user: dict = Depends(require_admin),
     pool: asyncpg.Pool = Depends(db.get_pool),
     rdb: redis.Redis = Depends(redis_client.get_client),
@@ -704,11 +733,12 @@ async def unblock_study(
                 await conn.execute(
                     """
                     UPDATE studies SET status = $1, updated_at = now()
-                    WHERE org_id = $2 AND alias_id = $3::uuid
+                    WHERE org_id = $2 AND alias_id = $3::uuid AND status = $4
                     """,
                     StudyStatus.blocked,
                     org_id,
                     alias_id,
+                    StudyStatus.received,
                 )
         except Exception:
             logger.exception(
@@ -723,26 +753,13 @@ async def unblock_study(
 
     logger.info("Unblocked study and re-enqueued in ANON_JOBS: org=%s alias_id=%s", org_id, alias_id)
 
-    # Fire-and-forget audit event — must never delay or roll back the 200 OK.
-    try:
-        audit_url = _gateway_settings().audit_log_url
-        import httpx as _httpx
-        async with _httpx.AsyncClient(base_url=audit_url, timeout=5.0) as client:
-            await client.post(
-                "/internal/events",
-                json={
-                    "event_type": "study.unblocked",
-                    "org_id": org_id,
-                    "alias_id": alias_id,
-                    "actor": user.get("sub"),
-                    "outcome": "success",
-                    "metadata": {},
-                },
-            )
-    except Exception:
-        logger.warning(
-            "Failed to record study.unblocked audit event: org=%s alias_id=%s", org_id, alias_id
-        )
+    # Fire-and-forget audit event via BackgroundTask — never delays the 200 OK.
+    background_tasks.add_task(
+        _record_unblock_audit,
+        org_id,
+        alias_id,
+        user.get("sub"),
+    )
 
     return JSONResponse(
         status_code=200,

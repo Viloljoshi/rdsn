@@ -12,6 +12,8 @@ class ResultEngineSettings(BaseAppSettings):
     minio_access_key: str
     minio_secret_key: str
     minio_secure: bool = False
+    minio_bucket_anonymised: str = "anonymised"
+    minio_bucket_processed: str = "processed"
     redis_url: str
     database_url: str
     blmove_timeout: int = 0

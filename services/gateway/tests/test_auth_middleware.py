@@ -160,8 +160,10 @@ async def test_401_detail_is_not_jwt_library_internals(app):
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         resp = await client.get("/studies", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 401
-    detail = resp.json().get("detail", "")
+    body = resp.json()
+    # Response uses canonical error envelope: {"error": {"code": ..., "message": ...}}
+    message = body.get("error", {}).get("message", "")
     # Must not leak PyJWT internals like "Signature verification failed" or token segments
-    assert "signature" not in detail.lower()
-    assert "segment" not in detail.lower()
-    assert detail == "Invalid or expired token"
+    assert "signature" not in message.lower()
+    assert "segment" not in message.lower()
+    assert message == "Invalid or expired token"

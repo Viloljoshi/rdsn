@@ -107,7 +107,7 @@ _VR_DUMMY_VALUES: dict[str, Any] = {
 # Additional entries cover common third-party anonymisers and edge cases.
 
 _KNOWN_DUMMY_STRINGS: frozenset[str] = frozenset(
-    {str(v).lower() for v in _VR_DUMMY_VALUES.values() if isinstance(v, str)}
+    {str(v).lower() for v in _VR_DUMMY_VALUES.values()}
     | {
         "",
         "^",

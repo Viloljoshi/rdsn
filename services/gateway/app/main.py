@@ -12,8 +12,10 @@ context manager so it fires per-worker after fork.
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from shared.logging import configure_logging
 from shared.metrics import make_instrumentator
@@ -73,6 +75,24 @@ def create_app() -> FastAPI:
         redoc_url=None if settings.env == "production" else "/redoc",
         openapi_url="/openapi.json",
     )
+
+    # Normalise auth and validation error responses to the canonical error envelope.
+    @app.exception_handler(HTTPException)
+    async def _http_exception_handler(request: Request, exc: HTTPException) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"error": {"code": "http_error", "message": exc.detail}},
+            headers=getattr(exc, "headers", None) or {},
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation_exception_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+        first = exc.errors()[0] if exc.errors() else {}
+        msg = first.get("msg", "Validation error")
+        return JSONResponse(
+            status_code=422,
+            content={"error": {"code": "validation_error", "message": msg}},
+        )
 
     # instrument() registers metrics collectors; expose() adds the /metrics route.
     # Both called eagerly in create_app() for testability — ASGITransport in tests
