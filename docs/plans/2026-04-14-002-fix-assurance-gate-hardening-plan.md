@@ -1,7 +1,7 @@
 ---
 title: "fix: Assurance Gate Hardening — sequence walking, dummy values, unblock path, runbook"
 type: fix
-status: active
+status: completed
 date: 2026-04-14
 origin: docs/brainstorms/2026-04-14-003-assurance-gate-hardening-requirements.md
 deepened: 2026-04-14
