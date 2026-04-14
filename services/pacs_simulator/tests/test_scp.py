@@ -1,11 +1,7 @@
 """Tests for app.scp — inbound C-STORE SCP result receiver."""
 
-import sys
-import os
-from datetime import timezone
-from unittest.mock import MagicMock, patch, call
+from unittest.mock import MagicMock, patch
 
-import pytest
 
 
 # ---------------------------------------------------------------------------
