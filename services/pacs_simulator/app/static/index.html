@@ -141,9 +141,10 @@
       display: flex; align-items: center; justify-content: center; flex-shrink: 0;
     }
     .panel-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-    .panel-icon.upload  { background: rgba(99,102,241,0.08); color: var(--indigo); border: 1px solid rgba(99,102,241,0.12); }
-    .panel-icon.queue   { background: rgba(139,92,246,0.08); color: var(--violet); border: 1px solid rgba(139,92,246,0.12); }
-    .panel-icon.studies { background: rgba(6,182,212,0.08); color: var(--cyan); border: 1px solid rgba(6,182,212,0.12); }
+    .panel-icon.upload   { background: rgba(99,102,241,0.08); color: var(--indigo); border: 1px solid rgba(99,102,241,0.12); }
+    .panel-icon.queue    { background: rgba(139,92,246,0.08); color: var(--violet); border: 1px solid rgba(139,92,246,0.12); }
+    .panel-icon.studies  { background: rgba(6,182,212,0.08); color: var(--cyan); border: 1px solid rgba(6,182,212,0.12); }
+    .panel-icon.results  { background: rgba(16,185,129,0.08); color: #10b981; border: 1px solid rgba(16,185,129,0.12); }
 
     .panel-title { font-size: 14px; font-weight: 700; color: var(--text-primary); letter-spacing: -0.01em; }
     .panel-subtitle { font-size: 11px; color: var(--text-muted); margin-top: 1px; }
@@ -207,6 +208,27 @@
       font-size: 12px; color: var(--text-secondary); font-weight: 500;
     }
     .queue-empty { color: var(--text-muted); font-size: 12px; text-align: center; padding: 24px 0; }
+
+    /* ── Received Results ───────────────────────────────────────────────── */
+    .results-list { display: flex; flex-direction: column; gap: 6px; }
+    .result-item {
+      display: flex; align-items: flex-start; gap: 10px;
+      background: rgba(16,185,129,0.04); border: 1px solid rgba(16,185,129,0.12);
+      border-radius: var(--radius-xs); padding: 10px 14px;
+      transition: all 0.2s;
+    }
+    .result-item:hover { background: rgba(16,185,129,0.07); border-color: rgba(16,185,129,0.2); }
+    .result-item .result-filename {
+      flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      font-size: 12px; color: var(--text-secondary); font-weight: 500;
+    }
+    .result-item .result-meta {
+      font-size: 11px; color: var(--text-muted); white-space: nowrap; flex-shrink: 0;
+    }
+    .result-item .result-type {
+      font-size: 11px; color: #10b981; font-weight: 600;
+    }
+    .results-empty { color: var(--text-muted); font-size: 12px; text-align: center; padding: 24px 0; }
 
     /* ── Studies panel ─────────────────────────────────────────────────── */
     .stats-row {
@@ -454,6 +476,21 @@
       </div>
       <div class="queue-list" id="queue-list">
         <div class="queue-empty">No files queued yet.</div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-header">
+        <div class="panel-icon results">
+          <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
+        </div>
+        <div>
+          <div class="panel-title">Received Results</div>
+          <div class="panel-subtitle">AI reports delivered back to PACS</div>
+        </div>
+      </div>
+      <div class="results-list" id="results-list">
+        <div class="results-empty">No results received yet.</div>
       </div>
     </div>
   </div>
@@ -760,7 +797,43 @@ function handleQueueUpdateEvent(evt) {
 const evtSource = new EventSource('/api/events');
 evtSource.addEventListener('study_status', e => handleStudyStatusEvent(JSON.parse(e.data)));
 evtSource.addEventListener('queue_update', e => handleQueueUpdateEvent(JSON.parse(e.data)));
+evtSource.addEventListener('result_received', e => handleResultReceivedEvent(JSON.parse(e.data)));
 evtSource.onerror = () => console.warn('SSE connection error \u2014 reconnecting...');
+
+function renderResultsList(results) {
+  const el = document.getElementById('results-list');
+  if (!results || results.length === 0) {
+    el.innerHTML = '<div class="results-empty">No results received yet.</div>';
+    return;
+  }
+  el.innerHTML = results.map(r => {
+    const ts = r.timestamp ? new Date(r.timestamp).toLocaleTimeString() : '';
+    return `<div class="result-item fade-in">
+      <div>
+        <div class="result-filename">${escHtml(r.filename || '')}</div>
+        <div class="result-type">${escHtml(r.sop_class_desc || '')}</div>
+      </div>
+      <div class="result-meta">${escHtml(ts)}</div>
+    </div>`;
+  }).join('');
+}
+
+function handleResultReceivedEvent(data) {
+  const el = document.getElementById('results-list');
+  const empty = el.querySelector('.results-empty');
+  if (empty) empty.remove();
+  const ts = data.timestamp ? new Date(data.timestamp).toLocaleTimeString() : '';
+  const item = document.createElement('div');
+  item.className = 'result-item fade-in';
+  item.innerHTML = `<div>
+    <div class="result-filename">${escHtml(data.filename || '')}</div>
+    <div class="result-type">${escHtml(data.sop_class_desc || '')}</div>
+  </div>
+  <div class="result-meta">${escHtml(ts)}</div>`;
+  el.prepend(item);
+}
+
+try { const r = await fetch('/api/results'); if (r.ok) renderResultsList(await r.json()); } catch (_) {}
 
 function escHtml(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 </script>
