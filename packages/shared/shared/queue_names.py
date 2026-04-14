@@ -21,3 +21,7 @@ REIDENTIFY_JOBS = "reidentify_jobs"
 REIDENTIFY_JOBS_PROCESSING = "reidentify_jobs_processing"
 
 STUDY_STATUS_CHANGED = "study_status_changed"
+
+# AI result ingest pipeline queues
+RESULT_INGEST_JOBS = "result_ingest_jobs"
+RESULT_INGEST_JOBS_PROCESSING = "result_ingest_jobs_processing"

@@ -1,11 +1,14 @@
 """Result Engine entry point.
 
-Standalone blocking worker. Consumes reidentify_jobs from Valkey via BLMOVE,
-re-injects original PHI into the AI vendor result, writes the output to MinIO,
-and updates study status to 'ai_completed'.
+Standalone blocking worker. Runs two consumer loops in parallel threads:
 
-Job payload (enqueued by gateway POST /results/{alias_id}):
+  1. REIDENTIFY_JOBS — re-injects original PHI into AI vendor results (gateway upload path).
+  2. RESULT_INGEST_JOBS — re-identifies AI result SOPs and optionally C-STOREs to hospital PACS.
+
+Job payload for REIDENTIFY_JOBS (enqueued by gateway POST /results/{alias_id}):
     {"org_id": ..., "alias_id": ..., "result_key": ..., "is_dicom": bool}
+
+Job payload for RESULT_INGEST_JOBS (see result_ingest module docstring).
 
 Usage (Docker CMD):
     python -m result_engine.main
@@ -15,6 +18,7 @@ import contextlib
 import io
 import json
 import logging
+import threading
 
 import psycopg2
 import redis
@@ -23,13 +27,19 @@ from prometheus_client import start_http_server
 
 from shared.event_publisher import publish_study_status
 from shared.logging import configure_logging
-from shared.queue_names import REIDENTIFY_JOBS, REIDENTIFY_JOBS_PROCESSING
+from shared.queue_names import (
+    REIDENTIFY_JOBS,
+    REIDENTIFY_JOBS_PROCESSING,
+    RESULT_INGEST_JOBS,
+    RESULT_INGEST_JOBS_PROCESSING,
+)
 from shared.study_status import StudyStatus
 
 from .audit_client import AuditClient
 from .config import ResultEngineSettings
 from .ledger_client import LedgerClient
 from .reidentify import reidentify_dicom
+from .result_ingest import process_result_ingest_job
 
 logger = logging.getLogger(__name__)
 
@@ -276,6 +286,78 @@ def run_loop(
             )
 
 
+def _recover_result_ingest_orphans(redis_client, db_factory) -> None:
+    """Re-queue any jobs stuck in result_ingest_jobs_processing from a prior crash."""
+    processing = redis_client.lrange(RESULT_INGEST_JOBS_PROCESSING, 0, -1)
+    if not processing:
+        return
+
+    logger.info(
+        "Result ingest orphan recovery: found %d entries in %s",
+        len(processing), RESULT_INGEST_JOBS_PROCESSING,
+    )
+
+    for raw_job in processing:
+        try:
+            job = json.loads(raw_job)
+            alias_id = job.get("alias_id", "<unknown>")
+            logger.info("Orphan result_ingest_job: alias_id=%s — re-queuing", alias_id)
+            redis_client.lpush(RESULT_INGEST_JOBS, raw_job)
+            redis_client.lrem(RESULT_INGEST_JOBS_PROCESSING, 1, raw_job)
+        except Exception:
+            logger.exception("Result ingest orphan recovery failed for raw_job=%r", raw_job)
+
+
+def run_result_ingest_loop(
+    settings: ResultEngineSettings,
+    minio_client,
+    redis_client,
+    db_factory,
+    ledger_client: LedgerClient,
+    audit_client: AuditClient,
+) -> None:
+    """Blocking loop that consumes RESULT_INGEST_JOBS via BLMOVE."""
+    _recover_result_ingest_orphans(redis_client, db_factory)
+    logger.info("Result Ingest loop ready — waiting for jobs on %s", RESULT_INGEST_JOBS)
+
+    while True:
+        raw_job = redis_client.blmove(
+            RESULT_INGEST_JOBS,
+            RESULT_INGEST_JOBS_PROCESSING,
+            timeout=settings.blmove_timeout,
+            src="LEFT",
+            dest="RIGHT",
+        )
+        if raw_job is None:
+            continue
+
+        try:
+            job = json.loads(raw_job)
+            process_result_ingest_job(
+                job,
+                db_factory=db_factory,
+                minio_client=minio_client,
+                redis_client=redis_client,
+                settings=settings,
+                ledger_client=ledger_client,
+                audit_client=audit_client,
+            )
+        except Exception:
+            logger.exception(
+                "Result ingest job failed — job remains in %s. raw_job=%r",
+                RESULT_INGEST_JOBS_PROCESSING,
+                raw_job,
+            )
+        else:
+            # Remove successfully processed job from the processing queue.
+            removed = redis_client.lrem(RESULT_INGEST_JOBS_PROCESSING, 1, raw_job)
+            if removed == 0:
+                logger.warning(
+                    "LREM found 0 matches in %s — may have been double-removed",
+                    RESULT_INGEST_JOBS_PROCESSING,
+                )
+
+
 def main() -> None:
     settings = ResultEngineSettings()
     configure_logging(level=settings.log_level, service_name=settings.service_name)
@@ -300,6 +382,17 @@ def main() -> None:
     audit_client = AuditClient(base_url=settings.audit_log_url)
 
     try:
+        # Run the result ingest loop in a daemon thread alongside the main reidentify loop.
+        ingest_thread = threading.Thread(
+            target=run_result_ingest_loop,
+            args=(settings, minio, rdb, db_factory, ledger_client, audit_client),
+            name="result-ingest-worker",
+            daemon=True,
+        )
+        ingest_thread.start()
+        logger.info("Result ingest worker thread started")
+
+        # Main thread runs the existing reidentify loop.
         run_loop(settings, minio, rdb, db_factory, ledger_client, audit_client)
     finally:
         ledger_client.close()

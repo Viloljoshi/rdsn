@@ -12,9 +12,15 @@ interface Destination {
   id: number;
   name: string;
   protocol: string;
-  endpoint_url: string;
+  endpoint_url: string | null;
+  ae_title: string | null;
+  host: string | null;
+  port: number | null;
   auth_type: string | null;
-  is_active: boolean;
+  enabled: boolean;
+  return_method: string | null;
+  expected_result_format: string | null;
+  result_timeout_hours: number | null;
   created_at: string;
 }
 
@@ -25,7 +31,7 @@ interface DestinationsResponse {
 const PROTOCOL_LABELS: Record<string, string> = {
   dicomweb: 'DICOMweb',
   rest: 'REST',
-  c_store: 'C-STORE',
+  cstore: 'C-STORE',
 };
 
 export default function DestinationsPage() {
@@ -66,6 +72,12 @@ export default function DestinationsPage() {
     });
     if (!res.ok) {
       const j = await res.json().catch(() => ({}));
+      if (res.status === 422 && j?.detail) {
+        const msg = Array.isArray(j.detail)
+          ? j.detail.map((d: { msg?: string }) => d.msg).join('; ')
+          : String(j.detail);
+        throw new Error(msg);
+      }
       throw new Error(j?.error?.message ?? `HTTP ${res.status}`);
     }
     await mutate();
@@ -82,6 +94,12 @@ export default function DestinationsPage() {
     });
     if (!res.ok) {
       const j = await res.json().catch(() => ({}));
+      if (res.status === 422 && j?.detail) {
+        const msg = Array.isArray(j.detail)
+          ? j.detail.map((d: { msg?: string }) => d.msg).join('; ')
+          : String(j.detail);
+        throw new Error(msg);
+      }
       throw new Error(j?.error?.message ?? `HTTP ${res.status}`);
     }
     await mutate();
@@ -106,6 +124,16 @@ export default function DestinationsPage() {
     } finally {
       setDeleting(false);
     }
+  }
+
+  function endpointDisplay(dest: Destination): string {
+    if (dest.protocol === 'cstore') {
+      const ae = dest.ae_title ?? '?';
+      const h = dest.host ?? '?';
+      const p = dest.port ?? '?';
+      return `AE: ${ae} @ ${h}:${p}`;
+    }
+    return dest.endpoint_url ?? '—';
   }
 
   return (
@@ -154,8 +182,15 @@ export default function DestinationsPage() {
               name: editing.name,
               protocol: editing.protocol as DestinationPayload['protocol'],
               endpoint_url: editing.endpoint_url,
+              ae_title: editing.ae_title,
+              host: editing.host,
+              port: editing.port,
               auth_type: editing.auth_type as DestinationPayload['auth_type'],
-              is_active: editing.is_active,
+              enabled: editing.enabled,
+              return_method: (editing.return_method as DestinationPayload['return_method']) ?? 'none',
+              expected_result_format: (editing.expected_result_format as DestinationPayload['expected_result_format']) ?? 'auto',
+              result_timeout_hours: editing.result_timeout_hours ?? 24,
+              tls_required: true,
             } : undefined}
             onSubmit={editing ? handleEdit : handleCreate}
             onCancel={() => { setShowCreate(false); setEditing(null); }}
@@ -204,15 +239,15 @@ export default function DestinationsPage() {
                     </span>
                   </td>
                   <td className="px-5 py-4 max-w-[240px]">
-                    <span className="block truncate text-[12px] font-mono text-slate-400" title={dest.endpoint_url}>
-                      {dest.endpoint_url}
+                    <span className="block truncate text-[12px] font-mono text-slate-400" title={endpointDisplay(dest)}>
+                      {endpointDisplay(dest)}
                     </span>
                   </td>
                   <td className="px-5 py-4 text-[12px] text-slate-400 capitalize">
-                    {(dest.auth_type ?? 'none').replace('_', ' ')}
+                    {dest.protocol === 'cstore' ? '—' : (dest.auth_type ?? 'none').replace('_', ' ')}
                   </td>
                   <td className="px-5 py-4">
-                    {dest.is_active ? (
+                    {dest.enabled ? (
                       <span className="flex items-center gap-1.5 text-[12px] text-emerald-400">
                         <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                         Active

@@ -86,9 +86,29 @@ def _row_to_rule(row: dict) -> dict:
         "enabled": row["enabled"],
         "assurance_enabled": row["assurance_enabled"],
         "assurance_alert_webhook": row["assurance_alert_webhook"],
+        "result_return_enabled": row["result_return_enabled"],
+        "result_return_ae_override": row["result_return_ae_override"],
         "created_at": row["created_at"].isoformat() if row.get("created_at") else None,
         "updated_at": row["updated_at"].isoformat() if row.get("updated_at") else None,
     }
+
+
+def _validate_result_ae_override(override: dict | None) -> str | None:
+    """Return an error message if result_return_ae_override is invalid, else None."""
+    if override is None:
+        return None
+    ae_title = override.get("ae_title", "")
+    if not ae_title or not (1 <= len(ae_title) <= 16) or " " in ae_title:
+        return "result_return_ae_override.ae_title must be 1–16 characters with no spaces"
+    host = override.get("host", "")
+    if not host:
+        return "result_return_ae_override.host is required"
+    if _is_ssrf_host(host):
+        return "result_return_ae_override.host must not target a private, loopback, or internal address"
+    port = override.get("port")
+    if port is None or not isinstance(port, int) or not (1 <= port <= 65535):
+        return "result_return_ae_override.port must be an integer between 1 and 65535"
+    return None
 
 
 def _validate_conditions(conditions: list) -> str | None:
@@ -120,6 +140,8 @@ class RuleCreate(BaseModel):
     enabled: bool = True
     assurance_enabled: bool = False
     assurance_alert_webhook: str | None = None
+    result_return_enabled: bool = True
+    result_return_ae_override: dict | None = None
 
 
 class RulePatch(BaseModel):
@@ -131,6 +153,8 @@ class RulePatch(BaseModel):
     enabled: bool | None = None
     assurance_enabled: bool | None = None
     assurance_alert_webhook: str | None = None
+    result_return_enabled: bool | None = None
+    result_return_ae_override: dict | None = None
 
 
 class PrioritySwapBody(BaseModel):
@@ -153,6 +177,7 @@ async def list_routing_rules(
             """
             SELECT id, org_id, name, priority, destination_id, profile_id,
                    conditions, enabled, assurance_enabled, assurance_alert_webhook,
+                   result_return_enabled, result_return_ae_override,
                    created_at, updated_at
             FROM routing_rules
             WHERE org_id = $1
@@ -185,6 +210,10 @@ async def create_routing_rule(
     if webhook_err:
         return JSONResponse(status_code=422, content=_err("invalid_webhook_url", webhook_err))
 
+    ae_override_err = _validate_result_ae_override(body.result_return_ae_override)
+    if ae_override_err:
+        return JSONResponse(status_code=422, content=_err("invalid_result_ae_override", ae_override_err))
+
     # Verify destination belongs to the same org
     async with pool.acquire() as conn:
         dest_row = await conn.fetchrow(
@@ -216,16 +245,20 @@ async def create_routing_rule(
                 """
                 INSERT INTO routing_rules (
                     org_id, name, priority, destination_id, profile_id, conditions, enabled,
-                    assurance_enabled, assurance_alert_webhook
+                    assurance_enabled, assurance_alert_webhook,
+                    result_return_enabled, result_return_ae_override
                 )
-                VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9)
+                VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11::jsonb)
                 RETURNING id, org_id, name, priority, destination_id, profile_id,
                           conditions, enabled, assurance_enabled, assurance_alert_webhook,
+                          result_return_enabled, result_return_ae_override,
                           created_at, updated_at
                 """,
                 org_id, body.name, body.priority, body.destination_id,
                 body.profile_id, json.dumps(body.conditions), body.enabled,
                 body.assurance_enabled, body.assurance_alert_webhook,
+                body.result_return_enabled,
+                json.dumps(body.result_return_ae_override) if body.result_return_ae_override else None,
             )
     except asyncpg.UniqueViolationError:
         return JSONResponse(
@@ -251,6 +284,7 @@ async def get_routing_rule(
             """
             SELECT id, org_id, name, priority, destination_id, profile_id,
                    conditions, enabled, assurance_enabled, assurance_alert_webhook,
+                   result_return_enabled, result_return_ae_override,
                    created_at, updated_at
             FROM routing_rules
             WHERE id = $1 AND org_id = $2
@@ -283,6 +317,11 @@ async def update_routing_rule(
         webhook_err = _validate_webhook_url(body.assurance_alert_webhook)
         if webhook_err:
             return JSONResponse(status_code=422, content=_err("invalid_webhook_url", webhook_err))
+
+    if "result_return_ae_override" in body.model_fields_set and body.result_return_ae_override is not None:
+        ae_override_err = _validate_result_ae_override(body.result_return_ae_override)
+        if ae_override_err:
+            return JSONResponse(status_code=422, content=_err("invalid_result_ae_override", ae_override_err))
 
     async with pool.acquire() as conn:
         existing = await conn.fetchrow(
@@ -343,6 +382,14 @@ async def update_routing_rule(
         _add("assurance_enabled", body.assurance_enabled)
     if body.assurance_alert_webhook is not None:
         _add("assurance_alert_webhook", body.assurance_alert_webhook)
+    if body.result_return_enabled is not None:
+        _add("result_return_enabled", body.result_return_enabled)
+    if "result_return_ae_override" in body.model_fields_set:
+        _add(
+            "result_return_ae_override",
+            json.dumps(body.result_return_ae_override) if body.result_return_ae_override else None,
+            "::jsonb",
+        )
 
     if not updates:
         async with pool.acquire() as conn:
@@ -350,6 +397,7 @@ async def update_routing_rule(
                 """
                 SELECT id, org_id, name, priority, destination_id, profile_id,
                        conditions, enabled, assurance_enabled, assurance_alert_webhook,
+                       result_return_enabled, result_return_ae_override,
                        created_at, updated_at
                 FROM routing_rules WHERE id = $1 AND org_id = $2
                 """,
@@ -371,6 +419,7 @@ async def update_routing_rule(
                 WHERE id = ${id_param} AND org_id = ${org_param}
                 RETURNING id, org_id, name, priority, destination_id, profile_id,
                           conditions, enabled, assurance_enabled, assurance_alert_webhook,
+                          result_return_enabled, result_return_ae_override,
                           created_at, updated_at
                 """,
                 *params,

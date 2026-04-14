@@ -21,6 +21,8 @@ interface RoutingRule {
   enabled: boolean;
   assurance_enabled: boolean;
   assurance_alert_webhook: string | null;
+  result_return_enabled: boolean;
+  result_return_ae_override: { ae_title: string; host: string; port: number } | null;
   created_at: string;
 }
 
@@ -199,6 +201,8 @@ export default function RoutingRulesPage() {
               enabled: editing.enabled,
               assurance_enabled: editing.assurance_enabled,
               assurance_alert_webhook: editing.assurance_alert_webhook,
+              result_return_enabled: editing.result_return_enabled,
+              result_return_ae_override: editing.result_return_ae_override,
             } : undefined}
             destinations={destinations}
             profiles={profiles}
@@ -264,12 +268,18 @@ export default function RoutingRulesPage() {
                     </div>
                   </td>
                   <td className="px-5 py-4">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="text-[13px] font-medium text-white">{rule.name}</span>
                       {rule.assurance_enabled && (
                         <span title="PHI Assurance Gate enabled" className="flex-shrink-0">
                           <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
                         </span>
+                      )}
+                      {rule.result_return_enabled && (
+                        <span className="rounded-md bg-emerald-500/10 border border-emerald-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-400">→ PACS</span>
+                      )}
+                      {!rule.result_return_enabled && (
+                        <span className="rounded-md bg-slate-800 border border-white/[0.06] px-1.5 py-0.5 text-[10px] font-semibold text-slate-500">results off</span>
                       )}
                     </div>
                   </td>

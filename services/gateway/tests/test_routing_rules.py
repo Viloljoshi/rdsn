@@ -61,6 +61,8 @@ def _make_rule_row(
     enabled: bool = True,
     assurance_enabled: bool = False,
     assurance_alert_webhook: str | None = None,
+    result_return_enabled: bool = True,
+    result_return_ae_override: dict | None = None,
 ) -> dict:
     return {
         "id": rule_id,
@@ -73,6 +75,8 @@ def _make_rule_row(
         "enabled": enabled,
         "assurance_enabled": assurance_enabled,
         "assurance_alert_webhook": assurance_alert_webhook,
+        "result_return_enabled": result_return_enabled,
+        "result_return_ae_override": result_return_ae_override,
         "created_at": _NOW,
         "updated_at": _NOW,
     }
@@ -485,4 +489,224 @@ async def test_create_rule_rejects_private_ip_webhook(app):
 
     assert resp.status_code == 422
     assert resp.json()["error"]["code"] == "invalid_webhook_url"
+    app.dependency_overrides.clear()
+
+
+# ── Tests: result return fields ───────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_create_rule_with_result_return_disabled(app):
+    """POST with result_return_enabled=False persists and returns False."""
+    dest_row = {"id": 1}
+    rule_row = _make_rule_row(result_return_enabled=False)
+
+    pool, conn = _make_pool()
+
+    async def mock_fetchrow(query, *args, **kwargs):
+        if "ai_destinations" in query:
+            return dest_row
+        return rule_row
+
+    conn.fetchrow.side_effect = mock_fetchrow
+
+    from app import db
+    app.dependency_overrides[db.get_pool] = lambda: pool
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        resp = await ac.post(
+            "/routing-rules",
+            json={
+                "name": "CT Chest Rule",
+                "priority": 10,
+                "destination_id": 1,
+                "conditions": [],
+                "result_return_enabled": False,
+            },
+            headers={"Authorization": f"Bearer {_make_token()}"},
+        )
+
+    assert resp.status_code == 201
+    body = resp.json()
+    assert body["result_return_enabled"] is False
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_create_rule_with_valid_result_ae_override(app):
+    """POST with valid result_return_ae_override persists and is returned."""
+    dest_row = {"id": 1}
+    override = {"ae_title": "MYPACS", "host": "pacs.example.com", "port": 11112}
+    rule_row = _make_rule_row(result_return_ae_override={"ae_title": "MYPACS", "host": "pacs.example.com", "port": 11112})
+
+    pool, conn = _make_pool()
+
+    async def mock_fetchrow(query, *args, **kwargs):
+        if "ai_destinations" in query:
+            return dest_row
+        return rule_row
+
+    conn.fetchrow.side_effect = mock_fetchrow
+
+    from app import db
+    app.dependency_overrides[db.get_pool] = lambda: pool
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        resp = await ac.post(
+            "/routing-rules",
+            json={
+                "name": "CT Chest Rule",
+                "priority": 10,
+                "destination_id": 1,
+                "conditions": [],
+                "result_return_ae_override": override,
+            },
+            headers={"Authorization": f"Bearer {_make_token()}"},
+        )
+
+    assert resp.status_code == 201
+    body = resp.json()
+    assert body["result_return_ae_override"] == override
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_patch_rule_toggles_result_return_enabled(app):
+    """PATCH with result_return_enabled=False toggles that field."""
+    existing_row = {"id": 1}
+    updated_row = _make_rule_row(result_return_enabled=False)
+
+    pool, conn = _make_pool()
+
+    async def mock_fetchrow(query, *args, **kwargs):
+        if "SELECT id FROM routing_rules" in query:
+            return existing_row
+        return updated_row
+
+    conn.fetchrow.side_effect = mock_fetchrow
+
+    from app import db
+    app.dependency_overrides[db.get_pool] = lambda: pool
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        resp = await ac.patch(
+            "/routing-rules/1",
+            json={"result_return_enabled": False},
+            headers={"Authorization": f"Bearer {_make_token()}"},
+        )
+
+    assert resp.status_code == 200
+    assert resp.json()["result_return_enabled"] is False
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_create_rule_rejects_private_ip_result_ae_override(app):
+    """POST with result_return_ae_override using private IP host is rejected with 422."""
+    pool, _ = _make_pool()
+
+    from app import db
+    app.dependency_overrides[db.get_pool] = lambda: pool
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        resp = await ac.post(
+            "/routing-rules",
+            json={
+                "name": "Bad Host Rule",
+                "priority": 10,
+                "destination_id": 1,
+                "conditions": [],
+                "result_return_ae_override": {"ae_title": "MYPACS", "host": "10.0.0.1", "port": 11112},
+            },
+            headers={"Authorization": f"Bearer {_make_token()}"},
+        )
+
+    assert resp.status_code == 422
+    assert resp.json()["error"]["code"] == "invalid_result_ae_override"
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_create_rule_rejects_long_ae_title_in_result_override(app):
+    """POST with AE title >16 chars in result_return_ae_override is rejected with 422."""
+    pool, _ = _make_pool()
+
+    from app import db
+    app.dependency_overrides[db.get_pool] = lambda: pool
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        resp = await ac.post(
+            "/routing-rules",
+            json={
+                "name": "Long AE Title Rule",
+                "priority": 10,
+                "destination_id": 1,
+                "conditions": [],
+                "result_return_ae_override": {
+                    "ae_title": "TOOLONGAETITLETHATEXCEEDS16",
+                    "host": "pacs.example.com",
+                    "port": 11112,
+                },
+            },
+            headers={"Authorization": f"Bearer {_make_token()}"},
+        )
+
+    assert resp.status_code == 422
+    assert resp.json()["error"]["code"] == "invalid_result_ae_override"
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_create_rule_rejects_invalid_port_in_result_override(app):
+    """POST with port=0 in result_return_ae_override is rejected with 422."""
+    pool, _ = _make_pool()
+
+    from app import db
+    app.dependency_overrides[db.get_pool] = lambda: pool
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        resp = await ac.post(
+            "/routing-rules",
+            json={
+                "name": "Bad Port Rule",
+                "priority": 10,
+                "destination_id": 1,
+                "conditions": [],
+                "result_return_ae_override": {"ae_title": "MYPACS", "host": "pacs.example.com", "port": 0},
+            },
+            headers={"Authorization": f"Bearer {_make_token()}"},
+        )
+
+    assert resp.status_code == 422
+    assert resp.json()["error"]["code"] == "invalid_result_ae_override"
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_patch_rule_clears_result_ae_override(app):
+    """PATCH with result_return_ae_override=null clears it."""
+    existing_row = {"id": 1}
+    updated_row = _make_rule_row(result_return_ae_override=None)
+
+    pool, conn = _make_pool()
+
+    async def mock_fetchrow(query, *args, **kwargs):
+        if "SELECT id FROM routing_rules" in query:
+            return existing_row
+        return updated_row
+
+    conn.fetchrow.side_effect = mock_fetchrow
+
+    from app import db
+    app.dependency_overrides[db.get_pool] = lambda: pool
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        resp = await ac.patch(
+            "/routing-rules/1",
+            json={"result_return_ae_override": None},
+            headers={"Authorization": f"Bearer {_make_token()}"},
+        )
+
+    assert resp.status_code == 200
+    assert resp.json()["result_return_ae_override"] is None
     app.dependency_overrides.clear()

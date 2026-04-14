@@ -45,8 +45,8 @@ def test_new_ai_routing_values_are_strings():
     assert StudyStatus.forwarding_failed == "forwarding_failed"
 
 
-def test_all_fifteen_values_defined():
-    assert len(StudyStatus) == 15
+def test_all_nineteen_values_defined():
+    assert len(StudyStatus) == 19
 
 
 def test_ai_routing_values_construct_from_string():
@@ -84,13 +84,15 @@ def test_non_terminal_states():
         assert not status.is_terminal, f"{status} should not be terminal"
 
 
-def test_exactly_four_terminal_states():
+def test_exactly_six_terminal_states():
     terminal = [s for s in StudyStatus if s.is_terminal]
     assert set(terminal) == {
         StudyStatus.restored,
         StudyStatus.ai_completed,
         StudyStatus.blocked,
         StudyStatus.forwarding_failed,
+        StudyStatus.ai_result_delivered,
+        StudyStatus.ai_result_failed,
     }
 
 

@@ -123,7 +123,17 @@ async def list_events(
 
 # ── Incident investigation view ───────────────────────────────────────────────
 
-_INCIDENT_EVENT_TYPES = frozenset({"auth_failed", "forwarding_failed", "validation_failed"})
+_INCIDENT_EVENT_TYPES = frozenset({
+    "auth_failed",
+    "forwarding_failed",
+    "validation_failed",
+    "assurance_blocked",
+    "ai_result_received",
+    "result_unmatched",
+    "ai_result_reidentified",
+    "ai_result_delivered",
+    "ai_result_failed",
+})
 
 
 @router.get("/incidents")
@@ -132,7 +142,8 @@ async def list_incidents(
     event_types: list[str] = Query(
         default=None,
         description="Incident event types to include (default: all incident types). "
-        "Valid values: auth_failed, forwarding_failed, validation_failed",
+        "Valid values: auth_failed, forwarding_failed, validation_failed, assurance_blocked, "
+        "ai_result_received, result_unmatched, ai_result_reidentified, ai_result_delivered, ai_result_failed",
     ),
     from_ts: datetime | None = Query(
         default=None,
@@ -148,7 +159,9 @@ async def list_incidents(
 ) -> dict:
     """Return paginated incident events for an org for manual investigation.
 
-    Default event types: auth_failed, forwarding_failed, validation_failed.
+    Default event types: auth_failed, forwarding_failed, validation_failed,
+    assurance_blocked, ai_result_received, result_unmatched, ai_result_reidentified,
+    ai_result_delivered, ai_result_failed.
     Supports optional time-range filtering for DPDP/HIPAA incident response.
     """
     # Validate and filter requested event types

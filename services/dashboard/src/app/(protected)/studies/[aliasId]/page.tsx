@@ -7,7 +7,7 @@ import { useAuth } from '@/contexts/auth-context';
 import { fetcher, apiFetch } from '@/lib/api-client';
 import { StatusBadge } from '@/components/StatusBadge';
 import { PipelineProgress } from '@/components/PipelineProgress';
-import { ArrowLeft, Download, Loader2, Upload, Clock, Hash, Calendar, ShieldCheck, ShieldX } from 'lucide-react';
+import { ArrowLeft, Download, Loader2, Upload, Clock, Hash, Calendar, ShieldCheck, ShieldX, FlaskConical } from 'lucide-react';
 import Link from 'next/link';
 import { authToken } from '@/lib/auth-token';
 import { ForwardingStatus } from '@/components/ForwardingStatus';
@@ -107,6 +107,10 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
     URL.revokeObjectURL(url);
     mutate();
   }
+
+  const AI_RESULT_STATUSES = new Set([
+    'ai_result_received', 'ai_result_available', 'ai_result_delivered', 'ai_result_failed',
+  ]);
 
   const canDownload = study?.status === 'anonymised' || study?.status === 'delivered';
   const canRestore = study?.status === 'anonymised' || study?.status === 'delivered';
@@ -242,6 +246,59 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
                   </div>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* ── AI Results section (shown when study carries an AI result status) ── */}
+          {AI_RESULT_STATUSES.has(study.status) && (
+            <div className="rounded-2xl bg-slate-900/50 border border-white/[0.06] p-6 backdrop-blur-sm">
+              <div className="flex items-center gap-2 mb-4">
+                <FlaskConical className="h-3.5 w-3.5 text-slate-500" />
+                <h2 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">AI Results</h2>
+              </div>
+
+              {/* Result status badge */}
+              <div className="mb-4">
+                {study.status === 'ai_result_received' && (
+                  <div className="inline-flex items-center gap-2 rounded-full bg-amber-500/[0.12] border border-amber-500/30 px-3.5 py-1.5 text-[13px] font-semibold text-amber-300">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Received — pending re-identification
+                  </div>
+                )}
+                {study.status === 'ai_result_available' && (
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <div className="inline-flex items-center gap-2 rounded-full bg-blue-500/[0.12] border border-blue-500/30 px-3.5 py-1.5 text-[13px] font-semibold text-blue-300">
+                      <Download className="w-4 h-4" />
+                      Available — stored, pending PACS delivery
+                    </div>
+                    <button
+                      disabled
+                      title="Download coming soon"
+                      className="inline-flex items-center gap-2 rounded-xl bg-slate-800 disabled:text-slate-600 ring-1 ring-white/[0.06] font-semibold py-2 px-4 text-[13px] cursor-not-allowed"
+                    >
+                      <Download className="w-4 h-4" />
+                      Download Results
+                    </button>
+                  </div>
+                )}
+                {study.status === 'ai_result_delivered' && (
+                  <div className="inline-flex items-center gap-2 rounded-full bg-emerald-500/[0.12] border border-emerald-500/30 px-3.5 py-1.5 text-[13px] font-semibold text-emerald-300">
+                    <ShieldCheck className="w-4 h-4" />
+                    Delivered to PACS
+                  </div>
+                )}
+                {study.status === 'ai_result_failed' && (
+                  <div className="inline-flex items-center gap-2 rounded-full bg-rose-500/[0.12] border border-rose-500/30 px-3.5 py-1.5 text-[13px] font-semibold text-rose-300">
+                    <ShieldX className="w-4 h-4" />
+                    Delivery failed
+                  </div>
+                )}
+              </div>
+
+              {/* Informational note */}
+              <p className="text-[12px] text-slate-500 leading-relaxed">
+                Result files received from AI vendor. Re-identification and delivery handled by result engine.
+              </p>
             </div>
           )}
 

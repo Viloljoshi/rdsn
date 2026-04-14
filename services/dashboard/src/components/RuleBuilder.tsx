@@ -24,6 +24,8 @@ export interface RulePayload {
   enabled: boolean;
   assurance_enabled: boolean;
   assurance_alert_webhook?: string | null;
+  result_return_enabled: boolean;
+  result_return_ae_override: { ae_title: string; host: string; port: number } | null;
 }
 
 interface Destination {
@@ -73,6 +75,11 @@ export function RuleBuilder({
   const [enabled, setEnabled] = useState(initial?.enabled ?? true);
   const [assuranceEnabled, setAssuranceEnabled] = useState(initial?.assurance_enabled ?? false);
   const [assuranceWebhook, setAssuranceWebhook] = useState(initial?.assurance_alert_webhook ?? '');
+  const [resultReturnEnabled, setResultReturnEnabled] = useState(initial?.result_return_enabled ?? true);
+  const [showResultOverride, setShowResultOverride] = useState(false);
+  const [resultAeTitle, setResultAeTitle] = useState(initial?.result_return_ae_override?.ae_title ?? '');
+  const [resultHost, setResultHost] = useState(initial?.result_return_ae_override?.host ?? '');
+  const [resultPort, setResultPort] = useState(initial?.result_return_ae_override?.port ?? 11112);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -109,6 +116,10 @@ export function RuleBuilder({
         enabled,
         assurance_enabled: assuranceEnabled,
         assurance_alert_webhook: assuranceEnabled && assuranceWebhook.trim() ? assuranceWebhook.trim() : null,
+        result_return_enabled: resultReturnEnabled,
+        result_return_ae_override: resultReturnEnabled && resultAeTitle && resultHost
+          ? { ae_title: resultAeTitle, host: resultHost, port: resultPort }
+          : null,
       });
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to save rule');
@@ -300,6 +311,68 @@ export function RuleBuilder({
               data-testid="rule-assurance-webhook"
             />
           </div>
+        )}
+      </div>
+
+      {/* Result Return */}
+      <div className="space-y-3">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={resultReturnEnabled}
+            onClick={() => setResultReturnEnabled((v) => !v)}
+            data-testid="result-return-enabled-toggle"
+            className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${resultReturnEnabled ? 'bg-indigo-600' : 'bg-white/[0.1]'}`}
+          >
+            <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${resultReturnEnabled ? 'translate-x-4' : 'translate-x-0.5'}`} />
+          </button>
+          <span className="text-[13px] text-slate-400">Return results to PACS</span>
+        </div>
+        {resultReturnEnabled ? (
+          <details open={showResultOverride} onToggle={(e) => setShowResultOverride((e.target as HTMLDetailsElement).open)}>
+            <summary className="cursor-pointer text-[12px] text-slate-500 hover:text-slate-300 transition-colors select-none">
+              Customise result destination
+            </summary>
+            <div className="mt-3 space-y-3 pl-1">
+              <div>
+                <label className={labelCls}>AE Title</label>
+                <input
+                  className={inputCls}
+                  placeholder="e.g. MYPACS"
+                  value={resultAeTitle}
+                  onChange={(e) => setResultAeTitle(e.target.value)}
+                  data-testid="result-ae-title"
+                />
+              </div>
+              <div>
+                <label className={labelCls}>Host</label>
+                <input
+                  className={inputCls}
+                  placeholder="e.g. pacs.example.com"
+                  value={resultHost}
+                  onChange={(e) => setResultHost(e.target.value)}
+                  data-testid="result-host"
+                />
+              </div>
+              <div>
+                <label className={labelCls}>Port</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={65535}
+                  className={inputCls}
+                  value={resultPort}
+                  onChange={(e) => setResultPort(Number(e.target.value))}
+                  data-testid="result-port"
+                />
+              </div>
+            </div>
+          </details>
+        ) : (
+          <p className="text-[12px] text-slate-500 italic px-1">
+            Re-identified results will be stored for admin download.
+          </p>
         )}
       </div>
 

@@ -34,7 +34,7 @@ const OUTCOME_STYLE: Record<string, { bg: string; ring: string; text: string }> 
 
 const OUTCOME_FALLBACK = { bg: 'bg-slate-500/[0.08]', ring: 'ring-slate-500/20', text: 'text-slate-300' };
 
-const INCIDENT_EVENT_TYPES = ['auth_failed', 'forwarding_failed', 'validation_failed', 'assurance_blocked'] as const;
+const INCIDENT_EVENT_TYPES = ['auth_failed', 'forwarding_failed', 'validation_failed', 'assurance_blocked', 'ai_result_received'] as const;
 type IncidentEventType = (typeof INCIDENT_EVENT_TYPES)[number];
 
 const INCIDENT_LABELS: Record<IncidentEventType, string> = {
@@ -42,13 +42,15 @@ const INCIDENT_LABELS: Record<IncidentEventType, string> = {
   forwarding_failed:  'Forwarding Failed',
   validation_failed:  'Validation Failed',
   assurance_blocked:  'Assurance Blocked',
+  ai_result_received: 'AI Result',
 };
 
 const CHIP_COLORS: Record<IncidentEventType, { active: string; inactive: string }> = {
-  auth_failed:       { active: 'bg-rose-500/20 border-rose-500/40 text-rose-300',    inactive: 'bg-transparent border-white/[0.08] text-slate-500 hover:text-slate-300 hover:border-white/[0.16]' },
-  forwarding_failed: { active: 'bg-amber-500/20 border-amber-500/40 text-amber-300', inactive: 'bg-transparent border-white/[0.08] text-slate-500 hover:text-slate-300 hover:border-white/[0.16]' },
-  validation_failed: { active: 'bg-violet-500/20 border-violet-500/40 text-violet-300', inactive: 'bg-transparent border-white/[0.08] text-slate-500 hover:text-slate-300 hover:border-white/[0.16]' },
-  assurance_blocked: { active: 'bg-orange-500/20 border-orange-500/40 text-orange-300', inactive: 'bg-transparent border-white/[0.08] text-slate-500 hover:text-slate-300 hover:border-white/[0.16]' },
+  auth_failed:        { active: 'bg-rose-500/20 border-rose-500/40 text-rose-300',    inactive: 'bg-transparent border-white/[0.08] text-slate-500 hover:text-slate-300 hover:border-white/[0.16]' },
+  forwarding_failed:  { active: 'bg-amber-500/20 border-amber-500/40 text-amber-300', inactive: 'bg-transparent border-white/[0.08] text-slate-500 hover:text-slate-300 hover:border-white/[0.16]' },
+  validation_failed:  { active: 'bg-violet-500/20 border-violet-500/40 text-violet-300', inactive: 'bg-transparent border-white/[0.08] text-slate-500 hover:text-slate-300 hover:border-white/[0.16]' },
+  assurance_blocked:  { active: 'bg-orange-500/20 border-orange-500/40 text-orange-300', inactive: 'bg-transparent border-white/[0.08] text-slate-500 hover:text-slate-300 hover:border-white/[0.16]' },
+  ai_result_received: { active: 'bg-blue-500/20 border-blue-500/40 text-blue-300',    inactive: 'bg-transparent border-white/[0.08] text-slate-500 hover:text-slate-300 hover:border-white/[0.16]' },
 };
 
 function buildQueryString(

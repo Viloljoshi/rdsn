@@ -56,7 +56,12 @@ CREATE TABLE studies (
       'results_received',
       'reidentifying',
       'ai_completed',
-      'forwarding_failed'
+      'forwarding_failed',
+      -- AI result delivery branch
+      'ai_result_received',
+      'ai_result_available',
+      'ai_result_delivered',
+      'ai_result_failed'
     )
   )
 );
@@ -77,6 +82,7 @@ CREATE TRIGGER studies_updated_at
 CREATE INDEX studies_org_status_idx        ON studies (org_id, status);
 CREATE INDEX studies_alias_id_idx          ON studies (alias_id)          WHERE alias_id IS NOT NULL;
 CREATE INDEX studies_alias_study_uid_idx   ON studies (alias_study_uid)   WHERE alias_study_uid IS NOT NULL;
+CREATE INDEX idx_studies_study_instance_uid ON studies (study_instance_uid);
 
 -- -------------------------------------------------------------------------
 -- alias_mappings
@@ -199,6 +205,8 @@ CREATE TABLE routing_rules (
   enabled                  BOOLEAN     NOT NULL DEFAULT TRUE,
   assurance_enabled        BOOLEAN     NOT NULL DEFAULT FALSE,
   assurance_alert_webhook  TEXT,
+  result_return_enabled    BOOLEAN     NOT NULL DEFAULT TRUE,
+  result_return_ae_override JSONB,
   created_at               TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at               TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (org_id, priority)

@@ -1311,6 +1311,7 @@ dependencies = [
     { name = "prometheus-client" },
     { name = "psycopg2-binary" },
     { name = "pydicom" },
+    { name = "pynetdicom" },
     { name = "redis" },
     { name = "shared" },
 ]
@@ -1322,6 +1323,7 @@ requires-dist = [
     { name = "prometheus-client", specifier = ">=0.20" },
     { name = "psycopg2-binary", specifier = ">=2.9" },
     { name = "pydicom", specifier = ">=3.0.2" },
+    { name = "pynetdicom", specifier = ">=2.0" },
     { name = "redis", specifier = ">=5" },
     { name = "shared", editable = "packages/shared" },
 ]

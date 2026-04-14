@@ -9,7 +9,6 @@ Verifies:
 """
 
 import base64
-import json
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock
@@ -245,7 +244,6 @@ async def test_create_destination_encrypts_credentials(app, monkeypatch):
 
     assert resp.status_code == 201
     # The INSERT call should have been made with encrypted bytes, not the plain key
-    params = captured_args.get("params", ())
     # encrypted_credentials is at index 7 (0-indexed: org, name, proto, url, ae, host, port, enc, nonce, ...)
     # We verify it was called (conn.fetchrow called once)
     conn.fetchrow.assert_called_once()

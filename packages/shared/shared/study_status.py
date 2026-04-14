@@ -15,7 +15,9 @@ AI routing branch (post-anonymised):
 
 from enum import Enum
 
-_TERMINAL_STATUSES = frozenset({"restored", "ai_completed", "blocked", "forwarding_failed"})
+_TERMINAL_STATUSES = frozenset(
+    {"restored", "ai_completed", "blocked", "forwarding_failed", "ai_result_delivered", "ai_result_failed"}
+)
 
 
 class StudyStatus(str, Enum):
@@ -43,6 +45,12 @@ class StudyStatus(str, Enum):
     reidentifying = "reidentifying"
     ai_completed = "ai_completed"
     forwarding_failed = "forwarding_failed"
+
+    # AI result delivery branch
+    ai_result_received = "ai_result_received"
+    ai_result_available = "ai_result_available"
+    ai_result_delivered = "ai_result_delivered"
+    ai_result_failed = "ai_result_failed"
 
     @property
     def is_terminal(self) -> bool:
