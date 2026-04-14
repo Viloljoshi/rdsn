@@ -1,7 +1,7 @@
 ---
 title: "refactor: Remove REST protocol — keep C-STORE and STOW-RS only"
 type: refactor
-status: active
+status: completed
 date: 2026-04-14
 origin: docs/brainstorms/2026-04-14-004-remove-rest-protocol-requirements.md
 ---
