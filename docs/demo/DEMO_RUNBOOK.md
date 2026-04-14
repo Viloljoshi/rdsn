@@ -1,8 +1,8 @@
 # RadiantShield — Client Demo Runbook
 
-**Audience:** Hospital PACS technical team + non-technical executive  
-**Duration:** ~20 minutes  
-**Outcome:** Audience sees a real DICOM file travel from PACS simulator → anonymisation → dashboard → restore, with live pipeline status transitions and an audit trail.
+**Primary audience:** Lumus Imaging (lumusimaging.com.au) — 150 clinics, 3M exams/year, AI-powered diagnostics
+**Format:** 30-minute Zoom call
+**Outcome:** Client understands how RadiantShield protects PHI in their AI vendor workflows and asks about a pilot
 
 > **IMPORTANT:** Run the Pre-Demo Smoke Test (Section 3) before every live demo session.
 > Never skip it. A failed smoke test on stage is worse than a postponed demo.
@@ -14,12 +14,16 @@
 1. [Prerequisites](#1-prerequisites)
 2. [Setup](#2-setup)
 3. [Pre-Demo Smoke Test](#3-pre-demo-smoke-test)
-4. [Demo Script](#4-demo-script)
-   - [4a. PACS Team Segment](#4a-pacs-team-segment)
-   - [4b. Executive Segment](#4b-executive-segment)
-5. [SHA-256 Presenter Brief](#5-sha-256-presenter-brief)
-6. [Troubleshooting](#6-troubleshooting)
-7. [Demo Reset](#7-demo-reset)
+4. [Demo Script — 30-Minute Zoom Format](#4-demo-script)
+   - [Segment 1 — Hook (0–3 min)](#segment-1--hook-03-min-verbal-no-screen-share)
+   - [Segment 2 — Live Pipeline (3–15 min)](#segment-2--live-pipeline-315-min)
+   - [Segment 3 — AI Routing (15–23 min)](#segment-3--ai-routing-1523-min)
+   - [Segment 4 — Compliance Story (23–28 min)](#segment-4--compliance-story-2328-min)
+   - [Segment 5 — Next Step Ask (28–30 min)](#segment-5--next-step-ask-2830-min)
+5. [Zoom Preparation Checklist](#5-zoom-preparation-checklist)
+6. [SHA-256 Presenter Brief](#6-sha-256-presenter-brief)
+7. [Troubleshooting](#7-troubleshooting)
+8. [Demo Reset](#8-demo-reset)
 
 ---
 
@@ -67,8 +71,23 @@ jq --version
 
 ### Sample DICOM file
 
-Follow `docs/demo/README.md` to download a test DICOM file with a `PatientName` tag.
-Save it as `sample.dcm` in the project root for the commands below to work as written.
+A **multi-file CT series** makes the AI routing story most convincing. Download a
+de-identified CT series from TCIA (tcia.cancer.gov) — the LIDC-IDRI collection works
+well. Save all `.dcm` files to a directory named `sample-study/` in the project root.
+
+The study must contain a `PatientName` tag with a visible value so the PHI diff is
+unambiguous. Verify:
+
+```bash
+dcmdump sample-study/*.dcm | grep -i PatientName | head -1
+# Should show: (0010,0010) PN [LastName^FirstName]
+```
+
+If the downloaded files are already anonymized (empty PatientName), use dcm4che's
+`dcmgen` or manually embed a test name with pydicom before the demo.
+
+**Single-file fallback:** If a CT series is unavailable, `sample.dcm` (single file in
+project root) is accepted by the smoke test commands below.
 
 ---
 
@@ -171,6 +190,10 @@ echo "TOKEN=${TOKEN:0:40}..."   # Should not be empty
 ### 3.4 Send a DICOM file via C-STORE
 
 ```bash
+# Multi-file CT series (recommended for demo)
+storescu -c DICOM_SCP@localhost:11112 sample-study/
+
+# Single-file fallback
 storescu -c DICOM_SCP@localhost:11112 sample.dcm
 ```
 
@@ -184,7 +207,7 @@ Wait 3 seconds, then:
 curl -s -H "Authorization: Bearer $TOKEN" http://localhost:8000/studies | jq '.studies[0]'
 ```
 
-Expected: a JSON object with `"status": "receiving"`, `"received"`, or `"anonymising"`. The study enters `receiving` as soon as the first file lands; it advances to `received` when the DICOM association closes.
+Expected: a JSON object with `"status": "receiving"`, `"received"`, or `"anonymising"`.
 
 ### 3.6 Wait for anonymisation
 
@@ -200,8 +223,6 @@ done
 ```
 
 ### 3.7 Download anonymised study (ZIP)
-
-The download endpoint now streams a ZIP archive containing all anonymised DICOM files in the study.
 
 ```bash
 ALIAS=$(curl -s -H "Authorization: Bearer $TOKEN" \
@@ -219,27 +240,32 @@ unzip -q "study_${ALIAS}.zip" -d anonymised_files
 ls anonymised_files/            # Should list *.dcm files
 ```
 
-### 3.8 PHI-diff verification (money shot)
+### 3.8 PHI-diff verification (money shot — pre-compute for Zoom)
+
+**Run this before the call and save the output.** Paste it during the demo instead of
+running live — avoids dcmdump lag on screenshare.
 
 ```bash
-# Use the first anonymised .dcm file from the extracted ZIP
+# Use the first source file and first anonymised file
+SRC_FILE=$(ls sample-study/*.dcm 2>/dev/null | head -1 || echo "sample.dcm")
 ANON_FILE=$(ls anonymised_files/*.dcm | head -1)
 
 echo "=== ORIGINAL: PatientName ==="
-dcmdump sample.dcm | grep -i PatientName
+dcmdump "$SRC_FILE" | grep -i PatientName
 
 echo ""
 echo "=== ANONYMISED: PatientName ==="
 dcmdump "$ANON_FILE" | grep -i PatientName
 ```
 
+Save this output to `phi-diff.txt`. During the demo, open a terminal window showing
+this pre-computed output — don't re-run dcmdump live.
+
 Expected:
-- Original: shows a name value (e.g., `[Test^Patient^Name]`)
-- Anonymised: **no output** (tag was removed) or shows `[]` (empty value)
+- Original: `(0010,0010) PN [Test^Patient^Name]` (or similar)
+- Anonymised: **no output** (tag removed) or `(0010,0010) PN []` (empty)
 
 ### 3.9 Restore flow
-
-The restore endpoint now accepts a **ZIP archive** of processed `.dcm` files. Re-zip the anonymised files to simulate an AI vendor returning results.
 
 ```bash
 # Re-zip the anonymised files to simulate AI-processed output
@@ -274,7 +300,7 @@ curl -s -H "Authorization: Bearer $TOKEN" \
   "http://localhost:8000/audit-events?alias_id=${ALIAS}" | jq '.events | length'
 ```
 
-Expected: `2` or more (at least one `anonymised` event and one `restore_requested` event).
+Expected: `2` or more.
 
 **All 10 checks pass? You are ready for the demo.**
 
@@ -282,225 +308,413 @@ Expected: `2` or more (at least one `anonymised` event and one `restore_requeste
 
 ## 4. Demo Script
 
-### 4a. PACS Team Segment
-
-*Audience: DICOM/PACS engineers. They care about the protocol, the data path, and the PHI handling.*
-
-**[Presenter says]:** "Let me show you the DICOM ingest path first. I'll simulate a PACS
-system sending a file via C-STORE — the same protocol your modality uses."
-
-**[Type]:**
-```bash
-storescu -c DICOM_SCP@localhost:11112 sample.dcm
-```
-
-**[Presenter says]:** "The SCP accepted the file with a C-STORE Response Success (0x0000).
-You can see it in the MinIO console — our internal S3-compatible store."
-
-Open: http://localhost:9001 (MinIO console, default credentials: `minioadmin` / from `.env`)
-
-Navigate to the `originals` bucket. Show the file by its StudyInstanceUID path.
-
-**[Presenter says]:** "The raw DICOM file is stored untouched in the originals bucket.
-The Anonymisation Engine picks it up within seconds."
-
-Switch to the Admin Dashboard at http://localhost:3001. Log in as `admin`.
-
-**[Presenter says]:** "Watch the status column — it transitions in real time as the
-anonymisation worker processes the file."
-
-Point at the status badge cycling: `receiving` → `received` → `anonymising` → `anonymised`.
-
-**[Presenter says]:** "Now for the important part. Let me show you the PHI difference
-between the original and the anonymised file."
-
-**[Type in terminal]:**
-```bash
-# The download now returns a ZIP — extract the first .dcm file
-ANON_FILE=$(ls anonymised_files/*.dcm 2>/dev/null | head -1)
-
-echo "=== ORIGINAL ==="
-dcmdump sample.dcm | grep -i PatientName
-
-echo ""
-echo "=== ANONYMISED ==="
-dcmdump "$ANON_FILE" | grep -i PatientName
-```
-
-**[Presenter says]:** "The original contains the patient's name. The anonymised version
-has that tag removed — along with 35 other PHI tags defined in DICOM PS 3.15 Annex E.
-The Study Instance UID is replaced with a new alias, not deleted, so study-level
-correlation is preserved across series. The original UID-to-alias mapping is encrypted
-with AES-256-GCM and stored only in our Secure Ledger — it never appears in API responses
-or logs."
+> **Lumus context to keep in mind throughout:**
+> - 150 clinics across Australia, 3M+ exams/year
+> - Already running AI-powered diagnostics (CAD, fracture detection, nodule detection)
+> - Uses Intelerad (InteleConnect / InteleViewer) for PACS and referrer workflows
+> - Subject to the **Australian Privacy Act 1988** and Australian Privacy Principles (APPs)
+> - Their CIO recently led a major AI infrastructure upgrade to accelerate diagnostics
 
 ---
 
-### 4b. Executive Segment
+### Segment 1 — Hook (0–3 min, verbal, no screen share)
 
-*Audience: non-technical executive. They care about compliance, workflow, and the audit trail.*
+*Do not share your screen yet. Speak directly to camera.*
 
-**[Presenter says]:** "Let me show you the admin dashboard. This is what your compliance
-officer would see."
+**[Say]:**
 
-Open: http://localhost:3001 — log in as `admin`.
+> "Before I show you the platform, I want to start with a question. Lumus processes
+> roughly three million studies a year. More and more of those are being sent to AI
+> vendors — for nodule detection, fracture CAD, cardiac AI. That's the direction
+> you're already going, and it's the right move.
+>
+> But every time a study leaves your Intelerad environment and goes to an AI vendor,
+> it carries raw patient data. Under the Australian Privacy Act, Lumus is responsible
+> for where that data goes and how it's handled — even after it leaves your network.
+>
+> So here's the question: if the Privacy Commissioner called tomorrow and asked 'which
+> patients' data went to which AI vendor in the last 30 days, and when' — could you
+> answer that in five minutes?
+>
+> RadiantShield makes that a one-click answer. Let me show you how."
 
-**[Presenter says]:** "Every study that passes through the platform appears here with a
-real-time pipeline status. The compliance badges — HIPAA, SOC 2 ready — reflect the
-controls we just demonstrated: PHI is never stored in plaintext, every action is logged."
-
-Click on a study row to open the detail view.
-
-**[Presenter says]:** "From here your team can download the anonymised file to send to
-an AI vendor, or upload a processed result to restore the PHI before returning to your
-PACS. Let me demo the restore flow."
-
-Click **Download Anonymised**. Show the ZIP file saves to disk. The ZIP contains all individual DICOM files from the study.
-
-**[Presenter says]:** "Now I'll upload the processed file. In production this would be
-the AI vendor's output — returned as a ZIP archive through a secure transfer. For this
-demo I'm re-uploading the anonymised ZIP to demonstrate the restore mechanism."
-
-Click **Upload Processed File**, select the downloaded `study_<alias>.zip`.
-
-Watch status: `anonymised` → `restoring` → `restored`.
-
-**[Presenter says]:** "The restore engine re-injects the original PHI tags, logs a
-SHA-256 checksum for both files, and writes the restored DICOM back to our object store.
-Your PACS team can then pull it via DICOM SCU — that outbound push is a production
-feature outside demo scope, but the REST download is available here."
-
-Scroll down to the Audit Log section of the dashboard.
-
-**[Presenter says]:** "Every event — anonymisation, download, restore — is logged with
-a timestamp, the organisation ID, and the action. This is your HIPAA audit trail.
-The log is append-only: no service can overwrite or delete entries."
+*[Start screen share — switch to the pre-loaded dashboard tab logged in as admin.]*
 
 ---
 
-## 5. SHA-256 Presenter Brief
+### Segment 2 — Live Pipeline (3–15 min)
+
+*Screen is now shared. Dashboard is open, studies list is visible with at least one
+pre-loaded study from the smoke test.*
+
+**[Say]:** "This is the RadiantShield admin dashboard. Everything you see here is
+live — it's running locally on my machine right now, same as a production deployment."
+
+Point at the compliance badge strip in the sidebar (HIPAA · GDPR · APA 1988 · DPDP 2023 · IT Act).
+
+**[Say]:** "You can see the APA 1988 badge — Australian Privacy Act. Every control
+I'm about to show you maps to a specific Privacy Principle under that act."
+
+---
+
+**[Step 1 — Send via C-STORE]**
+
+Switch to terminal. Type:
+
+```bash
+storescu -c DICOM_SCP@localhost:11112 sample-study/
+```
+
+**[Say]:** "I'm simulating a PACS system sending a CT study via DICOM C-STORE — the
+same protocol your Intelerad system uses for inter-system routing. This is a real
+DICOM association, not a file upload."
+
+Wait for the `storescu` success message (`C-STORE-RSP: Success`).
+
+**[Say]:** "The SCP accepted it. Let's watch what happens next."
+
+---
+
+**[Step 2 — Watch status live]**
+
+Switch back to the dashboard studies list tab.
+
+**[Say]:** "Watch the status column."
+
+Point at the status badge cycling: `receiving → received → anonymising → anonymised`.
+
+**[Say]:** "Receiving — the SCP is writing files. Received — the association closed.
+Anonymising — our engine is processing. Anonymised — done. Fully automated. No
+manual steps, no human in the loop."
+
+Wait for `anonymised` status (10–15 seconds typical).
+
+---
+
+**[Step 3 — PHI diff money shot]**
+
+Switch to the pre-computed `phi-diff.txt` terminal window (do NOT re-run dcmdump live).
+
+**[Say]:** "Now for the important part. Here's the original file — you can see the
+patient name tag. Here's the same study after anonymisation."
+
+Point at the output:
+```
+=== ORIGINAL ===
+(0010,0010) PN [Smith^John^A]
+
+=== ANONYMISED ===
+                    ← tag completely removed
+```
+
+**[Say]:** "The patient name is gone. So are 35 other PHI tags — date of birth,
+accession number, institution name — all removed per DICOM PS3.15 Annex E Safe Harbor.
+The Study Instance UID is replaced with a new alias, so study-level correlation is
+preserved across a multi-series CT. The original UID-to-alias mapping is encrypted
+with AES-256-GCM and stored only in our Secure Ledger. It never appears in an API
+response, a log entry, or a network packet."
+
+---
+
+**[Step 4 — Study detail]**
+
+Click the study row in the dashboard to open the detail view.
+
+**[Say]:** "From the detail view your team can see the alias ID — a UUID that has no
+relationship to the original patient — plus SHA-256 checksums for both the original
+and the anonymised study. These are study-level manifests across all files in the
+series, not per-file checksums."
+
+---
+
+### Segment 3 — AI Routing (15–23 min)
+
+*This is the differentiator for Lumus. Take your time here.*
+
+Navigate to **AI Routing → Routing Rules** in the sidebar.
+
+**[Say]:** "This is where Lumus's workflow gets defined. Every study that comes
+through RadiantShield is evaluated against these rules in priority order. A rule
+says: 'If this study matches these conditions, route it to this AI vendor
+automatically — with this anonymisation profile.'"
+
+---
+
+**[Step 1 — Show a routing rule]**
+
+If a demo rule exists in the list, point to it. Otherwise click **Add Rule** and
+walk through the form fields without saving.
+
+**[Say]:** "A rule has three parts. Conditions — for example, Modality equals CT,
+or Body Part Examined equals CHEST. These match against DICOM tags extracted from
+the incoming study. Destination — which AI vendor receives it. And profile — how
+aggressively to strip PHI before sending."
+
+Point at the **assurance gate** indicator (ShieldCheck icon) if visible.
+
+**[Say]:** "This shield icon means the PHI assurance gate is enabled on this rule.
+Before RadiantShield forwards the study, it runs a validation pass to confirm no
+PHI escaped the anonymisation step. If it finds a problem, it holds the study and
+flags it in the Review Queue rather than sending dirty data."
+
+---
+
+**[Step 2 — Show destinations]**
+
+Navigate to **AI Routing → Destinations**.
+
+**[Say]:** "Each AI vendor is a configured destination. RadiantShield supports three
+protocols — DICOM C-STORE for vendors that speak native DICOM, DICOMweb for cloud
+AI APIs, and REST for vendors with custom HTTP endpoints. You configure it once per
+vendor. Routing rules then reference the destination by name."
+
+Point at a destination row if one exists.
+
+**[Say]:** "The destination also defines how results come back. If the vendor returns
+a result study, RadiantShield can receive it, re-inject the original patient identity
+from the encrypted ledger, and make the restored study available for Intelerad to pull.
+Your radiologist sees the AI finding linked to the right patient — with no manual
+re-linking step."
+
+---
+
+**[Step 3 — Result delivery story]**
+
+Navigate back to the Studies list. Click the study and show the **Upload Processed File**
+button (or describe it if not yet in restored state).
+
+**[Say]:** "In production, result delivery is automated — the AI vendor posts back to
+RadiantShield, which triggers the restore engine. For this demo I'll show the manual
+path: upload the AI-processed ZIP here, and the restore engine re-injects the PHI."
+
+If time allows, perform the upload and show the status transition `anonymised → restoring → restored`.
+
+---
+
+### Segment 4 — Compliance Story (23–28 min)
+
+Navigate to **Audit Log** in the sidebar.
+
+**[Say]:** "Every event that touches a study is logged here — anonymised, forwarded,
+result received, restored, downloaded. Each entry has a timestamp, the organisation,
+the actor, and the outcome. The log is append-only: no service can overwrite or delete
+entries."
+
+Filter by the current study's alias ID to show a focused event trail.
+
+**[Say]:** "The Privacy Commissioner asks: show me every study that went to your
+fracture-detection AI vendor in March. You filter by destination, set the date range,
+and export. The answer takes thirty seconds, not a manual audit."
+
+Point at the compliance badge strip again in the sidebar.
+
+**[Say]:** "APA 1988 — Australian Privacy Act. APP 11 requires security safeguards
+for health information. Every control we've demonstrated directly satisfies that
+requirement: PHI encrypted at rest, de-identified before leaving your network, full
+audit trail, no third-party access to plaintext patient data."
+
+---
+
+### Segment 5 — Next Step Ask (28–30 min)
+
+*End screen share. Return to direct camera.*
+
+**[Say]:**
+
+> "What you've seen is a fully running system — DICOM ingest, automated anonymisation,
+> AI routing, result re-identification, and a complete audit trail. Everything Lumus
+> needs to expand your AI vendor program without Privacy Act exposure.
+>
+> The natural next step is a pilot on a real workflow — even a single study type from
+> a handful of clinics. We'd work with your PACS and IT team to configure the Intelerad
+> integration and one destination rule.
+>
+> What would that evaluation process look like on your side? Who would be involved?"
+
+*Wait. Let them answer. Do not fill the silence.*
+
+---
+
+## 5. Zoom Preparation Checklist
+
+Run these the day before and the morning of the call.
+
+**Day before:**
+- [ ] Run `make demo-reset` and bring stack up clean
+- [ ] Run full smoke test (Section 3) end-to-end
+- [ ] Download and prepare CT series DICOM sample (multi-file)
+- [ ] Pre-compute `phi-diff.txt` and save it — open it in a terminal window
+- [ ] Configure at least one demo routing rule and one demo destination in the dashboard
+- [ ] Rehearse the full demo once aloud — time it (target: ≤28 min)
+
+**Morning of the call (≥1 hour before):**
+- [ ] `make demo-reset` — clean state
+- [ ] Run smoke test — all 10 checks pass
+- [ ] Open two browser tabs:
+  - Tab 1: http://localhost:3001/login (login page)
+  - Tab 2: http://localhost:3001/studies (logged in as admin, studies list populated)
+- [ ] Open a terminal window with `phi-diff.txt` already displayed
+- [ ] Open a second terminal window ready for the `storescu` command
+- [ ] Close all unrelated browser tabs and applications
+- [ ] Test screen share in Zoom — confirm resolution is readable
+- [ ] Mute Slack/notifications
+
+**What NOT to show:**
+- MinIO console (http://localhost:9001) — internal implementation detail, not client-facing
+- `docker compose ps` output
+- `.env` file contents or setup scripts
+- Long polling loops from the smoke test
+
+---
+
+## 6. SHA-256 Presenter Brief
 
 When the restore step completes, the platform logs two study-level manifest checksums:
-- `sha256_original`: SHA-256 over a sorted list of `(sop_uid, file_sha256)` pairs for all original DICOM files received by the SCP
-- `sha256_restored`: SHA-256 over a sorted list of `(entry_name, file_sha256)` pairs for all restored DICOM files
+- `sha256_original`: SHA-256 over a sorted list of `(sop_uid, file_sha256)` pairs for all original DICOM files
+- `sha256_restored`: SHA-256 over a sorted list of `(entry_name, file_sha256)` pairs for all restored files
 
 **These values will differ.** The restored files have more bytes because PHI tags were
-re-injected. This is **expected and correct** — it proves the PHI was actually added
-back. Both checksums are logged for auditability, not equality comparison.
+re-injected. This is **expected and correct**.
 
-For multi-file studies, these checksums cover the entire study — not a single file. They
-can be used to verify that all files in the study were processed without truncation.
+If the audience asks: *"Why don't the checksums match?"*
 
-If the audience asks: *"Why don't the checksums match?"*  
 Answer: *"They're not meant to. The original files had PHI stripped and UIDs replaced.
 The restored files have those values re-injected from our encrypted ledger. The two
 checksums together prove that both transformations happened and that we can account for
-every file at every stage of the pipeline."*
+every file at every stage of the pipeline — original, anonymised, and restored."*
 
 ---
 
-## 6. Troubleshooting
+## 7. Troubleshooting
 
 ### storescu fails with "Connection refused"
 
 ```bash
-# Check that the DICOM SCP container is running
 docker compose ps dicom-scp
-
-# Check logs
 docker compose logs dicom-scp --tail=20
-
-# Verify port binding
 lsof -i :11112
 ```
 
-Common cause: `dicom-scp` failed its healthcheck (database or Valkey not ready).
-Solution: `make down && make up` and wait for all services to be healthy.
+Common cause: `dicom-scp` failed its healthcheck. Solution: `make down && make up`.
 
-### Study stays at "receiving" or "received" — never transitions to "anonymising"
-
-The Anonymisation Engine is not picking up the job.
+### Study stays at "receiving" — never anonymises
 
 ```bash
 docker compose logs anon-engine --tail=30
 ```
 
 Common causes:
-- `REDIS_URL` mismatch — check env var in `.env` and in the container
-- Valkey password contains special characters — must be alphanumeric only
-- `anon-engine` crashed on startup (check logs for import errors or missing env vars)
+- `REDIS_URL` mismatch in `.env`
+- Valkey password contains special characters (must be alphanumeric only)
+- `anon-engine` crashed on startup (check logs)
 
-### Dashboard is blank / shows "Failed to load"
+### Dashboard blank / "Failed to load"
 
 ```bash
-# Check CORS — gateway must allow http://localhost:3001
+# Check CORS headers
 curl -s -H "Origin: http://localhost:3001" \
   -H "Access-Control-Request-Method: GET" \
   -X OPTIONS http://localhost:8000/studies \
   -v 2>&1 | grep -i "access-control"
-```
 
-If CORS headers are missing, check `FRONTEND_ORIGIN=http://localhost:3001` in `.env`.
-
-```bash
-# Check that NEXT_PUBLIC_API_URL is set correctly in the dashboard container
+# Check NEXT_PUBLIC_API_URL
 docker compose exec dashboard env | grep NEXT_PUBLIC
 ```
 
-If missing: rebuild the dashboard image (`make up` rebuilds on change).
+If CORS headers missing: check `FRONTEND_ORIGIN=http://localhost:3001` in `.env`.
+If `NEXT_PUBLIC_API_URL` missing: rebuild with `make up`.
+
+### Routing Rules or Destinations page shows empty when demo rules exist
+
+Hard-refresh the browser (Cmd+Shift+R). Check `docker compose logs gateway --tail=20`
+for 500 errors on `/routing-rules` or `/destinations` endpoints.
 
 ### Gateway returns 502 on /audit-events
 
-The audit-log service is not ready.
-
 ```bash
 docker compose logs audit-log --tail=20
-docker compose ps audit-log
+docker compose restart audit-log
 ```
 
-Solution: `docker compose restart audit-log`
-
 ### Status stuck at "restoring"
-
-The Restore Engine is not completing the job.
 
 ```bash
 docker compose logs restore-engine --tail=30
 ```
 
-Common cause: `secure-ledger` returned a 404 for the alias_id (ledger entry was not
-written during anonymisation). Check `docker compose logs anon-engine` for ledger errors.
+Common cause: `secure-ledger` returned 404 for alias_id (ledger entry not written
+during anonymisation). Check `docker compose logs anon-engine` for ledger write errors.
 
 ### "SWR not updating" — status doesn't change in browser
 
-1. Open browser DevTools → Network tab
-2. Confirm requests to `/studies` are being made every 5 seconds
-3. Check for 401 (token expired) — log out and back in
-4. Hard-refresh the page (Cmd+Shift+R / Ctrl+Shift+R)
+1. Open DevTools → Network — confirm requests to `/studies` every 5 seconds
+2. Check for 401 (token expired) — log out and back in
+3. Hard-refresh (Cmd+Shift+R)
 
 ---
 
-## 7. Known Limitations (Demo Scope)
+## 8. Known Limitations (Demo Scope)
 
 These are intentional demo-scope trade-offs, not bugs.
 
-**Multi-association fragmented sends:** If a PACS sends files across two separate C-STORE associations, only the files present in MinIO at the time the anonymisation engine processes the job are included. Files arriving in a second association after the first association closes may be missed. Mitigation: the 5-minute timer fallback ensures the study is eventually queued, but files from the second association are included only if the engine hasn't started yet. For demo purposes, always send all files in a single `storescu` call.
+**Multi-association fragmented sends:** If a PACS sends files across two separate
+C-STORE associations, only files present when the anonymisation engine processes the
+job are included. For demo, always send all files in a single `storescu` call.
 
-**Partial-abort recovery:** If a PACS aborts a transfer mid-stream (sends 50 of 300 files, then aborts), the study is queued with only the 50 received files. The at-most-once guard prevents re-queuing when the PACS reconnects. For demo purposes, use a PACS that completes associations cleanly.
+**No outbound C-STORE from restore engine:** Restored studies are available via REST
+download (`GET /studies/{alias_id}/restored`). DICOM SCU push back to Intelerad is a
+production configuration item outside demo scope.
 
-**SSRF risk in `POST /deliver`:** The `destination_host` and `destination_port` fields in the deliver endpoint are user-controlled. Do not expose the gateway (port 3001/8000) to untrusted networks. In production, restrict to a PACS destination allowlist.
+**Unauthenticated C-STORE on port 11112:** Any host that can reach port 11112 can
+send studies. Port 11112 should not be exposed to the public internet — the Docker
+bridge network provides isolation in local demo deployments.
 
-**Unauthenticated C-STORE on port 11112:** Any host that can reach port 11112 can send DICOM files. Port 11112 should not be exposed to the public internet. The Docker bridge network provides isolation in local demo deployments.
+**SSRF risk in `POST /deliver`:** The `destination_host` and `destination_port` fields
+are user-controlled. In production, restrict to a PACS destination allowlist.
 
-**Pre-deploy drain for in-flight queue jobs:** If you upgrade from the old single-file pipeline to the study-level pipeline while jobs are in the queue, in-flight `anon_jobs` entries with the old `s3_key` payload will fail. Run `make demo-reset` before deploying updated images to avoid this.
+**Private tag warnings: hex group IDs only — element content not inspected**
+
+When the assurance gate logs a private tag warning, it records only the hex group ID
+(e.g. `0x0009`, `0x0019`) — it does **not** read or log the element content, value
+representation, or byte length of private elements.
+
+*Why this matters:* Several high-risk vendor private groups are known to embed PS3.15
+PHI (specifically `PatientID` or `PatientName`) in plain-text form:
+
+| Vendor | Private Group | Known PHI Risk |
+|--------|---------------|----------------|
+| GE Healthcare | `0x0009` | `PatientID`, `PatientName` in plain text |
+| Siemens Healthineers | `0x0019` | `PatientID`, accession identifiers |
+| Siemens Healthineers | `0x0021` | Study and series PHI identifiers |
+
+*Why non-blocking is correct:* Blocking on any private tag presence would produce an
+unacceptable false-positive rate. Private tags are used by all major scanner vendors
+for legitimate operational data (shim currents, acquisition parameters, coil positions).
+Hard-blocking on them would prevent forwarding the majority of real-world studies.
+
+*Admin guidance:* When the assurance gate logs a private tag warning for one of the
+high-risk groups listed above, an admin **SHOULD** inspect the raw file using
+`dcmdump` before approving the study for forwarding:
+
+```bash
+dcmdump <sop_instance.dcm> | grep -E "(0009|0019|0021),"
+```
+
+If PHI is found in a private element, the study should remain blocked and the
+upstream PACS or anonymisation profile should be corrected to remove the private block
+(`ds.remove_private_tags()` in the anonymisation profile resolves this).
+
+*Production compliance requirement:* This limitation **MUST** be cited explicitly in
+any production compliance attestation for this platform. Acceptable mitigations
+include: (a) a vendor-specific private tag allow-list reviewed by a clinical
+informatics officer, or (b) a manual review step before each forwarding approval for
+studies with warnings on high-risk groups.
 
 ---
 
-## 8. Demo Reset
+## 9. Demo Reset
 
-**Always run `make demo-reset` before deploying a new pipeline version.** The study-level pipeline uses a different MinIO key layout (`originals/{org}/{study}/{sop}.dcm`) from the old single-file layout (`{org}/{study}.dcm`). Studies processed before the upgrade cannot be re-downloaded via the ZIP endpoint without a data migration.
-
-To reset the entire demo environment to a clean state between runs:
+**Always run `make demo-reset` before deploying a new pipeline version.**
 
 ```bash
 make demo-reset
@@ -509,4 +723,4 @@ make demo-reset
 This destroys all Docker volumes (database data, MinIO objects, Valkey queues) and
 brings the full stack back up. Allow 90 seconds for all services to reach healthy status.
 
-After reset, re-run Section 3 (Pre-Demo Smoke Test) before starting the demo again.
+After reset, re-run Section 3 (Pre-Demo Smoke Test) before starting the demo.

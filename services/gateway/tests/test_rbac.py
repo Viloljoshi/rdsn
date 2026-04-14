@@ -250,3 +250,38 @@ async def test_review_reject_allows_admin(app, pool_and_conn):
     conn.fetchrow.return_value = None  # → 404
     status = await _call(app, "POST", f"/review/{ALIAS_ID}/reject", _admin(), pool)
     assert status != 403
+
+
+# ── Unblock RBAC ──────────────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_unblock_blocks_readonly(app, pool_and_conn):
+    """Readonly cannot unblock a study — must receive 403."""
+    pool, _ = pool_and_conn
+    status = await _call(app, "PATCH", f"/studies/{ALIAS_ID}/unblock", _readonly(), pool)
+    assert status == 403
+
+
+@pytest.mark.asyncio
+async def test_unblock_allows_admin(app, pool_and_conn):
+    """Admin is not blocked by role check on unblock (may get 404, not 403)."""
+    pool, conn = pool_and_conn
+    conn.fetchrow.return_value = None  # → 404
+    status = await _call(app, "PATCH", f"/studies/{ALIAS_ID}/unblock", _admin(), pool)
+    assert status != 403
+
+
+@pytest.mark.asyncio
+async def test_unblock_unauthenticated(app, pool_and_conn):
+    """Unauthenticated request to unblock → 401."""
+    pool, _ = pool_and_conn
+    from app import db, redis_client
+    app.dependency_overrides[db.get_pool] = lambda: pool
+    app.dependency_overrides[redis_client.get_client] = lambda: MagicMock()
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as ac:
+        resp = await ac.patch(f"/studies/{ALIAS_ID}/unblock")
+    app.dependency_overrides.clear()
+    assert resp.status_code == 401

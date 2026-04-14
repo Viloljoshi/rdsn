@@ -831,3 +831,112 @@ async def test_download_restored_redownload_succeeds(app, mock_conn, mock_minio)
     assert resp1.status_code == 200
     assert resp2.status_code == 200
     assert resp1.content == resp2.content
+
+
+# ── PATCH /studies/{alias_id}/unblock ─────────────────────────────────────────
+
+
+def _blocked_row(
+    alias_id: str = ALIAS_ID,
+    study_uid: str = STUDY_UID,
+) -> dict:
+    return {
+        "alias_id": alias_id,
+        "status": "blocked",
+        "study_instance_uid": study_uid,
+    }
+
+
+async def test_unblock_returns_200_and_enqueues_anon_job(app, mock_conn, mock_redis):
+    """PATCH /studies/{id}/unblock → 200, study transitions to received, job queued."""
+    mock_conn.fetchrow.return_value = _blocked_row()
+    mock_conn.execute.return_value = "UPDATE 1"
+
+    token = _make_token(role="admin")
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        resp = await ac.patch(
+            f"/studies/{ALIAS_ID}/unblock",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["alias_id"] == ALIAS_ID
+    assert body["status"] == "received"
+
+    mock_redis.rpush.assert_called_once()
+    call_args = mock_redis.rpush.call_args
+    queue_name = call_args[0][0]
+    job_payload = json.loads(call_args[0][1])
+    assert queue_name == "anon_jobs"
+    assert job_payload["org_id"] == ORG_ID
+    assert job_payload["study_uid"] == STUDY_UID
+
+
+async def test_unblock_404_for_unknown_alias(app, mock_conn):
+    """PATCH /studies/{id}/unblock → 404 when alias_id not found."""
+    mock_conn.fetchrow.return_value = None
+
+    token = _make_token(role="admin")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        resp = await ac.patch(
+            f"/studies/{ALIAS_ID}/unblock",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert resp.status_code == 404
+    assert resp.json()["error"]["code"] == "study_not_found"
+
+
+async def test_unblock_409_when_not_blocked(app, mock_conn):
+    """PATCH /studies/{id}/unblock → 409 when study is not in blocked status."""
+    mock_conn.fetchrow.return_value = {
+        "alias_id": ALIAS_ID,
+        "status": "anonymised",
+        "study_instance_uid": STUDY_UID,
+    }
+
+    token = _make_token(role="admin")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        resp = await ac.patch(
+            f"/studies/{ALIAS_ID}/unblock",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert resp.status_code == 409
+    assert resp.json()["error"]["code"] == "not_blocked"
+
+
+async def test_unblock_409_concurrent_race(app, mock_conn):
+    """PATCH /studies/{id}/unblock → 409 when UPDATE 0 (concurrent unblock race)."""
+    mock_conn.fetchrow.return_value = _blocked_row()
+    mock_conn.execute.return_value = "UPDATE 0"
+
+    token = _make_token(role="admin")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        resp = await ac.patch(
+            f"/studies/{ALIAS_ID}/unblock",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert resp.status_code == 409
+
+
+async def test_unblock_rollback_on_rpush_failure(app, mock_conn, mock_redis):
+    """PATCH unblock rolls back status to blocked when rpush raises."""
+    mock_conn.fetchrow.return_value = _blocked_row()
+    mock_conn.execute.return_value = "UPDATE 1"
+    mock_redis.rpush.side_effect = Exception("Redis connection refused")
+
+    token = _make_token(role="admin")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        resp = await ac.patch(
+            f"/studies/{ALIAS_ID}/unblock",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert resp.status_code == 500
+    assert resp.json()["error"]["code"] == "queue_error"
+    # Rollback UPDATE must have been called: first UPDATE sets received, second rolls back
+    assert mock_conn.execute.call_count == 2

@@ -11,6 +11,7 @@ strict=False: 3-tier check for assurance gate:
 
 import io
 from dataclasses import dataclass, field
+from typing import Any
 
 import pydicom
 from pydicom.tag import Tag
@@ -74,19 +75,44 @@ _PS315_REMOVE_TAGS: dict[Tag, str] = {
     Tag(0x0008, 0x2111): "DerivationDescription",
 }
 
+# ── VR-appropriate dummy replacement values (single source of truth) ─────────
+# Mirrors _VR_DUMMY_VALUES in services/anon_engine/anon_engine/anonymise.py.
+# anonymise.py imports this dict instead of defining its own copy so the two
+# can never drift apart.  PS3.15 E.3 Attribute Actions.
+
+_VR_DUMMY_VALUES: dict[str, Any] = {
+    "DA": "19000101",
+    "DT": "19000101000000.000000",
+    "TM": "000000.000000",
+    "PN": "ANONYMOUS^ANONYMOUS",
+    "LO": "ANONYMOUS",
+    "CS": "ANONYMOUS",
+    "SH": "ANON",
+    "ST": "ANONYMOUS",
+    "LT": "ANONYMOUS",
+    "UT": "ANONYMOUS",
+    "IS": "0",
+    "DS": "0",
+    "AS": "000Y",
+    "SL": 0,
+    "SS": 0,
+    "UL": 0,
+    "US": 0,
+    "FL": 0.0,
+    "FD": 0.0,
+}
+
 # ── Known dummy / PS3.15 Z-action compliant values ────────────────────────────
-# These are values that anonymisers commonly write when the tag action is Z
-# (zero or dummy) rather than X (remove).  Their presence is a warning, not a
-# hard violation, in non-strict mode.
+# Derived programmatically from _VR_DUMMY_VALUES so the two never drift.
+# Additional entries cover common third-party anonymisers and edge cases.
 
 _KNOWN_DUMMY_STRINGS: frozenset[str] = frozenset(
-    {
+    {str(v).lower() for v in _VR_DUMMY_VALUES.values() if isinstance(v, str)}
+    | {
         "",
-        "^^^^^",
         "^",
-        "00000000",       # DA — zeroed date
-        "000000.000",     # TM — zeroed time
-        "anonymous",
+        "^^^^^",
+        "00000000",   # DA — zeroed date (alternate zero form)
         "unknown",
         "removed",
         "none",
@@ -155,39 +181,39 @@ def assess_phi_tags(dcm_bytes: bytes, strict: bool = True) -> AssessmentResult:
     """
     ds = pydicom.dcmread(io.BytesIO(dcm_bytes), stop_before_pixels=True)
 
-    violations: list[str] = []
-    warnings: list[str] = []
+    violations_set: set[str] = set()
+    warnings_set: set[str] = set()
     private_groups: set[str] = set()
 
-    # ── PS3.15 tag assessment ─────────────────────────────────────────────────
-    for tag, keyword in _PS315_REMOVE_TAGS.items():
-        if tag not in ds:
-            continue
-
+    # ── PS3.15 tag assessment — recurse into sequences via ds.walk() ──────────
+    # walk() visits every element at every nesting depth.  Using sets avoids
+    # double-counting the same keyword when the same PS3.15 tag appears at both
+    # top level and inside a sequence item.
+    def _check_elem(ds_inner: object, element: object) -> None:  # noqa: ARG001
+        tag = element.tag  # type: ignore[attr-defined]
+        keyword = _PS315_REMOVE_TAGS.get(tag)
+        if keyword is None:
+            return
+        value = element.value  # type: ignore[attr-defined]
         if strict:
-            violations.append(keyword)
+            violations_set.add(keyword)
         else:
-            elem = ds[tag]
-            value = elem.value
-
-            # Treat empty / zero-length as dummy
             if value is None or (isinstance(value, (str, bytes)) and len(value) == 0):
-                warnings.append(keyword)
+                warnings_set.add(keyword)
             elif _is_dummy_value(value):
-                warnings.append(keyword)
+                warnings_set.add(keyword)
             else:
-                violations.append(keyword)
+                violations_set.add(keyword)
 
-    # ── Private tag collection (both modes) ───────────────────────────────────
+    ds.walk(_check_elem)
+
+    # ── Private tag collection (top-level only per scope boundary) ────────────
     for elem in ds:
         if elem.tag.is_private:
             private_groups.add(hex(elem.tag.group))
 
-    violations.sort()
-    warnings.sort()
-
     return AssessmentResult(
-        violations=violations,
-        warnings=warnings,
+        violations=sorted(violations_set),
+        warnings=sorted(warnings_set),
         private_tag_groups=sorted(private_groups),
     )

@@ -43,6 +43,8 @@ from pydicom.sequence import Sequence
 from pydicom.tag import Tag
 from pydicom.uid import generate_uid
 
+from shared.validation import _VR_DUMMY_VALUES  # single source of truth for dummy values
+
 logger = logging.getLogger(__name__)
 
 # ── PS3.15 E.1 Safe Harbor deidentification attribute set ────────────────────
@@ -108,29 +110,7 @@ _PHI_TAGS: frozenset[Tag] = frozenset([
 _PRIVATE_BLOCK_CREATOR = "DICOM_PLATFORM"
 
 # ── Tag action helpers ────────────────────────────────────────────────────────
-
-# VR-appropriate dummy replacement values (PS3.15 E.3 Attribute Actions)
-_VR_DUMMY_VALUES: dict[str, Any] = {
-    "DA": "19000101",
-    "DT": "19000101000000.000000",
-    "TM": "000000.000000",
-    "PN": "ANONYMOUS^ANONYMOUS",
-    "LO": "ANONYMOUS",
-    "CS": "ANONYMOUS",
-    "SH": "ANON",
-    "ST": "ANONYMOUS",
-    "LT": "ANONYMOUS",
-    "UT": "ANONYMOUS",
-    "IS": "0",
-    "DS": "0",
-    "AS": "000Y",
-    "SL": 0,
-    "SS": 0,
-    "UL": 0,
-    "US": 0,
-    "FL": 0.0,
-    "FD": 0.0,
-}
+# _VR_DUMMY_VALUES is imported from shared.validation (single source of truth)
 
 
 def _offset_da(da_str: str, days: int) -> str:

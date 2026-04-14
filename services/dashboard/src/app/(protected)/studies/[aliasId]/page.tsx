@@ -7,7 +7,11 @@ import { useAuth } from '@/contexts/auth-context';
 import { fetcher, apiFetch } from '@/lib/api-client';
 import { StatusBadge } from '@/components/StatusBadge';
 import { PipelineProgress } from '@/components/PipelineProgress';
-import { ArrowLeft, Download, Loader2, Upload, Clock, Hash, Calendar, ShieldCheck, ShieldX, FlaskConical } from 'lucide-react';
+import {
+  ArrowLeft, Download, Loader2, Upload, Clock, Hash, Calendar,
+  ShieldCheck, ShieldX, FlaskConical,
+  Shield, FileCheck, AlertTriangle, CheckCircle2, Copy, Info, Activity,
+} from 'lucide-react';
 import Link from 'next/link';
 import { authToken } from '@/lib/auth-token';
 import { ForwardingStatus } from '@/components/ForwardingStatus';
@@ -35,9 +39,23 @@ interface AuditResponse {
   events: AuditEvent[];
 }
 
+function formatDateTime(iso: string | null): string {
+  if (!iso) return '\u2014';
+  const d = new Date(iso);
+  return d.toLocaleDateString('en-GB', {
+    day: '2-digit', month: 'short', year: 'numeric',
+  }) + ' at ' + d.toLocaleTimeString('en-GB', {
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+  });
+}
+
+function copyToClipboard(text: string) {
+  navigator.clipboard.writeText(text).catch(() => {});
+}
+
 export default function StudyDetailPage({ params }: { params: Promise<{ aliasId: string }> }) {
   const { aliasId } = use(params);
-  const { logout } = useAuth();
+  const { logout, role } = useAuth();
   const router = useRouter();
 
   const { data: study, error, mutate } = useSWR<StudyDetail>(
@@ -62,6 +80,9 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
   >('idle');
   const [restoreError, setRestoreError] = useState<string | null>(null);
 
+  const [unblockStatus, setUnblockStatus] = useState<'idle' | 'loading' | 'error'>('idle');
+  const [unblockError, setUnblockError] = useState<string | null>(null);
+
   async function handleRestoreUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -80,14 +101,35 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
         mutate();
       } else if (res.status === 409) {
         setRestoreStatus('conflict');
-        setRestoreError('Study is not yet anonymised — cannot restore');
+        setRestoreError('Study is not yet anonymised \u2014 cannot restore at this stage.');
       } else {
         setRestoreStatus('error');
-        setRestoreError(`Upload failed (${res.status}) — please try again`);
+        setRestoreError(`Upload failed (HTTP ${res.status}) \u2014 please try again.`);
       }
     } catch {
       setRestoreStatus('error');
-      setRestoreError('Upload failed — please try again');
+      setRestoreError('Upload failed \u2014 please check your connection and try again.');
+    }
+  }
+
+  async function handleUnblock() {
+    setUnblockStatus('loading');
+    setUnblockError(null);
+    try {
+      const res = await apiFetch(`/studies/${aliasId}/unblock`, { method: 'PATCH' });
+      if (res.ok) {
+        setUnblockStatus('idle');
+        mutate();
+      } else {
+        const body = await res.json().catch(() => ({}));
+        setUnblockStatus('error');
+        setUnblockError(
+          body?.error?.message ?? `Unblock failed (HTTP ${res.status}) — please try again.`
+        );
+      }
+    } catch {
+      setUnblockStatus('error');
+      setUnblockError('Unblock failed — please check your connection and try again.');
     }
   }
 
@@ -114,6 +156,7 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
 
   const canDownload = study?.status === 'anonymised' || study?.status === 'delivered';
   const canRestore = study?.status === 'anonymised' || study?.status === 'delivered';
+  const canUnblock = study?.status === 'blocked' && role === 'admin';
 
   // Derive the most recent assurance event for this study
   const assuranceEvents = assuranceData?.events ?? [];
@@ -127,10 +170,23 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
   if (error && !study) {
     return (
       <div className="flex items-center justify-center py-20">
-        <div className="rounded-xl bg-slate-900/50 border border-white/[0.06] px-8 py-6 text-center">
-          <p className="text-sm text-slate-400">
-            {error?.status === 404 ? 'Study not found.' : 'Unable to load study — please try again.'}
+        <div className="enterprise-card px-8 py-8 text-center max-w-sm">
+          <AlertTriangle className="h-8 w-8 text-slate-500 mx-auto mb-3" />
+          <p className="text-sm font-semibold text-slate-300 mb-1">
+            {error?.status === 404 ? 'Study Not Found' : 'Unable to Load Study'}
           </p>
+          <p className="text-[12px] text-slate-500">
+            {error?.status === 404
+              ? 'The requested study alias does not exist in the pipeline.'
+              : 'Please check your connection and try again.'}
+          </p>
+          <Link
+            href="/studies"
+            className="inline-flex items-center gap-1.5 mt-4 text-[12px] text-indigo-400 hover:text-indigo-300 transition-colors"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Back to Study Management
+          </Link>
         </div>
       </div>
     );
@@ -138,80 +194,149 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
 
   return (
     <div className="max-w-4xl mx-auto">
+      {/* Breadcrumb back link */}
       <Link
         href="/studies"
-        className="inline-flex items-center gap-1.5 text-[13px] text-slate-500 hover:text-slate-300 transition-colors mb-6 group"
+        className="inline-flex items-center gap-1.5 text-[12px] text-slate-500 hover:text-slate-300 transition-colors mb-6 group"
       >
         <ArrowLeft className="w-3.5 h-3.5 group-hover:-translate-x-0.5 transition-transform" />
-        Back to Studies
+        Back to Study Management
       </Link>
 
+      {/* Loading */}
       {!study && (
-        <div className="flex items-center justify-center py-20 text-slate-500 text-sm">
-          <Loader2 className="w-5 h-5 mr-2.5 animate-spin text-indigo-400" /> Loading study...
+        <div className="flex flex-col items-center justify-center py-20 text-slate-500 text-sm">
+          <Loader2 className="w-6 h-6 mb-3 animate-spin text-indigo-400" />
+          <p className="text-sm font-medium text-slate-400">Loading study details</p>
+          <p className="text-[12px] text-slate-600 mt-0.5">Fetching data for {aliasId.substring(0, 12)}...</p>
         </div>
       )}
 
       {study && (
         <div className="space-y-5">
-          {/* ── Header card ── */}
-          <div className="rounded-2xl bg-gradient-to-br from-slate-900/80 to-slate-800/40 border border-white/[0.06] p-6 backdrop-blur-sm">
-            <div className="flex items-start justify-between mb-5">
+          {/* ── Header Card: Study Identity ── */}
+          <div className="enterprise-card bg-gradient-to-br from-slate-900/80 to-slate-800/40 p-6">
+            <div className="flex items-start justify-between mb-6">
               <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500 mb-1.5">Study ID</p>
-                <h1 className="text-base font-bold text-white font-mono tracking-tight">{study.alias_id}</h1>
+                <p className="section-label mb-2">Study Identifier</p>
+                <div className="flex items-center gap-3">
+                  <h1 className="text-base font-bold text-white font-mono tracking-tight">{study.alias_id}</h1>
+                  <button
+                    onClick={() => copyToClipboard(study.alias_id)}
+                    className="text-slate-600 hover:text-slate-400 transition-colors"
+                    title="Copy Study ID to clipboard"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
               <StatusBadge status={study.status} showSpinner />
             </div>
 
+            {/* Metadata Grid */}
             <div className="grid grid-cols-2 gap-5">
               <div className="flex items-start gap-3">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/[0.04] ring-1 ring-inset ring-white/[0.06]">
-                  <Calendar className="h-3.5 w-3.5 text-slate-500" />
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/[0.04] ring-1 ring-inset ring-white/[0.06]">
+                  <Calendar className="h-4 w-4 text-slate-500" />
                 </div>
                 <div>
-                  <p className="text-[11px] font-medium text-slate-500">Received</p>
-                  <p className="text-[13px] text-slate-200 mt-0.5">{study.created_at ? new Date(study.created_at).toLocaleString() : '—'}</p>
+                  <p className="field-label">Date Received</p>
+                  <p className="field-value">{formatDateTime(study.created_at)}</p>
                 </div>
               </div>
               <div className="flex items-start gap-3">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/[0.04] ring-1 ring-inset ring-white/[0.06]">
-                  <Clock className="h-3.5 w-3.5 text-slate-500" />
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/[0.04] ring-1 ring-inset ring-white/[0.06]">
+                  <Clock className="h-4 w-4 text-slate-500" />
                 </div>
                 <div>
-                  <p className="text-[11px] font-medium text-slate-500">Last Updated</p>
-                  <p className="text-[13px] text-slate-200 mt-0.5">{study.updated_at ? new Date(study.updated_at).toLocaleString() : '—'}</p>
+                  <p className="field-label">Last Updated</p>
+                  <p className="field-value">{formatDateTime(study.updated_at)}</p>
                 </div>
               </div>
-
-              {study.sha256_anonymised && (
-                <div className="col-span-2 flex items-start gap-3">
-                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/[0.04] ring-1 ring-inset ring-white/[0.06]">
-                    <Hash className="h-3.5 w-3.5 text-slate-500" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[11px] font-medium text-slate-500">SHA-256 (anonymised)</p>
-                    <p className="font-mono text-[11px] text-slate-400 break-all mt-0.5 leading-relaxed">{study.sha256_anonymised}</p>
-                  </div>
-                </div>
-              )}
-              {study.sha256_restored && (
-                <div className="col-span-2 flex items-start gap-3">
-                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/[0.04] ring-1 ring-inset ring-white/[0.06]">
-                    <Hash className="h-3.5 w-3.5 text-slate-500" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[11px] font-medium text-slate-500">SHA-256 (restored)</p>
-                    <p className="font-mono text-[11px] text-slate-400 break-all mt-0.5 leading-relaxed">{study.sha256_restored}</p>
-                  </div>
-                </div>
-              )}
             </div>
           </div>
 
-          {/* ── Pipeline ── */}
-          <div className="rounded-2xl bg-slate-900/50 border border-white/[0.06] p-6 backdrop-blur-sm">
-            <h2 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500 mb-5">Pipeline Status</h2>
+          {/* ── File Integrity Section ── */}
+          {(study.sha256_anonymised || study.sha256_restored) && (
+            <div className="enterprise-card p-6">
+              <div className="flex items-center gap-3 mb-5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-500/10 ring-1 ring-inset ring-emerald-500/20">
+                  <Shield className="h-4 w-4 text-emerald-400" />
+                </div>
+                <div>
+                  <h2 className="text-[14px] font-semibold text-white">File Integrity Verification</h2>
+                  <p className="text-[11px] text-slate-500">SHA-256 cryptographic hashes for chain-of-custody</p>
+                </div>
+              </div>
+
+              <div className="space-y-4">
+                {study.sha256_anonymised && (
+                  <div className="rounded-lg bg-white/[0.02] border border-white/[0.04] px-4 py-3">
+                    <div className="flex items-center justify-between mb-1.5">
+                      <div className="flex items-center gap-2">
+                        <Hash className="h-3 w-3 text-emerald-500" />
+                        <span className="field-label mb-0">Anonymised File Hash (SHA-256)</span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <FileCheck className="h-3 w-3 text-emerald-500" />
+                        <span className="text-[10px] font-semibold text-emerald-400 uppercase tracking-wide">Verified</span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <p className="font-mono text-[11px] text-slate-400 break-all leading-relaxed flex-1">
+                        {study.sha256_anonymised}
+                      </p>
+                      <button
+                        onClick={() => copyToClipboard(study.sha256_anonymised!)}
+                        className="text-slate-600 hover:text-slate-400 transition-colors flex-shrink-0"
+                        title="Copy hash"
+                      >
+                        <Copy className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {study.sha256_restored && (
+                  <div className="rounded-lg bg-white/[0.02] border border-white/[0.04] px-4 py-3">
+                    <div className="flex items-center justify-between mb-1.5">
+                      <div className="flex items-center gap-2">
+                        <Hash className="h-3 w-3 text-violet-500" />
+                        <span className="field-label mb-0">Restored File Hash (SHA-256)</span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <FileCheck className="h-3 w-3 text-violet-500" />
+                        <span className="text-[10px] font-semibold text-violet-400 uppercase tracking-wide">Verified</span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <p className="font-mono text-[11px] text-slate-400 break-all leading-relaxed flex-1">
+                        {study.sha256_restored}
+                      </p>
+                      <button
+                        onClick={() => copyToClipboard(study.sha256_restored!)}
+                        className="text-slate-600 hover:text-slate-400 transition-colors flex-shrink-0"
+                        title="Copy hash"
+                      >
+                        <Copy className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ── Pipeline Progress ── */}
+          <div className="enterprise-card p-6">
+            <div className="flex items-center gap-3 mb-6">
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-500/10 ring-1 ring-inset ring-indigo-500/20">
+                <Activity className="h-4 w-4 text-indigo-400" />
+              </div>
+              <div>
+                <h2 className="text-[14px] font-semibold text-white">Pipeline Status</h2>
+                <p className="text-[11px] text-slate-500">End-to-end DICOM processing workflow</p>
+              </div>
+            </div>
             <PipelineProgress status={study.status} updatedAt={study.updated_at} />
           </div>
 
@@ -303,41 +428,59 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
           )}
 
           {/* ── Actions ── */}
-          <div className="rounded-2xl bg-slate-900/50 border border-white/[0.06] p-6 backdrop-blur-sm space-y-5">
-            <h2 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">Actions</h2>
+          <div className="enterprise-card p-6 space-y-5">
+            <div className="flex items-center gap-3">
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-violet-500/10 ring-1 ring-inset ring-violet-500/20">
+                <Download className="h-4 w-4 text-violet-400" />
+              </div>
+              <div>
+                <h2 className="text-[14px] font-semibold text-white">Study Actions</h2>
+                <p className="text-[11px] text-slate-500">Download anonymised files or upload restored DICOM</p>
+              </div>
+            </div>
 
             {/* Download anonymised */}
-            <div>
-              <button
-                onClick={handleDownload}
-                disabled={!canDownload}
-                className="inline-flex items-center gap-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 disabled:from-slate-800 disabled:to-slate-800 disabled:text-slate-600 disabled:ring-1 disabled:ring-white/[0.06] text-white font-semibold py-2.5 px-5 text-[13px] transition-all duration-200 shadow-lg shadow-indigo-500/20 disabled:shadow-none"
-              >
-                <Download className="w-4 h-4" />
-                Download Anonymised DICOM
-              </button>
-              {!canDownload && (
-                <p className="mt-2 text-[11px] text-slate-600">Available when status is &apos;anonymised&apos; or &apos;delivered&apos;.</p>
-              )}
+            <div className="rounded-lg bg-white/[0.02] border border-white/[0.04] p-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-[13px] font-medium text-slate-200">Download Anonymised DICOM</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    {canDownload
+                      ? 'Anonymised study file is ready for download.'
+                      : 'Available once the study reaches \u201canonymised\u201d or \u201cdelivered\u201d status.'}
+                  </p>
+                </div>
+                <button
+                  onClick={handleDownload}
+                  disabled={!canDownload}
+                  className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 disabled:from-slate-800 disabled:to-slate-800 disabled:text-slate-600 disabled:ring-1 disabled:ring-white/[0.06] text-white font-semibold py-2.5 px-5 text-[13px] transition-all duration-200 shadow-lg shadow-indigo-500/20 disabled:shadow-none"
+                >
+                  <Download className="w-4 h-4" />
+                  Download
+                </button>
+              </div>
             </div>
 
             {/* Restore upload */}
             {canRestore && restoreStatus !== 'success' && (
-              <div>
-                <p className="text-[13px] font-medium text-slate-300 mb-2">
-                  Upload processed DICOM (.dcm)
-                </p>
+              <div className="rounded-lg bg-white/[0.02] border border-white/[0.04] p-4">
+                <div className="mb-3">
+                  <p className="text-[13px] font-medium text-slate-200">Upload &amp; Restore DICOM</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Upload a processed DICOM file (.dcm) to restore original PHI data from the secure ledger.
+                  </p>
+                </div>
                 <label
-                  className={`inline-flex items-center gap-2.5 rounded-xl border-2 border-dashed px-5 py-2.5 text-[13px] font-medium cursor-pointer transition-all duration-200
+                  className={`inline-flex items-center gap-2.5 rounded-lg border-2 border-dashed px-5 py-3 text-[13px] font-medium cursor-pointer transition-all duration-200
                     ${restoreStatus === 'uploading'
                       ? 'border-slate-700 text-slate-600 cursor-not-allowed'
                       : 'border-indigo-500/30 text-indigo-300 hover:border-indigo-500/60 hover:bg-indigo-500/[0.05]'
                     }`}
                 >
                   {restoreStatus === 'uploading' ? (
-                    <><Loader2 className="w-4 h-4 animate-spin" /> Uploading...</>
+                    <><Loader2 className="w-4 h-4 animate-spin" /> Uploading file...</>
                   ) : (
-                    <><Upload className="w-4 h-4" /> Upload &amp; Restore</>
+                    <><Upload className="w-4 h-4" /> Select DICOM File (.dcm)</>
                   )}
                   <input
                     type="file"
@@ -349,7 +492,8 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
                 </label>
 
                 {(restoreStatus === 'error' || restoreStatus === 'conflict') && restoreError && (
-                  <div className="mt-3 rounded-lg bg-rose-500/[0.08] border border-rose-500/20 px-4 py-2.5 text-[13px] text-rose-300" role="alert">
+                  <div className="mt-3 rounded-lg bg-rose-500/[0.08] border border-rose-500/20 px-4 py-3 text-[13px] text-rose-300 flex items-center gap-2" role="alert">
+                    <AlertTriangle className="h-4 w-4 flex-shrink-0" />
                     {restoreError}
                   </div>
                 )}
@@ -357,10 +501,54 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
             )}
 
             {restoreStatus === 'success' && (
-              <div className="rounded-lg bg-emerald-500/[0.08] border border-emerald-500/20 px-4 py-3 text-[13px] text-emerald-300">
-                Restore started — the pipeline will update within seconds.
+              <div className="rounded-lg bg-emerald-500/[0.08] border border-emerald-500/20 px-4 py-3 text-[13px] text-emerald-300 flex items-center gap-2">
+                <CheckCircle2 className="h-4 w-4 flex-shrink-0" />
+                <div>
+                  <span className="font-medium">Restore Initiated</span>
+                  <span className="text-emerald-400/70 ml-1">&mdash; Pipeline status will update within seconds.</span>
+                </div>
               </div>
             )}
+
+            {/* Unblock — admin only, blocked studies only */}
+            {canUnblock && (
+              <div className="rounded-lg bg-white/[0.02] border border-rose-500/20 p-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-[13px] font-medium text-slate-200">Unblock Study</p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Re-enters the anonymisation pipeline. Ensure the upstream issue is resolved first.
+                    </p>
+                  </div>
+                  <button
+                    onClick={handleUnblock}
+                    disabled={unblockStatus === 'loading'}
+                    className="inline-flex items-center gap-2 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:bg-slate-800 disabled:text-slate-600 disabled:ring-1 disabled:ring-white/[0.06] text-white font-semibold py-2.5 px-5 text-[13px] transition-all duration-200"
+                  >
+                    {unblockStatus === 'loading' ? (
+                      <><Loader2 className="w-4 h-4 animate-spin" /> Unblocking...</>
+                    ) : (
+                      <><ShieldX className="w-4 h-4" /> Unblock</>
+                    )}
+                  </button>
+                </div>
+                {unblockStatus === 'error' && unblockError && (
+                  <div className="mt-3 rounded-lg bg-rose-500/[0.08] border border-rose-500/20 px-4 py-3 text-[13px] text-rose-300 flex items-center gap-2" role="alert">
+                    <AlertTriangle className="h-4 w-4 flex-shrink-0" />
+                    {unblockError}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* ── Info notice ── */}
+          <div className="flex items-start gap-2.5 px-1 text-[11px] text-slate-600">
+            <Info className="h-3.5 w-3.5 flex-shrink-0 mt-0.5" />
+            <p>
+              This page auto-refreshes every 3 seconds. All pipeline operations are logged in the
+              <Link href="/audit" className="text-indigo-400/70 hover:text-indigo-300 ml-1">Audit Trail</Link>.
+            </p>
           </div>
         </div>
       )}

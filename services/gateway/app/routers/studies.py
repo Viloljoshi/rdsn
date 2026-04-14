@@ -29,14 +29,14 @@ from minio import Minio
 from minio.error import S3Error
 from pydantic import BaseModel, Field
 from shared.event_publisher import publish_study_status
-from shared.queue_names import DELIVER_JOBS, RESTORE_JOBS
+from shared.queue_names import ANON_JOBS, DELIVER_JOBS, RESTORE_JOBS
 from .. import webhook_config
 from shared.study_status import StudyStatus
 from stream_zip import ZIP_64, stream_zip
 
 from .. import db, minio_client, redis_client
 from ..config import GatewaySettings
-from ..dependencies import get_current_user
+from ..dependencies import get_current_user, require_admin
 
 
 @lru_cache(maxsize=1)
@@ -618,4 +618,133 @@ async def download_restored(
             "Content-Disposition": f'attachment; filename="study_{alias_id}_restored.zip"',
             "X-Accel-Buffering": "no",
         },
+    )
+
+
+@router.patch("/{alias_id}/unblock")
+async def unblock_study(
+    alias_id: str,
+    user: dict = Depends(require_admin),
+    pool: asyncpg.Pool = Depends(db.get_pool),
+    rdb: redis.Redis = Depends(redis_client.get_client),
+):
+    """Transition a blocked study back to received and re-enqueue in ANON_JOBS.
+
+    Admin only.  Returns 404 if not found, 409 if status is not 'blocked'.
+    Re-enters the full anonymisation pipeline (not just re-forwarding) so that
+    any upstream fix (PACS resend, profile update) is applied before the next
+    forwarding attempt.
+    """
+    org_id = user["org_id"]
+
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            SELECT alias_id::text, status, study_instance_uid
+            FROM studies
+            WHERE org_id = $1 AND alias_id = $2::uuid
+            """,
+            org_id,
+            alias_id,
+        )
+
+    if row is None:
+        return JSONResponse(
+            status_code=404,
+            content=_err("study_not_found", "Study not found"),
+        )
+
+    if row["status"] != StudyStatus.blocked:
+        return JSONResponse(
+            status_code=409,
+            content=_err(
+                "not_blocked",
+                f"Study is not in blocked status (current: {row['status']}). "
+                "Only blocked studies can be unblocked.",
+            ),
+        )
+
+    # Conditional UPDATE — prevents double-unblock under concurrent requests.
+    async with pool.acquire() as conn:
+        rowcount_str = await conn.execute(
+            """
+            UPDATE studies
+            SET status = $1, updated_at = now()
+            WHERE org_id = $2 AND alias_id = $3::uuid AND status = $4
+            """,
+            StudyStatus.received,
+            org_id,
+            alias_id,
+            StudyStatus.blocked,
+        )
+
+    updated = int(rowcount_str.split()[-1])
+    if updated == 0:
+        # Race: concurrent unblock already succeeded.
+        return JSONResponse(
+            status_code=409,
+            content=_err("not_blocked", "Study was already unblocked by a concurrent request"),
+        )
+
+    # Enqueue re-anonymisation.  If rpush fails, roll back the status so the study
+    # doesn't land at 'received' with no queue entry (stale-scan does not cover
+    # 'received', so it would wait indefinitely without this compensating rollback).
+    job = json.dumps({"org_id": org_id, "study_uid": row["study_instance_uid"]})
+    try:
+        rdb.rpush(ANON_JOBS, job)
+    except Exception:
+        logger.exception(
+            "rpush ANON_JOBS failed after unblock — rolling back status to blocked: "
+            "org=%s alias_id=%s",
+            org_id,
+            alias_id,
+        )
+        try:
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    UPDATE studies SET status = $1, updated_at = now()
+                    WHERE org_id = $2 AND alias_id = $3::uuid
+                    """,
+                    StudyStatus.blocked,
+                    org_id,
+                    alias_id,
+                )
+        except Exception:
+            logger.exception(
+                "Rollback also failed: org=%s alias_id=%s — study is stuck at received",
+                org_id,
+                alias_id,
+            )
+        return JSONResponse(
+            status_code=500,
+            content=_err("queue_error", "Failed to enqueue re-anonymisation job. Status rolled back."),
+        )
+
+    logger.info("Unblocked study and re-enqueued in ANON_JOBS: org=%s alias_id=%s", org_id, alias_id)
+
+    # Fire-and-forget audit event — must never delay or roll back the 200 OK.
+    try:
+        audit_url = _gateway_settings().audit_log_url
+        import httpx as _httpx
+        async with _httpx.AsyncClient(base_url=audit_url, timeout=5.0) as client:
+            await client.post(
+                "/internal/events",
+                json={
+                    "event_type": "study.unblocked",
+                    "org_id": org_id,
+                    "alias_id": alias_id,
+                    "actor": user.get("sub"),
+                    "outcome": "success",
+                    "metadata": {},
+                },
+            )
+    except Exception:
+        logger.warning(
+            "Failed to record study.unblocked audit event: org=%s alias_id=%s", org_id, alias_id
+        )
+
+    return JSONResponse(
+        status_code=200,
+        content={"alias_id": alias_id, "status": StudyStatus.received},
     )
