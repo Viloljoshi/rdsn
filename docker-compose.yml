@@ -597,8 +597,11 @@ services:
       DICOM_AE_TITLE: ${DICOM_AE_TITLE:-DICOM_SCP}
       ADMIN_USERNAME: admin
       ADMIN_PASSWORD: ${AUTH_ADMIN_PASSWORD:-admin}
+      PACS_SCP_PORT: ${PACS_SCP_PORT:-11113}
+      PACS_SCP_AE_TITLE: ${PACS_SCP_AE_TITLE:-PACS_SIM}
     ports:
       - "127.0.0.1:3002:3002"
+      - "127.0.0.1:11113:11113"
     networks:
       # frontend: browser access on port 3002
       # backend: backend services POST webhooks to http://pacs-simulator:3002/api/webhook
@@ -609,4 +612,30 @@ services:
         condition: service_healthy
       dicom-scp:
         condition: service_healthy
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # AI Vendor Simulator (demo profile only)
+  # Acts as a mock AI vendor — receives anonymised studies via C-STORE, waits
+  # AI_PROCESSING_DELAY_SECONDS, generates a DICOM Basic Text SR with the same
+  # StudyInstanceUID, and C-STOREs it back to the platform's DICOM SCP.
+  # ---------------------------------------------------------------------------
+  ai-vendor-simulator:
+    profiles: [pacs_simulator]
+    build:
+      context: .
+      dockerfile: services/ai_vendor_simulator/Dockerfile
+      target: runtime
+    environment:
+      SCP_AE_TITLE: ${AI_VENDOR_AE_TITLE:-AI_VENDOR}
+      SCP_PORT: ${AI_VENDOR_SCP_PORT:-11115}
+      PLATFORM_SCP_HOST: dicom-scp
+      PLATFORM_SCP_PORT: 11112
+      PLATFORM_SCP_AE_TITLE: ${DICOM_AE_TITLE:-DICOM_SCP}
+      AI_PROCESSING_DELAY_SECONDS: ${AI_PROCESSING_DELAY_SECONDS:-3}
+    networks:
+      # frontend: receives C-STORE from forward-engine, sends SR back to dicom-scp
+      # (both are on the frontend network)
+      - frontend
+      - monitoring
     restart: unless-stopped
