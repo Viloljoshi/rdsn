@@ -1,0 +1,9 @@
+[project]
+name = "ai_vendor_simulator"
+version = "0.1.0"
+description = "RadiantShield — Demo AI vendor simulator (DICOM C-STORE SCP)"
+requires-python = ">=3.12"
+dependencies = [
+    "pynetdicom>=3.0.4",
+    "pydicom>=3.0.2",
+]
