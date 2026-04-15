@@ -30,6 +30,13 @@ try:
 except ImportError:  # pragma: no cover
     _events_module = None  # type: ignore[assignment]
 
+# Worklist is the unified UI state. Import defensively so legacy queue tests
+# that don't care about the worklist still work.
+try:
+    from . import worklist as _worklist_module
+except ImportError:  # pragma: no cover
+    _worklist_module = None  # type: ignore[assignment]
+
 logger = logging.getLogger(__name__)
 
 MAX_HISTORY = 50
@@ -163,6 +170,11 @@ def add_study_file(filename: str, data: bytes) -> str:
         "files_total": _studies[study_uid]["files_total"],
         "files_sent": _studies[study_uid]["files_sent"],
     })
+    if _worklist_module is not None:
+        try:
+            _worklist_module.record_upload(study_uid, filename, data)
+        except Exception:  # pragma: no cover
+            logger.debug("worklist.record_upload failed — ignoring", exc_info=True)
     return study_uid
 
 
@@ -208,6 +220,15 @@ def add_study_files_batch(files: list[tuple[str, bytes]]) -> int:
                 "files_total": entry["files_total"],
                 "files_sent": entry["files_sent"],
             })
+
+    # Mirror every uploaded file into the worklist (one record_upload call per
+    # file so files_received increments accurately).
+    if _worklist_module is not None:
+        for study_uid, _, data in parsed:
+            try:
+                _worklist_module.record_upload(study_uid, "", data)
+            except Exception:  # pragma: no cover
+                logger.debug("worklist.record_upload failed — ignoring", exc_info=True)
 
     return len(parsed)
 

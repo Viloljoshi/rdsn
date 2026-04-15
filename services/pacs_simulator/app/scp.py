@@ -45,8 +45,37 @@ def _sop_class_description(sop_class_uid: str) -> str:
     return f"DICOM ({truncated}{suffix})"
 
 
+def _extract_sr_text(ds) -> str | None:
+    """Return the concatenated TextValue from an SR's ContentSequence, or None.
+
+    Safe against missing fields, non-SR datasets, and malformed sequences —
+    returns None on any error rather than raising. Multiple TEXT items are
+    joined with newlines in document order.
+    """
+    try:
+        content = getattr(ds, "ContentSequence", None)
+        if not content:
+            return None
+        texts = []
+        for item in content:
+            if str(getattr(item, "ValueType", "")) == "TEXT":
+                value = getattr(item, "TextValue", None)
+                if value:
+                    texts.append(str(value))
+        if not texts:
+            return None
+        return "\n".join(texts)
+    except Exception:
+        return None
+
+
 def handle_store(event) -> int:
-    """Accept each inbound dataset and store metadata in _results."""
+    """Accept each inbound dataset and store metadata in _results.
+
+    For Basic Text SR (and other SR variants), also extract the report text
+    and link the result to the worklist by StudyInstanceUID. C-STORE
+    success status is returned regardless of bookkeeping outcomes.
+    """
     # events module is imported lazily; scp.py is loaded before events finishes
     # initialising when imported transitively through main.py.
     from . import events as _events_module
@@ -55,12 +84,25 @@ def handle_store(event) -> int:
     sop_instance_uid = str(getattr(ds, "SOPInstanceUID", "unknown"))
     sop_class_uid = str(getattr(ds, "SOPClassUID", ""))
     sop_class_desc = _sop_class_description(sop_class_uid)
+    study_instance_uid = str(getattr(ds, "StudyInstanceUID", "")) or None
+
+    # Source AE title from the requesting association (best-effort).
+    try:
+        source_ae = getattr(event.assoc.requestor, "ae_title", "").strip() or None
+    except Exception:
+        source_ae = None
+
+    report_text = _extract_sr_text(ds)
+    timestamp = datetime.now(timezone.utc).isoformat()
 
     entry = {
         "filename": f"{sop_instance_uid}.dcm",
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": timestamp,
         "sop_class_desc": sop_class_desc,
         "sop_instance_uid": sop_instance_uid,
+        "study_instance_uid": study_instance_uid,
+        "report_text": report_text,
+        "source_ae": source_ae,
     }
 
     with _lock:
@@ -75,6 +117,24 @@ def handle_store(event) -> int:
     except Exception:
         logger.debug("events.broadcast failed — ignoring", exc_info=True)
 
+    # Link to the worklist so the row's Result + AI checkpoints flip and the
+    # SR text becomes available in the row detail panel. Only meaningful when
+    # the SR carries a StudyInstanceUID; lazy-row creation is safe for the
+    # case where the PACS Simulator never sent the originating study.
+    if study_instance_uid:
+        try:
+            from . import worklist as _worklist_module
+
+            _worklist_module.apply_result(
+                study_instance_uid,
+                report_text=report_text,
+                sop_class_desc=sop_class_desc,
+                source_ae=source_ae,
+                received_at=timestamp,
+            )
+        except Exception:
+            logger.debug("worklist.apply_result failed — ignoring", exc_info=True)
+
     return 0x0000  # C-STORE Success
 
 
@@ -82,6 +142,12 @@ def get_results() -> list[dict]:
     """Return all received results, newest first."""
     with _lock:
         return list(_results)
+
+
+def reset() -> None:
+    """Clear all received results. Demo-only; called from /api/worklist/reset."""
+    with _lock:
+        _results.clear()
 
 
 # ── Start the SCP at module import time (non-blocking) ───────────────────────

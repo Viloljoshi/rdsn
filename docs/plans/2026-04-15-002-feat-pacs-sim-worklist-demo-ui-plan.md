@@ -1,7 +1,7 @@
 ---
 title: "feat: PACS Simulator Worklist-Style Demo UI"
 type: feat
-status: active
+status: completed
 date: 2026-04-15
 origin: docs/brainstorms/2026-04-15-007-pacs-sim-worklist-demo-ui-requirements.md
 ---
@@ -257,7 +257,7 @@ Worklist row state machine:
 
 ## Implementation Units
 
-- [ ] **Unit 1: Worklist state module and header cache on upload**
+- [x] **Unit 1: Worklist state module and header cache on upload**
 
 **Goal:** Introduce `worklist.py` as the single source of truth for the
 unified worklist (per-study cached headers, alias map, checkpoint state,
@@ -330,7 +330,7 @@ received SR text). Extend the upload path in `queue.py` to populate it.
 
 ---
 
-- [ ] **Unit 2: SCP handler parses SR TextValue and links to worklist**
+- [x] **Unit 2: SCP handler parses SR TextValue and links to worklist**
 
 **Goal:** Extend the pacs-sim SCP's `handle_store` to extract the Basic Text
 SR report text from `ContentSequence` and register the result with the
@@ -388,7 +388,7 @@ worklist module, matching by `StudyInstanceUID`.
 
 ---
 
-- [ ] **Unit 3: New worklist HTTP endpoints + SSE integration**
+- [x] **Unit 3: New worklist HTTP endpoints + SSE integration**
 
 **Goal:** Expose the new worklist data shape via `/api/worklist`,
 `/api/worklist/<study_uid>/anonymised-headers`, and
@@ -462,7 +462,7 @@ updates into the worklist module.
 
 ---
 
-- [ ] **Unit 4: Frontend — worklist layout, toolbar, live updates**
+- [x] **Unit 4: Frontend — worklist layout, toolbar, live updates**
 
 **Goal:** Replace the four-panel UI in `index.html` with a single worklist
 page: sticky toolbar, table with 10 columns, empty state, live updates
@@ -524,7 +524,7 @@ driven by SSE.
 
 ---
 
-- [ ] **Unit 5: Frontend — row detail accordion (three sections)**
+- [x] **Unit 5: Frontend — row detail accordion (three sections)**
 
 **Goal:** Add the clickable row detail accordion with Study info,
 Anonymisation Proof, and AI Report sections.
@@ -578,7 +578,7 @@ Anonymisation Proof, and AI Report sections.
 
 ---
 
-- [ ] **Unit 6: Retire superseded endpoints and reconcile tests**
+- [x] **Unit 6: Retire superseded endpoints and reconcile tests**
 
 **Goal:** Remove routes that the new worklist supersedes, remove dead
 CSS / HTML from the old four-panel layout, and keep the test suite green.

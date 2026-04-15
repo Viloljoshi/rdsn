@@ -5,8 +5,7 @@ are verified without hitting a real DICOM SCP.
 """
 
 import io
-import time
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock, patch
 
 import pydicom
 import pydicom.uid

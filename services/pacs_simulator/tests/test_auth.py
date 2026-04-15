@@ -1,6 +1,5 @@
 """Tests for app.auth — auto-login and silent re-auth."""
 
-import importlib
 from unittest.mock import MagicMock, patch
 
 import pytest

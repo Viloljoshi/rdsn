@@ -12,15 +12,46 @@ os.environ.setdefault("PACS_SCP_AUTOSTART", "0")
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _make_store_event(sop_instance_uid: str = "1.2.3", sop_class_uid: str = "1.2.840.10008.5.1.4.1.1.88.11"):
-    """Build a minimal mock EVT_C_STORE event."""
-    ds = MagicMock()
+def _make_store_event(
+    sop_instance_uid: str = "1.2.3",
+    sop_class_uid: str = "1.2.840.10008.5.1.4.1.1.88.11",
+    *,
+    study_instance_uid: str | None = None,
+    content_sequence: list | None = None,
+    source_ae: str = "AI_VENDOR",
+):
+    """Build a minimal mock EVT_C_STORE event.
+
+    ``content_sequence`` accepts a list of objects exposing ``ValueType`` and
+    ``TextValue`` attributes (use MagicMock or a small dataclass). Defaults to
+    no ContentSequence.
+    """
+    ds = MagicMock(spec=["SOPInstanceUID", "SOPClassUID", "StudyInstanceUID", "ContentSequence"])
     ds.SOPInstanceUID = sop_instance_uid
     ds.SOPClassUID = sop_class_uid
+    ds.StudyInstanceUID = study_instance_uid if study_instance_uid is not None else ""
+    if content_sequence is None:
+        # MagicMock(spec=[...]) raises AttributeError on undeclared attrs;
+        # for the "no SR text" path we want getattr(ds, "ContentSequence")
+        # to return None, mimicking pydicom's behavior for absent tags.
+        ds.ContentSequence = None
+    else:
+        ds.ContentSequence = content_sequence
 
     event = MagicMock()
     event.dataset = ds
+    event.assoc.requestor.ae_title = source_ae
     return event
+
+
+def _content_item(value_type: str, text_value: str | None = None):
+    item = MagicMock(spec=["ValueType", "TextValue"])
+    item.ValueType = value_type
+    if text_value is None:
+        item.TextValue = None
+    else:
+        item.TextValue = text_value
+    return item
 
 
 # ---------------------------------------------------------------------------
@@ -185,6 +216,164 @@ def test_get_results_returns_copy_newest_first():
         # Verify it's a copy (mutations don't affect internal state)
         results.clear()
         assert len(scp_mod.get_results()) == 2
+    finally:
+        with scp_mod._lock:
+            scp_mod._results[:] = original_results
+
+
+# ---------------------------------------------------------------------------
+# SR text extraction (_extract_sr_text)
+# ---------------------------------------------------------------------------
+
+def test_extract_sr_text_basic_text_sr():
+    """Single TEXT item in ContentSequence returns its TextValue."""
+    from app.scp import _extract_sr_text
+
+    ds = MagicMock(spec=["ContentSequence"])
+    ds.ContentSequence = [_content_item("TEXT", "No significant findings.")]
+    assert _extract_sr_text(ds) == "No significant findings."
+
+
+def test_extract_sr_text_multiple_text_items_joined_with_newlines():
+    from app.scp import _extract_sr_text
+
+    ds = MagicMock(spec=["ContentSequence"])
+    ds.ContentSequence = [
+        _content_item("TEXT", "First line."),
+        _content_item("TEXT", "Second line."),
+    ]
+    assert _extract_sr_text(ds) == "First line.\nSecond line."
+
+
+def test_extract_sr_text_skips_non_text_items():
+    """ContentSequence items with non-TEXT ValueType are ignored."""
+    from app.scp import _extract_sr_text
+
+    ds = MagicMock(spec=["ContentSequence"])
+    ds.ContentSequence = [
+        _content_item("CONTAINER"),
+        _content_item("TEXT", "Only this."),
+        _content_item("CODE"),
+    ]
+    assert _extract_sr_text(ds) == "Only this."
+
+
+def test_extract_sr_text_no_content_sequence_returns_none():
+    from app.scp import _extract_sr_text
+
+    ds = MagicMock(spec=["ContentSequence"])
+    ds.ContentSequence = None
+    assert _extract_sr_text(ds) is None
+
+
+def test_extract_sr_text_text_value_missing_returns_none():
+    """ContentSequence with TEXT items but no TextValue returns None."""
+    from app.scp import _extract_sr_text
+
+    ds = MagicMock(spec=["ContentSequence"])
+    ds.ContentSequence = [_content_item("TEXT", None)]
+    assert _extract_sr_text(ds) is None
+
+
+# ---------------------------------------------------------------------------
+# handle_store: SR + worklist linking
+# ---------------------------------------------------------------------------
+
+def test_handle_store_links_sr_to_worklist_by_study_uid():
+    """When an SR carries StudyInstanceUID, worklist.apply_result is called."""
+    import app.scp as scp_mod
+
+    event = _make_store_event(
+        "sr.1.2.3",
+        "1.2.840.10008.5.1.4.1.1.88.11",
+        study_instance_uid="study.42",
+        content_sequence=[_content_item("TEXT", "Report body.")],
+        source_ae="AI_VENDOR",
+    )
+
+    fake_apply = MagicMock()
+    original_results = list(scp_mod._results)
+    try:
+        with patch("app.events.broadcast"), \
+             patch("app.worklist.apply_result", fake_apply):
+            result = scp_mod.handle_store(event)
+
+        assert result == 0x0000
+        fake_apply.assert_called_once()
+        kwargs = fake_apply.call_args.kwargs
+        assert fake_apply.call_args.args[0] == "study.42"
+        assert kwargs["report_text"] == "Report body."
+        assert kwargs["sop_class_desc"] == "Basic Text SR"
+        assert kwargs["source_ae"] == "AI_VENDOR"
+    finally:
+        with scp_mod._lock:
+            scp_mod._results[:] = original_results
+
+
+def test_handle_store_no_study_uid_skips_worklist_call():
+    """When the dataset has no StudyInstanceUID, apply_result is not called."""
+    import app.scp as scp_mod
+
+    event = _make_store_event(
+        "sr.no-study",
+        "1.2.840.10008.5.1.4.1.1.88.11",
+        study_instance_uid="",  # empty → falsy
+        content_sequence=None,
+    )
+
+    fake_apply = MagicMock()
+    original_results = list(scp_mod._results)
+    try:
+        with patch("app.events.broadcast"), \
+             patch("app.worklist.apply_result", fake_apply):
+            scp_mod.handle_store(event)
+
+        fake_apply.assert_not_called()
+    finally:
+        with scp_mod._lock:
+            scp_mod._results[:] = original_results
+
+
+def test_handle_store_worklist_failure_does_not_break_cstore():
+    """A worklist.apply_result exception is swallowed; SCP returns 0x0000."""
+    import app.scp as scp_mod
+
+    event = _make_store_event(
+        "sr.fail",
+        study_instance_uid="study.boom",
+        content_sequence=[_content_item("TEXT", "x")],
+    )
+
+    original_results = list(scp_mod._results)
+    try:
+        with patch("app.events.broadcast"), \
+             patch("app.worklist.apply_result", side_effect=RuntimeError("boom")):
+            result = scp_mod.handle_store(event)
+        assert result == 0x0000
+    finally:
+        with scp_mod._lock:
+            scp_mod._results[:] = original_results
+
+
+def test_handle_store_entry_includes_report_fields():
+    """The persisted entry includes report_text, study_instance_uid, source_ae."""
+    import app.scp as scp_mod
+
+    event = _make_store_event(
+        "sr.persist",
+        study_instance_uid="study.persist",
+        content_sequence=[_content_item("TEXT", "Persisted report.")],
+        source_ae="AI_VENDOR",
+    )
+    original_results = list(scp_mod._results)
+    try:
+        with patch("app.events.broadcast"), patch("app.worklist.apply_result"):
+            scp_mod.handle_store(event)
+
+        latest = scp_mod._results[0]
+        assert latest["study_instance_uid"] == "study.persist"
+        assert latest["report_text"] == "Persisted report."
+        assert latest["source_ae"] == "AI_VENDOR"
     finally:
         with scp_mod._lock:
             scp_mod._results[:] = original_results

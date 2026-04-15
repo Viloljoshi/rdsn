@@ -21,16 +21,89 @@ import io
 import json
 import logging
 import os
+import threading
 import zipfile
 
+import pydicom
 import requests
 from flask import Flask, Response, jsonify, make_response, request, send_from_directory, stream_with_context
 
-from . import auth, config, events as _events_mod, queue, scp
+from . import auth, config, events as _events_mod, queue, scp, worklist as _worklist_mod
 
 logger = logging.getLogger(__name__)
 
 _STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
+
+# DICOM tag set surfaced in the PHI-diff table. Order matches worklist.py
+# header order so the frontend can zip(original, anonymised) without effort.
+_DIFF_TAGS: tuple[str, ...] = (
+    "PatientName",
+    "PatientID",
+    "PatientBirthDate",
+    "PatientSex",
+    "AccessionNumber",
+    "StudyDate",
+    "StudyTime",
+    "StudyDescription",
+    "Modality",
+    "StudyInstanceUID",
+    "SeriesInstanceUID",
+    "SOPInstanceUID",
+    "InstitutionName",
+    "ReferringPhysicianName",
+    "OperatorsName",
+    "StationName",
+)
+
+# Per-study cache of parsed anonymised headers. Bounded; cleared on
+# /api/worklist/reset.
+_ANON_CACHE_MAX = 50
+_anon_cache: "dict[str, dict]" = {}
+_anon_cache_lock = threading.Lock()
+
+
+def _anonymised_header_cache_get(study_uid: str) -> dict | None:
+    with _anon_cache_lock:
+        return _anon_cache.get(study_uid)
+
+
+def _anonymised_header_cache_put(study_uid: str, payload: dict) -> None:
+    with _anon_cache_lock:
+        _anon_cache[study_uid] = payload
+        if len(_anon_cache) > _ANON_CACHE_MAX:
+            # Drop oldest insertion (dict preserves insertion order).
+            oldest = next(iter(_anon_cache))
+            del _anon_cache[oldest]
+
+
+def _anonymised_header_cache_clear() -> None:
+    with _anon_cache_lock:
+        _anon_cache.clear()
+
+
+def _parse_anonymised_tags(dcm_bytes: bytes) -> list[dict]:
+    """Parse a DICOM byte payload and return the diff-relevant tag values.
+
+    Returns a list of ``{"name": <tag>, "anonymised_value": <str|None>}``
+    in ``_DIFF_TAGS`` order. Never raises — unreadable data yields all-None
+    values so the UI can render an inline error rather than blow up.
+    """
+    out: list[dict] = [{"name": tag, "anonymised_value": None} for tag in _DIFF_TAGS]
+    try:
+        ds = pydicom.dcmread(io.BytesIO(dcm_bytes), stop_before_pixels=True)
+    except Exception:
+        return out
+    for row in out:
+        tag_name: str = row["name"]
+        value = getattr(ds, tag_name, None)
+        if value is None or value == "":
+            row["anonymised_value"] = None
+        else:
+            try:
+                row["anonymised_value"] = str(value)
+            except Exception:
+                row["anonymised_value"] = None
+    return out
 
 
 def create_app() -> Flask:
@@ -87,13 +160,59 @@ def create_app() -> Flask:
 
         return jsonify({"queued": queued})
 
-    @app.route("/api/queue")
-    def get_queue() -> Response:
-        return jsonify(queue.get_status())
+    # -------------------------------------------------------------------------
+    # Worklist
+    # -------------------------------------------------------------------------
 
-    @app.route("/api/results")
-    def get_results() -> Response:
-        return jsonify(scp.get_results())
+    @app.route("/api/worklist")
+    def get_worklist() -> Response:
+        return jsonify({"studies": _worklist_mod.snapshot()})
+
+    @app.route("/api/worklist/<path:study_uid>/anonymised-headers")
+    def get_anonymised_headers(study_uid: str) -> Response:
+        """Fetch the anonymised study ZIP from the gateway, parse the first
+        DICOM entry's headers, and return them as JSON for the PHI-diff view.
+
+        Cached per study_uid for the session.
+        """
+        entry = _worklist_mod.get(study_uid)
+        if entry is None or not entry.get("alias_id"):
+            return jsonify({"error": "anonymised_not_ready",
+                            "message": "Study has not been anonymised yet"}), 404
+
+        cached = _anonymised_header_cache_get(study_uid)
+        if cached is not None:
+            return jsonify(cached)
+
+        result = _proxy_stream(f"/studies/{entry['alias_id']}/anonymised")
+        if not isinstance(result, tuple):
+            return result
+        zip_bytes, _ = result
+
+        try:
+            with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+                names = [n for n in zf.namelist() if not n.endswith("/")]
+                if not names:
+                    return jsonify({"error": "anonymised_zip_empty",
+                                    "message": "Anonymised archive contains no files"}), 502
+                # Prefer .dcm entries; fall back to first entry.
+                target = next((n for n in names if n.lower().endswith(".dcm")), names[0])
+                dcm_bytes = zf.read(target)
+        except zipfile.BadZipFile:
+            return jsonify({"error": "anonymised_zip_invalid",
+                            "message": "Gateway returned non-ZIP payload"}), 502
+
+        tags = _parse_anonymised_tags(dcm_bytes)
+        payload = {"study_uid": study_uid, "alias_id": entry["alias_id"], "tags": tags}
+        _anonymised_header_cache_put(study_uid, payload)
+        return jsonify(payload)
+
+    @app.route("/api/worklist/reset", methods=["POST"])
+    def reset_worklist() -> Response:
+        _worklist_mod.reset()
+        scp.reset()
+        _anonymised_header_cache_clear()
+        return jsonify({"ok": True})
 
     # -------------------------------------------------------------------------
     # Webhook receiver (called by backend services via publish_study_status)
@@ -105,6 +224,10 @@ def create_app() -> Flask:
         if not payload:
             return jsonify({"error": "expected JSON body"}), 400
         _events_mod.broadcast(payload)
+        try:
+            _worklist_mod.apply_webhook(payload)
+        except Exception:
+            logger.debug("worklist.apply_webhook failed — ignoring", exc_info=True)
         return jsonify({"ok": True})
 
     # -------------------------------------------------------------------------
@@ -113,25 +236,6 @@ def create_app() -> Flask:
 
     def _auth_headers() -> dict[str, str]:
         return {"Authorization": f"Bearer {auth.get_token()}"}
-
-    def _proxy_get(path: str, params: dict | None = None) -> Response:
-        """GET from gateway; retry once on 401."""
-        url = config.GATEWAY_URL + path
-        for attempt in range(2):
-            try:
-                resp = requests.get(url, headers=_auth_headers(), params=params, timeout=30)
-            except requests.RequestException as exc:
-                return jsonify({"error": f"Gateway unreachable: {exc}"}), 502
-            if resp.status_code == 401 and attempt == 0:
-                auth.reauthenticate()
-                continue
-            if not resp.ok:
-                return jsonify({"error": resp.text[:400]}), resp.status_code
-            try:
-                return jsonify(resp.json())
-            except ValueError:
-                return jsonify({"error": f"Gateway returned non-JSON response: {resp.text[:200]}"}), 502
-        return jsonify({"error": "Authentication failed"}), 401
 
     def _proxy_stream(path: str) -> tuple[bytes, dict] | Response:
         """GET (streaming) from gateway; retry once on 401.
@@ -161,21 +265,8 @@ def create_app() -> Flask:
         return make_response(jsonify({"error": "Authentication failed"}), 401)
 
     # -------------------------------------------------------------------------
-    # Studies proxy
+    # Anonymised DICOM passthrough — used by the row-detail "Download" button.
     # -------------------------------------------------------------------------
-
-    @app.route("/api/config/auto-send")
-    def get_auto_send_config() -> Response:
-        return _proxy_get("/config/auto-send")
-
-    @app.route("/api/studies")
-    def list_studies() -> Response:
-        params = {}
-        if "page" in request.args:
-            params["page"] = request.args["page"]
-        if "limit" in request.args:
-            params["limit"] = request.args["limit"]
-        return _proxy_get("/studies", params=params or None)
 
     @app.route("/api/studies/<alias_id>/anonymised")
     def download_anonymised(alias_id: str) -> Response:
@@ -184,47 +275,6 @@ def create_app() -> Flask:
             return result
         body, headers = result
         return Response(body, status=200, headers=headers)
-
-    @app.route("/api/studies/<alias_id>/restored")
-    def download_restored(alias_id: str) -> Response:
-        result = _proxy_stream(f"/studies/{alias_id}/restored")
-        if not isinstance(result, tuple):
-            return result
-        body, headers = result
-        return Response(body, status=200, headers=headers)
-
-    @app.route("/api/studies/<alias_id>/restore", methods=["POST"])
-    def send_back(alias_id: str) -> Response:
-        """Download anonymised DICOM from gateway and re-upload it as the restored file."""
-        # Step 1: download anonymised bytes
-        result = _proxy_stream(f"/studies/{alias_id}/anonymised")
-        if not isinstance(result, tuple):
-            return result
-        dicom_bytes, _ = result
-
-        # Step 2: upload to restore endpoint
-        url = config.GATEWAY_URL + f"/studies/{alias_id}/restore"
-        for attempt in range(2):
-            try:
-                resp = requests.post(
-                    url,
-                    headers=_auth_headers(),
-                    files={"file": ("restored.dcm", dicom_bytes, "application/octet-stream")},
-                    timeout=120,
-                )
-            except requests.RequestException as exc:
-                return jsonify({"error": f"Gateway unreachable: {exc}"}), 502
-            if resp.status_code == 401 and attempt == 0:
-                auth.reauthenticate()
-                continue
-            if not resp.ok:
-                return jsonify({"error": resp.text[:400]}), resp.status_code
-            try:
-                return jsonify(resp.json()), resp.status_code
-            except ValueError:
-                return jsonify({"error": f"Restore response was not JSON: {resp.text[:200]}"}), 502
-
-        return jsonify({"error": "Authentication failed"}), 401
 
     # -------------------------------------------------------------------------
     # Server-Sent Events
