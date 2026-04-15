@@ -6,4 +6,6 @@ requires-python = ">=3.12"
 dependencies = [
     "pynetdicom>=3.0.4",
     "pydicom>=3.0.2",
+    "flask>=3.0",
+    "gunicorn>=22.0",
 ]

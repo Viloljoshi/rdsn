@@ -4,23 +4,29 @@ Listens for incoming DICOM C-STORE associations. When an association closes,
 generates a minimal DICOM Basic Text SR carrying the same StudyInstanceUID
 and C-STOREs it back to the platform's DICOM SCP.
 
-Usage:
-    python -m ai_vendor_simulator.main
+When AI_VENDOR_SCP_AUTOSTART=1 (the default), the DICOM SCP starts at module
+import time as a non-blocking server. Gunicorn imports this module via app.py,
+which triggers the SCP automatically. Tests set AI_VENDOR_SCP_AUTOSTART=0 to
+prevent binding a real network port during test collection.
+
+Usage (Gunicorn entry point):
+    gunicorn ai_vendor_simulator.app:app --bind 0.0.0.0:3003 --workers 1 --threads 4
 """
 
 import itertools
 import logging
-import signal
 import threading
 import time
 import weakref
 from datetime import datetime, timezone
+from typing import Any
 
 import pydicom
 from pydicom.dataset import FileDataset, FileMetaDataset
 from pydicom.sequence import Sequence
 from pydicom.uid import ExplicitVRLittleEndian, generate_uid
 from pynetdicom import AE, AllStoragePresentationContexts, evt
+from pynetdicom.events import EVT_C_STORE, EVT_CONN_CLOSE
 from pynetdicom.sop_class import BasicTextSRStorage
 
 from . import config
@@ -224,55 +230,24 @@ def _send_sr(sr: FileDataset) -> None:
         assoc.release()
 
 
-# ── Entrypoint ────────────────────────────────────────────────────────────────
+# ── Module-level SCP autostart ────────────────────────────────────────────────
+# Gunicorn imports this module via ai_vendor_simulator.app, which triggers the
+# SCP to start automatically when AI_VENDOR_SCP_AUTOSTART=1.
+# Tests set AI_VENDOR_SCP_AUTOSTART=0 to prevent binding a real port.
 
+_server: Any | None = None
 
-def main() -> None:
-    logger.info(
-        "AI vendor simulator starting on port %d (AE: %s)",
-        config.SCP_PORT,
-        config.SCP_AE_TITLE,
-    )
-
-    ae = AE(ae_title=config.SCP_AE_TITLE)
-    ae.supported_contexts = AllStoragePresentationContexts
-
-    handlers = [
-        (evt.EVT_C_STORE, handle_store),
-        (evt.EVT_CONN_CLOSE, handle_conn_close),
-    ]
-
-    scp = ae.start_server(
+if config.SCP_AUTOSTART:
+    _ae = AE(ae_title=config.SCP_AE_TITLE)
+    _ae.network_timeout = config.NETWORK_TIMEOUT
+    _ae.acse_timeout = config.ACSE_TIMEOUT
+    _ae.dimse_timeout = config.DIMSE_TIMEOUT
+    _ae.supported_contexts = AllStoragePresentationContexts
+    _ae.add_event_handler(EVT_C_STORE, handle_store)
+    _ae.add_event_handler(EVT_CONN_CLOSE, handle_conn_close)
+    _server = _ae.start_server(
         ("0.0.0.0", config.SCP_PORT),
-        evt_handlers=handlers,
         block=False,
+        evt_handlers=[(EVT_C_STORE, handle_store), (EVT_CONN_CLOSE, handle_conn_close)],
     )
-    logger.info("SCP listening on port %d", config.SCP_PORT)
-
-    stop = threading.Event()
-
-    def _shutdown(signum, frame):
-        logger.info("Shutdown signal received")
-        stop.set()
-
-    signal.signal(signal.SIGTERM, _shutdown)
-    signal.signal(signal.SIGINT, _shutdown)
-
-    try:
-        while not stop.is_set():
-            time.sleep(1)
-    finally:
-        scp.shutdown()
-        logger.info("SCP stopped — waiting for in-flight SR threads")
-        join_timeout = config.AI_PROCESSING_DELAY_SECONDS + 10
-        with _threads_lock:
-            threads_snapshot = list(_active_threads)
-        for t in threads_snapshot:
-            t.join(timeout=join_timeout)
-            if t.is_alive():
-                logger.warning("Thread %s did not finish within %.0fs — SR may be lost", t.name, join_timeout)
-        logger.info("Shutdown complete")
-
-
-if __name__ == "__main__":
-    main()
+    logger.info("DICOM SCP started", extra={"port": config.SCP_PORT, "ae_title": config.SCP_AE_TITLE})

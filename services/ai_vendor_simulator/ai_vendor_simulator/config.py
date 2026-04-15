@@ -11,6 +11,9 @@ AI_PROCESSING_DELAY_SECONDS: float = float(
     os.environ.get("AI_PROCESSING_DELAY_SECONDS", "3")
 )
 
+HTTP_PORT: int = int(os.environ.get("HTTP_PORT", "3003"))
+SCP_AUTOSTART: bool = os.environ.get("AI_VENDOR_SCP_AUTOSTART", "1") == "1"
+
 # DICOM association timeouts (seconds)
 NETWORK_TIMEOUT: int = 30
 ACSE_TIMEOUT: int = 30

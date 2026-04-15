@@ -8,6 +8,7 @@ resolution-markers = [
 
 [manifest]
 members = [
+    "ai-vendor-simulator",
     "anon-engine",
     "audit-log",
     "auth",
@@ -28,6 +29,25 @@ dev = [
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-asyncio", specifier = ">=0.24" },
     { name = "ruff", specifier = ">=0.6" },
+]
+
+[[package]]
+name = "ai-vendor-simulator"
+version = "0.1.0"
+source = { virtual = "services/ai_vendor_simulator" }
+dependencies = [
+    { name = "flask" },
+    { name = "gunicorn" },
+    { name = "pydicom" },
+    { name = "pynetdicom" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "flask", specifier = ">=3.0" },
+    { name = "gunicorn", specifier = ">=22.0" },
+    { name = "pydicom", specifier = ">=3.0.2" },
+    { name = "pynetdicom", specifier = ">=3.0.4" },
 ]
 
 [[package]]
