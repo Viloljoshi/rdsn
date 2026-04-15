@@ -620,6 +620,10 @@
   const _anonCache = new Map();
   // The currently expanded study_uid (only one at a time).
   let _expandedUid = null;
+  // Set of study_uids with the all-tags panel currently expanded.
+  const _allTagsExpanded = new Set();
+  // Per-study cache of full DICOM tag arrays from /api/worklist/<uid>/all-tags.
+  const _allTagsCache = new Map();
 
   // ── Drop zone wiring (preserves 2026-04-15-001 fixes) ──────────────────────
   const dropZone = document.getElementById('drop-zone');
@@ -751,6 +755,8 @@
       const data = await resp.json().catch(() => ({}));
       _state.clear();
       _anonCache.clear();
+      _allTagsExpanded.clear();
+      _allTagsCache.clear();
       _expandedUid = null;
       renderAll();
       if (data.platform_reset) {
@@ -875,6 +881,9 @@
     const phi = renderPhiSection(s);
     const ai = renderReportSection(s);
     const downloadDisabled = !s.alias_id ? 'disabled title="Available after anonymisation"' : '';
+    const tagsExpanded = _allTagsExpanded.has(s.study_uid);
+    const tagsToggleLabel = tagsExpanded ? 'Hide tags' : 'Show all tags';
+    const escapedUid = escHtml(s.study_uid);
     return `
       <tr class="detail-row">
         <td colspan="10">
@@ -895,9 +904,14 @@
                     <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                     Download anonymised
                   </a>
+                  <button class="btn btn-secondary" onclick="toggleAllTags('${escapedUid}')" ${downloadDisabled}>
+                    <svg viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+                    ${tagsToggleLabel}
+                  </button>
                 </div>
               </div>
-              <div id="phi-slot-${escHtml(s.study_uid)}"></div>
+              <div id="phi-slot-${escapedUid}"></div>
+              <div id="all-tags-slot-${escapedUid}"></div>
             </div>
             <div class="detail-section">
               <div class="detail-section-header">
@@ -1007,7 +1021,14 @@
     if (!s.report_text) {
       return `<div class="report-empty">Awaiting AI report…</div>`;
     }
+    const downloadSr = s.report_sop_instance_uid
+      ? `<a class="btn btn-secondary" href="/api/scp-results/${escHtml(s.report_sop_instance_uid)}" download>
+           <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+           Download SR
+         </a>`
+      : '';
     return `
+      ${downloadSr ? `<div class="detail-section-actions">${downloadSr}</div>` : ''}
       <div class="report-block">${escHtml(s.report_text)}</div>
       <div class="report-meta">
         ${s.report_received_at ? `<span><strong>Received:</strong>${escHtml(new Date(s.report_received_at).toLocaleString())}</span>` : ''}
@@ -1020,6 +1041,63 @@
   function cssEscape(s) {
     if (window.CSS && CSS.escape) return CSS.escape(s);
     return String(s).replace(/[^a-zA-Z0-9_-]/g, '\\$&');
+  }
+
+  // ── All-tags panel ──────────────────────────────────────────────────────────
+
+  function toggleAllTags(uid) {
+    if (_allTagsExpanded.has(uid)) {
+      _allTagsExpanded.delete(uid);
+      renderAll();
+    } else {
+      _allTagsExpanded.add(uid);
+      renderAll();
+      fetchAndRenderAllTags(uid);
+    }
+  }
+
+  async function fetchAndRenderAllTags(uid) {
+    const slot = document.getElementById(`all-tags-slot-${cssEscape(uid)}`);
+    if (!slot) return;
+
+    if (_allTagsCache.has(uid)) {
+      slot.innerHTML = renderAllTagsTable(_allTagsCache.get(uid));
+      return;
+    }
+    slot.innerHTML = `<div class="phi-loading"><span class="spinner-sm"></span>Fetching all DICOM tags…</div>`;
+    try {
+      const r = await fetch(`/api/worklist/${encodeURIComponent(uid)}/all-tags`);
+      if (!r.ok) {
+        const body = await r.json().catch(() => ({}));
+        slot.innerHTML = `<div class="phi-error">Could not fetch tag list (${r.status}). ${escHtml(body.message || body.error || '')}</div>`;
+        return;
+      }
+      const data = await r.json();
+      const tags = data.tags || [];
+      _allTagsCache.set(uid, tags);
+      slot.innerHTML = renderAllTagsTable(tags);
+    } catch (err) {
+      slot.innerHTML = `<div class="phi-error">Network error fetching tag list: ${escHtml(String(err))}</div>`;
+    }
+  }
+
+  function renderAllTagsTable(tags) {
+    if (!tags || tags.length === 0) {
+      return `<div class="phi-error">No DICOM tags found in the anonymised file.</div>`;
+    }
+    return `<div class="all-tags-scroll">
+      <table class="phi-table">
+        <thead><tr><th>Tag</th><th>Keyword</th><th>VR</th><th>Value</th></tr></thead>
+        <tbody>
+          ${tags.map(t => `<tr>
+            <td class="phi-tag-name mono">${escHtml(t.tag)}</td>
+            <td class="phi-tag-name">${escHtml(t.keyword)}</td>
+            <td class="phi-tag-name">${escHtml(t.vr)}</td>
+            <td class="phi-anonymised">${escHtml(t.value)}</td>
+          </tr>`).join('')}
+        </tbody>
+      </table>
+    </div>`;
   }
 
   // ── SSE wiring ─────────────────────────────────────────────────────────────

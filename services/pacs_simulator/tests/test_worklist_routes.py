@@ -438,7 +438,6 @@ def test_all_tags_propagates_gateway_5xx(client):
 def test_all_tags_reset_clears_cache(client):
     """After reset, _all_tags_cache for a study_uid is None."""
     import app.main as main_mod
-    import app.worklist as wl
 
     # Seed the cache directly.
     main_mod._all_tags_cache_put("uid-at-reset", [{"tag": "(0010, 0010)", "keyword": "PatientName",

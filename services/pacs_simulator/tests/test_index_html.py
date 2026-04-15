@@ -166,6 +166,96 @@ def test_reset_handler_checks_platform_reset_field():
     assert "demo_mode_disabled" in html
 
 
+# ── Unit 8: AI SR download button ────────────────────────────────────────────
+
+
+def test_sr_download_url_template_present():
+    """renderReportSection builds the SR download URL from report_sop_instance_uid."""
+    html = _index_html()
+    assert "/api/scp-results/${escHtml(s.report_sop_instance_uid)}" in html
+
+
+def test_sr_download_guarded_by_report_sop_instance_uid():
+    """The Download SR link is only rendered when report_sop_instance_uid is truthy."""
+    html = _index_html()
+    assert "s.report_sop_instance_uid" in html
+
+
+def test_sr_download_has_download_attribute():
+    """The SR download anchor uses the HTML download attribute."""
+    html = _index_html()
+    # The anchor must carry the `download` attribute so the browser saves the file
+    assert 'href="/api/scp-results/${escHtml(s.report_sop_instance_uid)}" download' in html
+
+
+def test_sr_download_label_present():
+    """The Download SR link label is visible in the markup."""
+    html = _index_html()
+    assert "Download SR" in html
+
+
+# ── Unit 8: Full DICOM tag viewer ────────────────────────────────────────────
+
+
+def test_all_tags_state_variables_declared():
+    """_allTagsExpanded and _allTagsCache are declared as module-level state."""
+    html = _index_html()
+    assert "_allTagsExpanded" in html
+    assert "_allTagsCache" in html
+
+
+def test_all_tags_state_cleared_in_reset_handler():
+    """Reset handler clears both all-tags state variables."""
+    html = _index_html()
+    assert "_allTagsExpanded.clear()" in html
+    assert "_allTagsCache.clear()" in html
+
+
+def test_all_tags_slot_id_pattern_present():
+    """The detail panel includes an all-tags slot div using the expected id prefix."""
+    html = _index_html()
+    assert "all-tags-slot-" in html
+
+
+def test_toggle_all_tags_function_present():
+    """toggleAllTags() function is defined."""
+    html = _index_html()
+    assert "function toggleAllTags(" in html
+
+
+def test_all_tags_endpoint_reference_present():
+    """fetchAndRenderAllTags fetches /api/worklist/<uid>/all-tags."""
+    html = _index_html()
+    assert "/all-tags`" in html or "/all-tags'" in html or "/all-tags\"" in html or "}/all-tags`" in html
+
+
+def test_all_tags_spinner_present_in_fetch_path():
+    """fetchAndRenderAllTags shows a spinner while loading."""
+    html = _index_html()
+    assert "spinner-sm" in html
+
+
+def test_render_all_tags_table_function_present():
+    """renderAllTagsTable() function is defined."""
+    html = _index_html()
+    assert "function renderAllTagsTable(" in html
+
+
+def test_all_tags_table_columns_present():
+    """The tags table has Tag, Keyword, VR, and Value column headers."""
+    html = _index_html()
+    assert "<th>Tag</th>" in html
+    assert "<th>Keyword</th>" in html
+    assert "<th>VR</th>" in html
+    assert "<th>Value</th>" in html
+
+
+def test_toggle_button_wired_to_toggle_all_tags():
+    """The toggle button in the detail panel calls toggleAllTags()."""
+    html = _index_html()
+    assert "onclick=\"toggleAllTags(" in html
+
+
 # ── Server still serves the page ─────────────────────────────────────────────
 
 

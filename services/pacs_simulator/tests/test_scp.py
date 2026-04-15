@@ -1,12 +1,9 @@
 """Tests for app.scp — inbound C-STORE SCP result receiver."""
 
-import io
 import os
 from datetime import datetime
 from unittest.mock import MagicMock, patch
 
-import pydicom
-import pydicom.uid
 from pydicom.dataset import Dataset, FileMetaDataset
 
 # Prevent the module-level _ae.start_server() from binding a real port during tests.
