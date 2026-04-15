@@ -17,7 +17,7 @@ interface RoutingRule {
   priority: number;
   destination_id: number;
   profile_id: number | null;
-  conditions: { tag: string; value: string }[];
+  conditions: { tag: string; value: string | string[] }[];
   enabled: boolean;
   assurance_enabled: boolean;
   assurance_alert_webhook: string | null;
@@ -288,14 +288,25 @@ export default function RoutingRulesPage() {
                       <span className="text-[12px] italic text-slate-500">Match all</span>
                     ) : (
                       <div className="flex flex-wrap gap-1">
-                        {rule.conditions.map((c, i) => (
-                          <span
-                            key={i}
-                            className="rounded-md bg-white/[0.05] px-2 py-0.5 text-[11px] font-mono text-slate-300"
-                          >
-                            {c.tag}={c.value}
-                          </span>
-                        ))}
+                        {rule.conditions.flatMap((c, i) =>
+                          Array.isArray(c.value)
+                            ? c.value.map((v, j) => (
+                                <span
+                                  key={`${i}-${j}`}
+                                  className="rounded-md bg-white/[0.05] px-2 py-0.5 text-[11px] font-mono text-slate-300"
+                                >
+                                  {c.tag}={v}
+                                </span>
+                              ))
+                            : (
+                                <span
+                                  key={i}
+                                  className="rounded-md bg-white/[0.05] px-2 py-0.5 text-[11px] font-mono text-slate-300"
+                                >
+                                  {c.tag}={c.value}
+                                </span>
+                              ),
+                        )}
                       </div>
                     )}
                   </td>

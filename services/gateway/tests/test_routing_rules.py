@@ -709,4 +709,133 @@ async def test_patch_rule_clears_result_ae_override(app):
 
     assert resp.status_code == 200
     assert resp.json()["result_return_ae_override"] is None
+
+
+# ── Tests: Modality array condition validation ────────────────────────────────
+
+
+def test_validate_conditions_modality_array_valid():
+    """Modality condition accepts a non-empty list of strings."""
+    from app.routers.routing_rules import _validate_conditions
+    result = _validate_conditions([{"tag": "Modality", "value": ["CT", "MR"]}])
+    assert result is None
+
+
+def test_validate_conditions_modality_string_still_valid():
+    """Modality condition accepts a legacy single-string value (backwards compat)."""
+    from app.routers.routing_rules import _validate_conditions
+    result = _validate_conditions([{"tag": "Modality", "value": "CT"}])
+    assert result is None
+
+
+def test_validate_conditions_modality_single_element_array():
+    """Modality condition accepts a single-element array."""
+    from app.routers.routing_rules import _validate_conditions
+    result = _validate_conditions([{"tag": "Modality", "value": ["CT"]}])
+    assert result is None
+
+
+def test_validate_conditions_modality_empty_array_rejected():
+    """Modality condition rejects an empty array."""
+    from app.routers.routing_rules import _validate_conditions
+    result = _validate_conditions([{"tag": "Modality", "value": []}])
+    assert result is not None
+    assert "non-empty" in result.lower() or "empty" in result.lower()
+
+
+def test_validate_conditions_modality_array_non_string_element_rejected():
+    """Modality array with a non-string element is rejected."""
+    from app.routers.routing_rules import _validate_conditions
+    result = _validate_conditions([{"tag": "Modality", "value": ["CT", 123]}])
+    assert result is not None
+    assert "string" in result.lower()
+
+
+def test_validate_conditions_modality_null_value_rejected():
+    """Modality condition with null value is rejected."""
+    from app.routers.routing_rules import _validate_conditions
+    result = _validate_conditions([{"tag": "Modality", "value": None}])
+    assert result is not None
+
+
+def test_validate_conditions_non_modality_tag_rejects_array():
+    """Non-Modality tags do not accept array values."""
+    from app.routers.routing_rules import _validate_conditions
+    result = _validate_conditions([{"tag": "BodyPartExamined", "value": ["CHEST", "ABDOMEN"]}])
+    assert result is not None
+    assert "string" in result.lower()
+
+
+def test_validate_conditions_mixed_array_and_string_conditions():
+    """Modality array AND BodyPartExamined string together is valid."""
+    from app.routers.routing_rules import _validate_conditions
+    result = _validate_conditions([
+        {"tag": "Modality", "value": ["CT", "MR"]},
+        {"tag": "BodyPartExamined", "value": "CHEST"},
+    ])
+    assert result is None
+
+
+@pytest.mark.asyncio
+async def test_create_rule_with_modality_array_condition(app):
+    """POST with Modality value as array is accepted and stored."""
+    dest_row = {"id": 1}
+    rule_row = _make_rule_row(
+        conditions=[{"tag": "Modality", "value": ["CT", "MR"]}]
+    )
+
+    pool, conn = _make_pool()
+
+    async def mock_fetchrow(query, *args, **kwargs):
+        if "ai_destinations" in query:
+            return dest_row
+        return rule_row
+
+    conn.fetchrow.side_effect = mock_fetchrow
+
+    from app import db
+    app.dependency_overrides[db.get_pool] = lambda: pool
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        resp = await ac.post(
+            "/routing-rules",
+            json={
+                "name": "CT or MR Rule",
+                "priority": 15,
+                "destination_id": 1,
+                "conditions": [{"tag": "Modality", "value": ["CT", "MR"]}],
+            },
+            headers={"Authorization": f"Bearer {_make_token()}"},
+        )
+
+    assert resp.status_code == 201
+    body = resp.json()
+    assert body["conditions"][0]["tag"] == "Modality"
+    assert body["conditions"][0]["value"] == ["CT", "MR"]
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_create_rule_rejects_empty_modality_array(app):
+    """POST with Modality value as empty array is rejected with 422."""
+    pool, _ = _make_pool()
+
+    from app import db
+    app.dependency_overrides[db.get_pool] = lambda: pool
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        resp = await ac.post(
+            "/routing-rules",
+            json={
+                "name": "Bad Rule",
+                "priority": 15,
+                "destination_id": 1,
+                "conditions": [{"tag": "Modality", "value": []}],
+            },
+            headers={"Authorization": f"Bearer {_make_token()}"},
+        )
+
+    assert resp.status_code == 422
+    assert resp.json()["error"]["code"] == "invalid_conditions"
+    app.dependency_overrides.clear()
     app.dependency_overrides.clear()

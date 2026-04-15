@@ -81,6 +81,68 @@ def test_rule_matches_skips_malformed_conditions():
     assert _rule_matches(conditions, {"Modality": "CT"}) is True
 
 
+# ── _rule_matches: multi-value Modality (OR logic) ───────────────────────────
+
+
+def test_rule_matches_modality_array_matches_first_value():
+    """Array Modality condition: study matches first value in list."""
+    conditions = [{"tag": "Modality", "value": ["CT", "MR"]}]
+    assert _rule_matches(conditions, {"Modality": "CT"}) is True
+
+
+def test_rule_matches_modality_array_matches_second_value():
+    """Array Modality condition: study matches second value in list."""
+    conditions = [{"tag": "Modality", "value": ["CT", "MR"]}]
+    assert _rule_matches(conditions, {"Modality": "MR"}) is True
+
+
+def test_rule_matches_modality_array_no_match():
+    """Array Modality condition: study does not match any value."""
+    conditions = [{"tag": "Modality", "value": ["CT", "MR"]}]
+    assert _rule_matches(conditions, {"Modality": "US"}) is False
+
+
+def test_rule_matches_modality_array_case_insensitive():
+    """Array Modality condition: comparison is case-insensitive."""
+    conditions = [{"tag": "Modality", "value": ["ct", "mr"]}]
+    assert _rule_matches(conditions, {"Modality": "CT"}) is True
+
+
+def test_rule_matches_modality_single_element_array():
+    """Single-element array behaves like a string condition."""
+    conditions = [{"tag": "Modality", "value": ["CT"]}]
+    assert _rule_matches(conditions, {"Modality": "CT"}) is True
+    assert _rule_matches(conditions, {"Modality": "MR"}) is False
+
+
+def test_rule_matches_modality_array_and_other_tag_both_match():
+    """AND logic: Modality array + BodyPartExamined string — both conditions satisfied."""
+    conditions = [
+        {"tag": "Modality", "value": ["CT", "MR"]},
+        {"tag": "BodyPartExamined", "value": "CHEST"},
+    ]
+    assert _rule_matches(conditions, {"Modality": "CT", "BodyPartExamined": "CHEST"}) is True
+    assert _rule_matches(conditions, {"Modality": "MR", "BodyPartExamined": "CHEST"}) is True
+
+
+def test_rule_matches_modality_array_and_other_tag_body_part_fails():
+    """AND logic: Modality array matches but BodyPartExamined fails → no match."""
+    conditions = [
+        {"tag": "Modality", "value": ["CT", "MR"]},
+        {"tag": "BodyPartExamined", "value": "CHEST"},
+    ]
+    assert _rule_matches(conditions, {"Modality": "CT", "BodyPartExamined": "ABDOMEN"}) is False
+
+
+def test_rule_matches_modality_array_and_other_tag_modality_fails():
+    """AND logic: Modality array fails → no match regardless of other tag."""
+    conditions = [
+        {"tag": "Modality", "value": ["CT", "MR"]},
+        {"tag": "BodyPartExamined", "value": "CHEST"},
+    ]
+    assert _rule_matches(conditions, {"Modality": "US", "BodyPartExamined": "CHEST"}) is False
+
+
 # ── _evaluate_routing_rules ───────────────────────────────────────────────────
 
 

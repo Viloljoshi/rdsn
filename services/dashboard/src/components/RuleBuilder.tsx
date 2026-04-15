@@ -12,7 +12,8 @@ export type ConditionTag =
 
 export interface RuleCondition {
   tag: ConditionTag;
-  value: string;
+  /** Modality conditions use string[] (OR logic); all other tags use string. */
+  value: string | string[];
 }
 
 export interface RulePayload {
@@ -70,7 +71,11 @@ export function RuleBuilder({
   const [destinationId, setDestinationId] = useState<number | null>(initial?.destination_id ?? null);
   const [profileId, setProfileId] = useState<number | null>(initial?.profile_id ?? null);
   const [conditions, setConditions] = useState<RuleCondition[]>(
-    initial?.conditions ?? [],
+    (initial?.conditions ?? []).map((c) =>
+      c.tag === 'Modality' && typeof c.value === 'string'
+        ? { ...c, value: [c.value] }
+        : c,
+    ),
   );
   const [enabled, setEnabled] = useState(initial?.enabled ?? true);
   const [assuranceEnabled, setAssuranceEnabled] = useState(initial?.assurance_enabled ?? false);
@@ -84,16 +89,40 @@ export function RuleBuilder({
   const [error, setError] = useState<string | null>(null);
 
   function addCondition() {
-    setConditions((prev) => [...prev, { tag: 'Modality', value: '' }]);
+    setConditions((prev) => [...prev, { tag: 'Modality', value: [] }]);
   }
 
   function removeCondition(idx: number) {
     setConditions((prev) => prev.filter((_, i) => i !== idx));
   }
 
-  function updateCondition(idx: number, field: keyof RuleCondition, value: string) {
+  function updateConditionTag(idx: number, newTag: ConditionTag) {
     setConditions((prev) =>
-      prev.map((c, i) => (i === idx ? { ...c, [field]: value } : c)),
+      prev.map((c, i) => {
+        if (i !== idx) return c;
+        // Reset value to the correct initial type for the new tag
+        const value: string | string[] = newTag === 'Modality' ? [] : '';
+        return { ...c, tag: newTag, value };
+      }),
+    );
+  }
+
+  function updateConditionStringValue(idx: number, value: string) {
+    setConditions((prev) =>
+      prev.map((c, i) => (i === idx ? { ...c, value } : c)),
+    );
+  }
+
+  function toggleModalityValue(idx: number, modality: string) {
+    setConditions((prev) =>
+      prev.map((c, i) => {
+        if (i !== idx) return c;
+        const current = Array.isArray(c.value) ? c.value : [];
+        const next = current.includes(modality)
+          ? current.filter((v) => v !== modality)
+          : [...current, modality];
+        return { ...c, value: next };
+      }),
     );
   }
 
@@ -102,7 +131,11 @@ export function RuleBuilder({
     setError(null);
     if (!name.trim()) { setError('Name is required'); return; }
     if (!destinationId) { setError('Destination is required'); return; }
-    const emptyCondition = conditions.find((c) => !c.value.trim());
+    const emptyCondition = conditions.find((c) =>
+      c.tag === 'Modality'
+        ? (c.value as string[]).length === 0
+        : !(c.value as string).trim(),
+    );
     if (emptyCondition) { setError('All conditions must have a value'); return; }
 
     setSubmitting(true);
@@ -220,51 +253,67 @@ export function RuleBuilder({
           </p>
         )}
 
-        <div className="space-y-2">
+        <div className="space-y-3">
           {conditions.map((cond, idx) => (
-            <div key={idx} className="flex items-center gap-2" data-testid={`condition-row-${idx}`}>
-              <select
-                className="rounded-xl bg-white/[0.04] border border-white/[0.08] px-3 py-2 text-[13px] text-white focus:outline-none focus:ring-1 focus:ring-indigo-500/60 cursor-pointer"
-                value={cond.tag}
-                onChange={(e) => updateCondition(idx, 'tag', e.target.value)}
-                data-testid={`condition-tag-${idx}`}
-              >
-                {CONDITION_TAGS.map((t) => (
-                  <option key={t} value={t}>{t}</option>
-                ))}
-              </select>
-
-              {cond.tag === 'Modality' ? (
+            <div key={idx} className="space-y-2" data-testid={`condition-row-${idx}`}>
+              <div className="flex items-center gap-2">
                 <select
-                  className="flex-1 rounded-xl bg-white/[0.04] border border-white/[0.08] px-3 py-2 text-[13px] text-white focus:outline-none focus:ring-1 focus:ring-indigo-500/60 cursor-pointer"
-                  value={cond.value}
-                  onChange={(e) => updateCondition(idx, 'value', e.target.value)}
-                  data-testid={`condition-value-${idx}`}
+                  className="rounded-xl bg-white/[0.04] border border-white/[0.08] px-3 py-2 text-[13px] text-white focus:outline-none focus:ring-1 focus:ring-indigo-500/60 cursor-pointer"
+                  value={cond.tag}
+                  onChange={(e) => updateConditionTag(idx, e.target.value as ConditionTag)}
+                  data-testid={`condition-tag-${idx}`}
                 >
-                  <option value="">— Select modality —</option>
-                  {MODALITY_SUGGESTIONS.map((m) => (
-                    <option key={m} value={m}>{m}</option>
+                  {CONDITION_TAGS.map((t) => (
+                    <option key={t} value={t}>{t}</option>
                   ))}
                 </select>
-              ) : (
-                <input
-                  className="flex-1 rounded-xl bg-white/[0.04] border border-white/[0.08] px-3 py-2 text-[13px] text-white placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-indigo-500/60"
-                  placeholder={`Match value…`}
-                  value={cond.value}
-                  onChange={(e) => updateCondition(idx, 'value', e.target.value)}
-                  data-testid={`condition-value-${idx}`}
-                />
-              )}
 
-              <button
-                type="button"
-                onClick={() => removeCondition(idx)}
-                className="flex-shrink-0 p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
-                aria-label="Remove condition"
-                data-testid={`remove-condition-${idx}`}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
+                {cond.tag !== 'Modality' && (
+                  <input
+                    className="flex-1 rounded-xl bg-white/[0.04] border border-white/[0.08] px-3 py-2 text-[13px] text-white placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-indigo-500/60"
+                    placeholder="Match value…"
+                    value={cond.value as string}
+                    onChange={(e) => updateConditionStringValue(idx, e.target.value)}
+                    data-testid={`condition-value-${idx}`}
+                  />
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => removeCondition(idx)}
+                  className="flex-shrink-0 p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
+                  aria-label="Remove condition"
+                  data-testid={`remove-condition-${idx}`}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              {cond.tag === 'Modality' && (
+                <div
+                  className="flex flex-wrap gap-1.5 pl-1"
+                  data-testid={`condition-modality-pills-${idx}`}
+                >
+                  {MODALITY_SUGGESTIONS.map((m) => {
+                    const selected = (cond.value as string[]).includes(m);
+                    return (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => toggleModalityValue(idx, m)}
+                        data-testid={`modality-pill-${m}-${idx}`}
+                        className={`rounded-lg px-2.5 py-1 text-[12px] font-semibold transition-all duration-150 ${
+                          selected
+                            ? 'bg-indigo-600 text-white ring-1 ring-indigo-400/60'
+                            : 'bg-white/[0.04] text-slate-400 ring-1 ring-white/[0.08] hover:bg-white/[0.08] hover:text-slate-200'
+                        }`}
+                      >
+                        {m}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           ))}
         </div>

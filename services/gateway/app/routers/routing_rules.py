@@ -118,7 +118,12 @@ def _validate_result_ae_override(
 
 
 def _validate_conditions(conditions: list) -> str | None:
-    """Return an error message if conditions are malformed, or None if valid."""
+    """Return an error message if conditions are malformed, or None if valid.
+
+    Modality conditions accept value as a non-empty str (legacy) or a non-empty
+    list of non-empty strings (multi-select OR logic). All other tags require a
+    non-empty string value.
+    """
     if not isinstance(conditions, list):
         return "conditions must be a JSON array"
     for i, c in enumerate(conditions):
@@ -131,6 +136,19 @@ def _validate_conditions(conditions: list) -> str | None:
                 f"conditions[{i}].tag '{c['tag']}' is not supported. "
                 f"Valid tags: {', '.join(sorted(_VALID_CONDITION_TAGS))}"
             )
+        value = c["value"]
+        if c["tag"] == "Modality":
+            if isinstance(value, list):
+                if len(value) == 0:
+                    return f"conditions[{i}].value must be a non-empty list when Modality uses array form"
+                for j, v in enumerate(value):
+                    if not isinstance(v, str) or not v.strip():
+                        return f"conditions[{i}].value[{j}] must be a non-empty string"
+            elif not isinstance(value, str) or not value.strip():
+                return f"conditions[{i}].value must be a non-empty string or non-empty list of strings for Modality"
+        else:
+            if not isinstance(value, str) or not value.strip():
+                return f"conditions[{i}].value must be a non-empty string for tag '{c['tag']}'"
     return None
 
 

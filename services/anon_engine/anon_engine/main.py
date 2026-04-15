@@ -175,6 +175,9 @@ def _rule_matches(conditions: list, study_tags: dict[str, str | None]) -> bool:
     Unknown tag keywords are silently skipped (condition treated as non-matching
     when the stored value is absent).
     Comparison is case-insensitive.
+
+    When a condition's value is a list (multi-select Modality), OR logic is used:
+    the study tag must match any value in the list.
     """
     for condition in conditions:
         tag = condition.get("tag")
@@ -184,8 +187,15 @@ def _rule_matches(conditions: list, study_tags: dict[str, str | None]) -> bool:
         actual = study_tags.get(tag)
         if actual is None:
             return False  # required tag was not stored for this study
-        if str(actual).upper() != str(expected).upper():
-            return False
+        if isinstance(expected, list):
+            # OR logic: actual must match any value in the list (case-insensitive).
+            # Non-string list elements are skipped; if none remain the condition fails.
+            candidates = {str(v).upper() for v in expected if isinstance(v, str)}
+            if str(actual).upper() not in candidates:
+                return False
+        else:
+            if str(actual).upper() != str(expected).upper():
+                return False
     return True
 
 

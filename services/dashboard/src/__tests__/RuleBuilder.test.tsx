@@ -106,14 +106,104 @@ describe('RuleBuilder', () => {
     expect(screen.getByText('No conditions — rule matches all studies')).toBeInTheDocument();
   });
 
-  it('condition tag defaults to Modality and shows select for value', () => {
+  it('condition tag defaults to Modality and shows pill toggle for value', () => {
     render(<RuleBuilder destinations={DESTINATIONS} profiles={PROFILES} onSubmit={noop} onCancel={onCancel} />);
     fireEvent.click(screen.getByTestId('add-condition'));
     // Tag select starts at Modality
     expect(screen.getByTestId('condition-tag-0')).toHaveValue('Modality');
-    // Value for Modality is a select (not free text)
-    const valueField = screen.getByTestId('condition-value-0');
-    expect(valueField.tagName).toBe('SELECT');
+    // Modality now renders pill buttons, not a select/input
+    expect(screen.getByTestId('condition-modality-pills-0')).toBeInTheDocument();
+    // All 10 standard modality codes are rendered as pills
+    const codes = ['CT', 'MR', 'PT', 'US', 'DX', 'CR', 'MG', 'NM', 'XA', 'RF'];
+    for (const code of codes) {
+      expect(screen.getByTestId(`modality-pill-${code}-0`)).toBeInTheDocument();
+    }
+  });
+
+  it('clicking a Modality pill selects it; clicking again deselects it', () => {
+    render(<RuleBuilder destinations={DESTINATIONS} profiles={PROFILES} onSubmit={noop} onCancel={onCancel} />);
+    fireEvent.click(screen.getByTestId('add-condition'));
+    const ctPill = screen.getByTestId('modality-pill-CT-0');
+    // Initially unselected
+    expect(ctPill).not.toHaveClass('bg-indigo-600');
+    // Select CT
+    fireEvent.click(ctPill);
+    expect(ctPill).toHaveClass('bg-indigo-600');
+    // Deselect CT
+    fireEvent.click(ctPill);
+    expect(ctPill).not.toHaveClass('bg-indigo-600');
+  });
+
+  it('submits Modality condition as array when pills are selected', async () => {
+    const onSubmit = jest.fn().mockResolvedValue(undefined);
+    render(<RuleBuilder destinations={DESTINATIONS} profiles={PROFILES} onSubmit={onSubmit} onCancel={onCancel} />);
+    fireEvent.change(screen.getByTestId('rule-name'), { target: { value: 'CT or MR Rule' } });
+    fireEvent.change(screen.getByTestId('rule-destination'), { target: { value: '1' } });
+    fireEvent.click(screen.getByTestId('add-condition'));
+    fireEvent.click(screen.getByTestId('modality-pill-CT-0'));
+    fireEvent.click(screen.getByTestId('modality-pill-MR-0'));
+    fireEvent.submit(screen.getByTestId('rule-builder'));
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          conditions: [{ tag: 'Modality', value: ['CT', 'MR'] }],
+        }),
+      );
+    });
+  });
+
+  it('shows validation error when Modality condition has no pills selected', async () => {
+    render(<RuleBuilder destinations={DESTINATIONS} profiles={PROFILES} onSubmit={noop} onCancel={onCancel} />);
+    fireEvent.change(screen.getByTestId('rule-name'), { target: { value: 'Empty Modality' } });
+    fireEvent.change(screen.getByTestId('rule-destination'), { target: { value: '1' } });
+    fireEvent.click(screen.getByTestId('add-condition'));
+    // Don't select any pills
+    fireEvent.submit(screen.getByTestId('rule-builder'));
+    await waitFor(() => {
+      expect(screen.getByText('All conditions must have a value')).toBeInTheDocument();
+    });
+  });
+
+  it('pre-populates Modality pill from legacy string value in initial prop', () => {
+    render(
+      <RuleBuilder
+        initial={{
+          name: 'CT Rule',
+          priority: 10,
+          destination_id: 1,
+          conditions: [{ tag: 'Modality', value: 'CT' }],
+          enabled: true,
+        }}
+        destinations={DESTINATIONS}
+        profiles={PROFILES}
+        onSubmit={noop}
+        onCancel={onCancel}
+      />,
+    );
+    // Legacy string "CT" should be coerced to ["CT"] and CT pill should be selected
+    expect(screen.getByTestId('modality-pill-CT-0')).toHaveClass('bg-indigo-600');
+    expect(screen.getByTestId('modality-pill-MR-0')).not.toHaveClass('bg-indigo-600');
+  });
+
+  it('pre-populates Modality pills from array value in initial prop', () => {
+    render(
+      <RuleBuilder
+        initial={{
+          name: 'CT or MR Rule',
+          priority: 10,
+          destination_id: 1,
+          conditions: [{ tag: 'Modality', value: ['CT', 'MR'] }],
+          enabled: true,
+        }}
+        destinations={DESTINATIONS}
+        profiles={PROFILES}
+        onSubmit={noop}
+        onCancel={onCancel}
+      />,
+    );
+    expect(screen.getByTestId('modality-pill-CT-0')).toHaveClass('bg-indigo-600');
+    expect(screen.getByTestId('modality-pill-MR-0')).toHaveClass('bg-indigo-600');
+    expect(screen.getByTestId('modality-pill-PT-0')).not.toHaveClass('bg-indigo-600');
   });
 
   it('condition value is free-text input for non-Modality tags', () => {
