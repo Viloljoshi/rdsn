@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { useAuth } from '@/contexts/auth-context';
 import { fetcher, apiFetch } from '@/lib/api-client';
 import { StatusBadge } from '@/components/StatusBadge';
-import { PipelineProgress } from '@/components/PipelineProgress';
+import { PipelineProgress, AI_ROUTING_STATUSES } from '@/components/PipelineProgress';
 import {
   ArrowLeft, Download, Loader2, Upload, Clock, Hash, Calendar,
   ShieldCheck, ShieldX, FlaskConical,
@@ -80,6 +80,9 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
   >('idle');
   const [restoreError, setRestoreError] = useState<string | null>(null);
 
+  const [downloadStatus, setDownloadStatus] = useState<'idle' | 'loading' | 'error'>('idle');
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+
   const [unblockStatus, setUnblockStatus] = useState<'idle' | 'loading' | 'error'>('idle');
   const [unblockError, setUnblockError] = useState<string | null>(null);
 
@@ -134,27 +137,47 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
   }
 
   async function handleDownload() {
-    const apiBase = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000';
-    const token = authToken.get();
-    const res = await fetch(`${apiBase}/studies/${aliasId}/anonymised`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-    if (!res.ok) return;
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${aliasId}_anonymised.zip`;
-    a.click();
-    URL.revokeObjectURL(url);
-    mutate();
+    setDownloadStatus('loading');
+    setDownloadError(null);
+    try {
+      const apiBase = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000';
+      const token = authToken.get();
+      const res = await fetch(`${apiBase}/studies/${aliasId}/anonymised`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) {
+        setDownloadStatus('error');
+        setDownloadError(`Download failed (HTTP ${res.status}) — please try again.`);
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${aliasId}_anonymised.zip`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 100);
+      setDownloadStatus('idle');
+      mutate();
+    } catch {
+      setDownloadStatus('error');
+      setDownloadError('Download failed — please check your connection and try again.');
+    }
   }
 
   const AI_RESULT_STATUSES = new Set([
     'ai_result_received', 'ai_result_available', 'ai_result_delivered', 'ai_result_failed',
   ]);
 
-  const canDownload = study?.status === 'anonymised' || study?.status === 'delivered';
+  // Anonymised file exists for all statuses that come after anonymisation completes.
+  const DOWNLOAD_ALLOWED_STATUSES = new Set([
+    'anonymised', 'delivered',
+    'restoring', 'restored',
+    'ai_result_received', 'ai_result_available', 'ai_result_delivered', 'ai_result_failed',
+  ]);
+  const canDownload = study ? DOWNLOAD_ALLOWED_STATUSES.has(study.status) : false;
   const canRestore = study?.status === 'anonymised' || study?.status === 'delivered';
   const canUnblock = study?.status === 'blocked' && role === 'admin';
 
@@ -334,7 +357,11 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
               </div>
               <div>
                 <h2 className="text-[14px] font-semibold text-white">Pipeline Status</h2>
-                <p className="text-[11px] text-slate-500">End-to-end DICOM processing workflow</p>
+                <p className="text-[11px] text-slate-500">
+                  {AI_ROUTING_STATUSES.has(study.status)
+                    ? 'End-to-end assurance workflow'
+                    : 'End-to-end DICOM processing workflow'}
+                </p>
               </div>
             </div>
             <PipelineProgress status={study.status} updatedAt={study.updated_at} />
@@ -452,13 +479,22 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
                 </div>
                 <button
                   onClick={handleDownload}
-                  disabled={!canDownload}
+                  disabled={!canDownload || downloadStatus === 'loading'}
                   className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 disabled:from-slate-800 disabled:to-slate-800 disabled:text-slate-600 disabled:ring-1 disabled:ring-white/[0.06] text-white font-semibold py-2.5 px-5 text-[13px] transition-all duration-200 shadow-lg shadow-indigo-500/20 disabled:shadow-none"
                 >
-                  <Download className="w-4 h-4" />
-                  Download
+                  {downloadStatus === 'loading' ? (
+                    <><Loader2 className="w-4 h-4 animate-spin" /> Downloading...</>
+                  ) : (
+                    <><Download className="w-4 h-4" /> Download</>
+                  )}
                 </button>
               </div>
+              {downloadStatus === 'error' && downloadError && (
+                <div className="mt-3 rounded-lg bg-rose-500/[0.08] border border-rose-500/20 px-4 py-3 text-[13px] text-rose-300 flex items-center gap-2" role="alert">
+                  <AlertTriangle className="h-4 w-4 flex-shrink-0" />
+                  {downloadError}
+                </div>
+              )}
             </div>
 
             {/* Restore upload */}

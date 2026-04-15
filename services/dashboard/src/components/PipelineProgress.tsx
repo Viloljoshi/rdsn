@@ -27,9 +27,10 @@ const STEP_ORDER: Record<StepKey, number> = {
 const IN_PROGRESS_STATUSES = new Set<StepKey>(['received', 'anonymising', 'restoring']);
 
 /** AI routing branch statuses — shown in place of deliver/restore steps. */
-const AI_ROUTING_STATUSES = new Set([
+export const AI_ROUTING_STATUSES = new Set([
   'pending_review', 'blocked', 'forwarding', 'forwarded',
   'results_received', 'reidentifying', 'ai_completed', 'forwarding_failed',
+  'ai_result_received', 'ai_result_available', 'ai_result_delivered', 'ai_result_failed',
 ]);
 
 const AI_STEPS = [
@@ -51,6 +52,11 @@ const AI_STEP_ORDER: Record<string, number> = {
   // Terminal failure — shows at step 1 (forwarding) as error
   forwarding_failed: 1,
   blocked: 0,
+  // AI result statuses — full assurance pipeline is complete; all steps shown as complete
+  ai_result_received: 6,
+  ai_result_available: 6,
+  ai_result_delivered: 6,
+  ai_result_failed: 6,
 };
 
 const AI_IN_PROGRESS = new Set(['pending_review', 'forwarding', 'reidentifying']);
@@ -176,9 +182,9 @@ function AiPipelineProgress({ status }: PipelineProgressProps) {
 
   return (
     <div className="w-full" aria-label="AI routing pipeline progress" data-testid="ai-pipeline-progress">
-      {/* First 3 steps are the standard prefix (received → anonymising → anonymised) */}
+      {/* First 3 steps are the standard prefix (received → assuring → assured) */}
       <div className="flex items-center mb-2">
-        {['Received', 'Anonymising', 'Anonymised'].map((label, idx) => (
+        {['Received', 'Assuring', 'Assured'].map((label, idx) => (
           <div key={label} className="flex-1 flex flex-col items-center">
             <div className="w-full flex items-center">
               <div className={`flex-1 h-[2px] ${idx === 0 ? 'invisible' : 'bg-gradient-to-r from-indigo-500 to-violet-500'}`} />

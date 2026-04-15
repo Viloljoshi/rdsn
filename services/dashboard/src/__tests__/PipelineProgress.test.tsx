@@ -13,7 +13,11 @@ function recentTimestamp(): string {
 
 describe('PipelineProgress', () => {
   it('renders without crashing for each status', () => {
-    const statuses = ['received', 'anonymising', 'anonymised', 'delivered', 'restoring', 'restored'];
+    const statuses = [
+      'received', 'anonymising', 'anonymised', 'delivered', 'restoring', 'restored',
+      'pending_review', 'forwarding', 'forwarded', 'ai_completed',
+      'ai_result_received', 'ai_result_available', 'ai_result_delivered', 'ai_result_failed',
+    ];
     statuses.forEach((status) => {
       const { unmount } = render(<PipelineProgress status={status} />);
       unmount();
@@ -52,5 +56,65 @@ describe('PipelineProgress', () => {
     steps.forEach((key) => {
       expect(screen.getByTestId(`step-${key}`)).toBeInTheDocument();
     });
+  });
+
+  // Standard pipeline regression — labels must not change for non-AI studies
+  it('still shows "Anonymising" label for standard anonymising status', () => {
+    render(<PipelineProgress status="anonymising" />);
+    expect(screen.getByText('Anonymising')).toBeInTheDocument();
+  });
+
+  it('still shows "Anonymised" label for standard anonymised status', () => {
+    render(<PipelineProgress status="anonymised" />);
+    expect(screen.getByText('Anonymised')).toBeInTheDocument();
+  });
+
+  // AI routing studies — assurance labels
+  it('shows "Assuring" and "Assured" prefix labels for pending_review status', () => {
+    render(<PipelineProgress status="pending_review" />);
+    expect(screen.getByText('Assuring')).toBeInTheDocument();
+    expect(screen.getByText('Assured')).toBeInTheDocument();
+  });
+
+  it('shows "Assuring" and "Assured" prefix labels for forwarding status', () => {
+    render(<PipelineProgress status="forwarding" />);
+    expect(screen.getByText('Assuring')).toBeInTheDocument();
+    expect(screen.getByText('Assured')).toBeInTheDocument();
+  });
+
+  // ai_result_* statuses — must render AI pipeline, not standard
+  it('renders AI pipeline (not standard 6-step tracker) for ai_result_received', () => {
+    render(<PipelineProgress status="ai_result_received" />);
+    expect(screen.getByTestId('ai-pipeline-progress')).toBeInTheDocument();
+    // Standard step circles must not be present
+    expect(screen.queryByTestId('step-anonymising')).toBeNull();
+  });
+
+  it('renders AI pipeline for ai_result_available', () => {
+    render(<PipelineProgress status="ai_result_available" />);
+    expect(screen.getByTestId('ai-pipeline-progress')).toBeInTheDocument();
+  });
+
+  it('renders AI pipeline for ai_result_delivered', () => {
+    render(<PipelineProgress status="ai_result_delivered" />);
+    expect(screen.getByTestId('ai-pipeline-progress')).toBeInTheDocument();
+  });
+
+  it('renders AI pipeline for ai_result_failed', () => {
+    render(<PipelineProgress status="ai_result_failed" />);
+    expect(screen.getByTestId('ai-pipeline-progress')).toBeInTheDocument();
+  });
+
+  it('shows "Assuring"/"Assured" prefix labels for ai_result_received', () => {
+    render(<PipelineProgress status="ai_result_received" />);
+    expect(screen.getByText('Assuring')).toBeInTheDocument();
+    expect(screen.getByText('Assured')).toBeInTheDocument();
+  });
+
+  // forwarding_failed regression — must still show error state (not all-complete)
+  it('still renders AI pipeline with failed label for forwarding_failed', () => {
+    render(<PipelineProgress status="forwarding_failed" />);
+    expect(screen.getByTestId('ai-pipeline-progress')).toBeInTheDocument();
+    expect(screen.getByTestId('failed-label')).toBeInTheDocument();
   });
 });
