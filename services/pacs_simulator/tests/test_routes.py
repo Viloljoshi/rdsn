@@ -294,3 +294,96 @@ def test_reset_local_state_cleared_even_on_gateway_failure(client):
         client.post("/api/worklist/reset")
 
     assert wl.snapshot() == []
+
+
+# ── /api/scp-results/<sop_instance_uid> ──────────────────────────────────────
+
+os.environ.setdefault("PACS_SCP_AUTOSTART", "0")
+
+
+def test_scp_result_download_returns_dicom_bytes(client):
+    """GET /api/scp-results/<uid> returns application/dicom bytes when found."""
+    import app.scp as scp_mod
+
+    raw = b"\x00" * 128 + b"DICM" + b"\x00" * 32  # minimal DICOM-ish bytes
+    original = list(scp_mod._results)
+    try:
+        with scp_mod._lock:
+            scp_mod._results.insert(0, {
+                "sop_instance_uid": "1.2.test.dl",
+                "dicom_bytes": raw,
+            })
+        resp = client.get("/api/scp-results/1.2.test.dl")
+        assert resp.status_code == 200
+        assert resp.content_type == "application/dicom"
+        assert b"attachment" in resp.headers.get("Content-Disposition", "").encode()
+        assert resp.data == raw
+    finally:
+        with scp_mod._lock:
+            scp_mod._results[:] = original
+
+
+def test_scp_result_download_404_when_not_found(client):
+    """GET /api/scp-results/<uid> returns 404 when UID is unknown."""
+    resp = client.get("/api/scp-results/does.not.exist.uid")
+    assert resp.status_code == 404
+    assert resp.get_json()["error"] == "not_found"
+
+
+def test_scp_result_download_404_when_bytes_none(client):
+    """GET /api/scp-results/<uid> returns 404 when entry exists but dicom_bytes is None."""
+    import app.scp as scp_mod
+
+    original = list(scp_mod._results)
+    try:
+        with scp_mod._lock:
+            scp_mod._results.insert(0, {
+                "sop_instance_uid": "1.2.bytes.none",
+                "dicom_bytes": None,
+            })
+        resp = client.get("/api/scp-results/1.2.bytes.none")
+        assert resp.status_code == 404
+        assert resp.get_json()["error"] == "not_found"
+    finally:
+        with scp_mod._lock:
+            scp_mod._results[:] = original
+
+
+def test_scp_result_download_404_after_scp_reset(client):
+    """GET /api/scp-results/<uid> returns 404 after scp.reset()."""
+    import app.scp as scp_mod
+
+    original = list(scp_mod._results)
+    try:
+        with scp_mod._lock:
+            scp_mod._results.insert(0, {
+                "sop_instance_uid": "1.2.reset.dl",
+                "dicom_bytes": b"bytes",
+            })
+        scp_mod.reset()
+        resp = client.get("/api/scp-results/1.2.reset.dl")
+        assert resp.status_code == 404
+    finally:
+        with scp_mod._lock:
+            scp_mod._results[:] = original
+
+
+def test_scp_result_download_dotted_uid_routed_correctly(client):
+    """Dotted SOP Instance UID in URL path is not truncated by Flask routing."""
+    import app.scp as scp_mod
+
+    uid = "1.2.840.10008.5.1.4.1.1.88.11.99.88.77"
+    raw = b"dicom-bytes"
+    original = list(scp_mod._results)
+    try:
+        with scp_mod._lock:
+            scp_mod._results.insert(0, {
+                "sop_instance_uid": uid,
+                "dicom_bytes": raw,
+            })
+        resp = client.get(f"/api/scp-results/{uid}")
+        assert resp.status_code == 200
+        assert resp.data == raw
+    finally:
+        with scp_mod._lock:
+            scp_mod._results[:] = original

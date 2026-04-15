@@ -61,6 +61,10 @@ _ANON_CACHE_MAX = 50
 _anon_cache: "dict[str, dict]" = {}
 _anon_cache_lock = threading.Lock()
 
+# Per-study cache of all DICOM tags from the anonymised file.
+_all_tags_cache: "dict[str, list]" = {}
+_all_tags_cache_lock = threading.Lock()
+
 
 def _anonymised_header_cache_get(study_uid: str) -> dict | None:
     with _anon_cache_lock:
@@ -79,6 +83,24 @@ def _anonymised_header_cache_put(study_uid: str, payload: dict) -> None:
 def _anonymised_header_cache_clear() -> None:
     with _anon_cache_lock:
         _anon_cache.clear()
+
+
+def _all_tags_cache_get(study_uid: str) -> list | None:
+    with _all_tags_cache_lock:
+        return _all_tags_cache.get(study_uid)
+
+
+def _all_tags_cache_put(study_uid: str, tags: list) -> None:
+    with _all_tags_cache_lock:
+        _all_tags_cache[study_uid] = tags
+        if len(_all_tags_cache) > _ANON_CACHE_MAX:
+            oldest = next(iter(_all_tags_cache))
+            del _all_tags_cache[oldest]
+
+
+def _all_tags_cache_clear() -> None:
+    with _all_tags_cache_lock:
+        _all_tags_cache.clear()
 
 
 def _parse_anonymised_tags(dcm_bytes: bytes) -> list[dict]:
@@ -103,6 +125,63 @@ def _parse_anonymised_tags(dcm_bytes: bytes) -> list[dict]:
                 row["anonymised_value"] = str(value)
             except Exception:
                 row["anonymised_value"] = None
+    return out
+
+
+def _extract_first_dcm_from_zip(zip_bytes: bytes):
+    """Extract the first .dcm file from a ZIP archive.
+
+    Returns ``(dcm_bytes: bytes, None)`` on success, or a Flask ``Response``
+    with an appropriate HTTP error status on failure. The second element of the
+    success tuple is unused but keeps the calling convention consistent with
+    ``_proxy_stream``.
+
+    Prefers ``.dcm`` entries; falls back to the first non-directory entry.
+    """
+    try:
+        with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+            names = [n for n in zf.namelist() if not n.endswith("/")]
+            if not names:
+                return make_response(jsonify({"error": "anonymised_zip_empty",
+                                              "message": "Anonymised archive contains no files"}), 502)
+            target = next((n for n in names if n.lower().endswith(".dcm")), names[0])
+            return zf.read(target), None
+    except zipfile.BadZipFile:
+        return make_response(jsonify({"error": "anonymised_zip_invalid",
+                                      "message": "Gateway returned non-ZIP payload"}), 502)
+
+
+def _parse_all_tags(dcm_bytes: bytes) -> list[dict]:
+    """Parse a DICOM byte payload and return ALL top-level DICOM attributes.
+
+    Returns a list of ``{"tag": "(GGGG, EEEE)", "keyword": "...", "vr": "...",
+    "value": "..."}`` for each top-level DataElement. Sequence items (VR SQ)
+    are summarised as ``[Sequence, N items]``; pixel data is excluded.
+
+    Never raises — returns ``[]`` on parse failure.
+    """
+    out: list[dict] = []
+    try:
+        ds = pydicom.dcmread(io.BytesIO(dcm_bytes), stop_before_pixels=True)
+    except Exception:
+        return out
+    for elem in ds:
+        # Pixel Data is excluded — stop_before_pixels=True should already
+        # omit (7FE0,0010), but guard explicitly.
+        if elem.tag.group == 0x7FE0 and elem.tag.element == 0x0010:
+            continue
+        tag_str = str(elem.tag)
+        keyword = elem.keyword or tag_str
+        vr = elem.VR
+        try:
+            if vr == "SQ":
+                value = f"[Sequence, {len(elem.value)} items]"
+            else:
+                raw = str(elem.value)
+                value = raw[:200] if len(raw) > 200 else raw
+        except Exception:
+            value = "[unreadable]"
+        out.append({"tag": tag_str, "keyword": keyword, "vr": vr, "value": value})
     return out
 
 
@@ -189,23 +268,45 @@ def create_app() -> Flask:
             return result
         zip_bytes, _ = result
 
-        try:
-            with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
-                names = [n for n in zf.namelist() if not n.endswith("/")]
-                if not names:
-                    return jsonify({"error": "anonymised_zip_empty",
-                                    "message": "Anonymised archive contains no files"}), 502
-                # Prefer .dcm entries; fall back to first entry.
-                target = next((n for n in names if n.lower().endswith(".dcm")), names[0])
-                dcm_bytes = zf.read(target)
-        except zipfile.BadZipFile:
-            return jsonify({"error": "anonymised_zip_invalid",
-                            "message": "Gateway returned non-ZIP payload"}), 502
+        dcm_result = _extract_first_dcm_from_zip(zip_bytes)
+        if not isinstance(dcm_result, tuple):
+            return dcm_result
+        dcm_bytes, _ = dcm_result
 
         tags = _parse_anonymised_tags(dcm_bytes)
         payload = {"study_uid": study_uid, "alias_id": entry["alias_id"], "tags": tags}
         _anonymised_header_cache_put(study_uid, payload)
         return jsonify(payload)
+
+    @app.route("/api/worklist/<path:study_uid>/all-tags")
+    def get_all_tags(study_uid: str) -> Response:
+        """Fetch the anonymised study ZIP from the gateway and return ALL DICOM
+        attributes from the first file as JSON for the full tag viewer.
+
+        Cached per study_uid for the session.
+        """
+        entry = _worklist_mod.get(study_uid)
+        if entry is None or not entry.get("alias_id"):
+            return jsonify({"error": "anonymised_not_ready",
+                            "message": "Study has not been anonymised yet"}), 404
+
+        cached = _all_tags_cache_get(study_uid)
+        if cached is not None:
+            return jsonify({"study_uid": study_uid, "alias_id": entry["alias_id"], "tags": cached})
+
+        result = _proxy_stream(f"/studies/{entry['alias_id']}/anonymised")
+        if not isinstance(result, tuple):
+            return result
+        zip_bytes, _ = result
+
+        dcm_result = _extract_first_dcm_from_zip(zip_bytes)
+        if not isinstance(dcm_result, tuple):
+            return dcm_result
+        dcm_bytes, _ = dcm_result
+
+        tags = _parse_all_tags(dcm_bytes)
+        _all_tags_cache_put(study_uid, tags)
+        return jsonify({"study_uid": study_uid, "alias_id": entry["alias_id"], "tags": tags})
 
     @app.route("/api/worklist/reset", methods=["POST"])
     def reset_worklist() -> Response:
@@ -250,6 +351,7 @@ def create_app() -> Flask:
         _worklist_mod.reset()
         scp.reset()
         _anonymised_header_cache_clear()
+        _all_tags_cache_clear()
 
         if platform_reset:
             return jsonify({"ok": True, "platform_reset": True, "stores": platform_result})
@@ -316,6 +418,34 @@ def create_app() -> Flask:
             return result
         body, headers = result
         return Response(body, status=200, headers=headers)
+
+    # -------------------------------------------------------------------------
+    # AI SR result download — serves raw DICOM bytes received by the inbound SCP.
+    # -------------------------------------------------------------------------
+
+    @app.route("/api/scp-results/<path:sop_instance_uid>")
+    def download_scp_result(sop_instance_uid: str) -> Response:
+        """Return the raw DICOM bytes for a received AI SR result.
+
+        Uses ``<path:>`` so dotted SOP Instance UIDs are not truncated.
+        Returns 404 when the UID is not in the in-memory results (not found,
+        evicted by the MAX_RESULTS cap, or serialisation failed at receive time).
+        """
+        data = scp.get_result_bytes(sop_instance_uid)
+        if data is None:
+            return make_response(
+                jsonify({"error": "not_found",
+                         "message": "SR result not found — it may have been reset or evicted"}),
+                404,
+            )
+        return Response(
+            data,
+            status=200,
+            headers={
+                "Content-Type": "application/dicom",
+                "Content-Disposition": f'attachment; filename="{sop_instance_uid}.dcm"',
+            },
+        )
 
     # -------------------------------------------------------------------------
     # Server-Sent Events

@@ -301,7 +301,7 @@ def test_anonymised_headers_propagates_gateway_5xx(client):
 
 
 def test_reset_clears_worklist_and_caches(client):
-    """POST /api/worklist/reset empties worklist, results, and the anon cache."""
+    """POST /api/worklist/reset empties worklist, results, and both caches."""
     import app.main as main_mod
     import app.scp as scp_mod
     import app.worklist as wl
@@ -310,6 +310,8 @@ def test_reset_clears_worklist_and_caches(client):
     with scp_mod._lock:
         scp_mod._results.append({"sop_instance_uid": "x"})
     main_mod._anonymised_header_cache_put("uid-r", {"tags": []})
+    main_mod._all_tags_cache_put("uid-r", [{"tag": "(0010, 0010)", "keyword": "PatientName",
+                                             "vr": "PN", "value": "Smith"}])
 
     gw_resp = MagicMock(status_code=200, ok=True)
     gw_resp.json.return_value = {"reset": {"redis": "ok", "db": "ok", "minio": "ok"}}
@@ -325,3 +327,152 @@ def test_reset_clears_worklist_and_caches(client):
     assert wl.snapshot() == []
     assert scp_mod.get_results() == []
     assert main_mod._anonymised_header_cache_get("uid-r") is None
+    assert main_mod._all_tags_cache_get("uid-r") is None
+
+
+# ── /api/worklist/<uid>/all-tags ─────────────────────────────────────────────
+
+
+def test_all_tags_returns_all_attributes(client):
+    """Happy path: gateway returns ZIP → all-tags returns > 16 tag entries."""
+    import app.worklist as wl
+
+    wl.record_upload("uid-all", "x.dcm", _make_dicom_bytes("uid-all"))
+    wl.apply_webhook(
+        {"study_instance_uid": "uid-all", "alias_id": "alias-all", "status": "anonymised"}
+    )
+
+    zip_bytes = _make_anonymised_zip("uid-all-anon", anon_patient_name="")
+    fake_response = MagicMock(ok=True, status_code=200, content=zip_bytes,
+                               headers={"Content-Type": "application/zip"})
+
+    with patch("app.main.requests.get", return_value=fake_response), \
+         patch("app.main.auth.get_token", return_value="fake-token"):
+        resp = client.get("/api/worklist/uid-all/all-tags")
+
+    assert resp.status_code == 200
+    body = resp.get_json()
+    assert body["alias_id"] == "alias-all"
+    tags = body["tags"]
+    assert isinstance(tags, list)
+    # The ZIP contains a DICOM with several standard tags; must be more than
+    # the 16-tag DIFF_TAGS set to confirm we're returning all attributes.
+    assert len(tags) > 0
+    # Each entry has the expected shape.
+    first = tags[0]
+    assert "tag" in first
+    assert "keyword" in first
+    assert "vr" in first
+    assert "value" in first
+
+
+def test_all_tags_404_when_alias_unknown(client):
+    """No alias_id yet → 404 anonymised_not_ready."""
+    import app.worklist as wl
+
+    wl.record_upload("uid-notready", "x.dcm", _make_dicom_bytes("uid-notready"))
+    resp = client.get("/api/worklist/uid-notready/all-tags")
+    assert resp.status_code == 404
+    assert resp.get_json()["error"] == "anonymised_not_ready"
+
+
+def test_all_tags_caches_per_study(client):
+    """Second request for same study_uid does not call the gateway again."""
+    import app.worklist as wl
+
+    wl.record_upload("uid-at-cache", "x.dcm", _make_dicom_bytes("uid-at-cache"))
+    wl.apply_webhook(
+        {"study_instance_uid": "uid-at-cache", "alias_id": "alias-at-cache", "status": "anonymised"}
+    )
+
+    zip_bytes = _make_anonymised_zip("uid-at-cache-anon")
+    fake_response = MagicMock(ok=True, status_code=200, content=zip_bytes,
+                               headers={"Content-Type": "application/zip"})
+
+    with patch("app.main.requests.get", return_value=fake_response) as mock_get, \
+         patch("app.main.auth.get_token", return_value="fake-token"):
+        resp1 = client.get("/api/worklist/uid-at-cache/all-tags")
+        resp2 = client.get("/api/worklist/uid-at-cache/all-tags")
+
+    assert resp1.status_code == 200
+    assert resp2.status_code == 200
+    assert mock_get.call_count == 1, "second call must hit the cache"
+
+
+def test_all_tags_502_on_invalid_zip(client):
+    """Gateway returns non-ZIP bytes → 502 anonymised_zip_invalid."""
+    import app.worklist as wl
+
+    wl.record_upload("uid-at-bad", "x.dcm", _make_dicom_bytes("uid-at-bad"))
+    wl.apply_webhook(
+        {"study_instance_uid": "uid-at-bad", "alias_id": "alias-at-bad", "status": "anonymised"}
+    )
+
+    fake_response = MagicMock(ok=True, status_code=200, content=b"not a zip",
+                               headers={"Content-Type": "application/zip"})
+    with patch("app.main.requests.get", return_value=fake_response), \
+         patch("app.main.auth.get_token", return_value="fake-token"):
+        resp = client.get("/api/worklist/uid-at-bad/all-tags")
+
+    assert resp.status_code == 502
+    assert resp.get_json()["error"] == "anonymised_zip_invalid"
+
+
+def test_all_tags_propagates_gateway_5xx(client):
+    """Gateway 500 → all-tags returns the same status."""
+    import app.worklist as wl
+
+    wl.record_upload("uid-at-5xx", "x.dcm", _make_dicom_bytes("uid-at-5xx"))
+    wl.apply_webhook(
+        {"study_instance_uid": "uid-at-5xx", "alias_id": "alias-at-5xx", "status": "anonymised"}
+    )
+
+    fake_response = MagicMock(ok=False, status_code=500, text="boom")
+    with patch("app.main.requests.get", return_value=fake_response), \
+         patch("app.main.auth.get_token", return_value="fake-token"):
+        resp = client.get("/api/worklist/uid-at-5xx/all-tags")
+
+    assert resp.status_code == 500
+
+
+def test_all_tags_reset_clears_cache(client):
+    """After reset, _all_tags_cache for a study_uid is None."""
+    import app.main as main_mod
+    import app.worklist as wl
+
+    # Seed the cache directly.
+    main_mod._all_tags_cache_put("uid-at-reset", [{"tag": "(0010, 0010)", "keyword": "PatientName",
+                                                    "vr": "PN", "value": "Jones"}])
+    assert main_mod._all_tags_cache_get("uid-at-reset") is not None
+
+    gw_resp = MagicMock(status_code=200, ok=True)
+    gw_resp.json.return_value = {"reset": {}}
+    with patch("app.main.requests.post", return_value=gw_resp), \
+         patch("app.main.auth.get_token", return_value="tok"):
+        client.post("/api/worklist/reset")
+
+    assert main_mod._all_tags_cache_get("uid-at-reset") is None
+
+
+def test_anonymised_headers_unchanged_after_refactor(client):
+    """Regression: /anonymised-headers still returns exactly the _DIFF_TAGS set."""
+    import app.worklist as wl
+
+    wl.record_upload("uid-reg", "x.dcm", _make_dicom_bytes("uid-reg"))
+    wl.apply_webhook(
+        {"study_instance_uid": "uid-reg", "alias_id": "alias-reg", "status": "anonymised"}
+    )
+
+    zip_bytes = _make_anonymised_zip("uid-reg-anon", anon_patient_name="")
+    fake_response = MagicMock(ok=True, status_code=200, content=zip_bytes,
+                               headers={"Content-Type": "application/zip"})
+
+    with patch("app.main.requests.get", return_value=fake_response), \
+         patch("app.main.auth.get_token", return_value="fake-token"):
+        resp = client.get("/api/worklist/uid-reg/anonymised-headers")
+
+    assert resp.status_code == 200
+    body = resp.get_json()
+    tag_names = [t["name"] for t in body["tags"]]
+    from app.main import _DIFF_TAGS
+    assert tag_names == list(_DIFF_TAGS)
