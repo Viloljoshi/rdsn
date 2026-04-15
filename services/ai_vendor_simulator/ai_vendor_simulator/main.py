@@ -203,7 +203,14 @@ def _build_sr(study_uid: str, datasets: list[pydicom.Dataset]) -> FileDataset:
     content_item.RelationshipType = "CONTAINS"
     content_item.ValueType = "TEXT"
     content_item.TextValue = MOCK_REPORT_TEXT
+    concept = pydicom.Dataset()
+    concept.CodeValue = "121070"
+    concept.CodingSchemeDesignator = "DCM"
+    concept.CodeMeaning = "Findings"
+    content_item.ConceptNameCodeSequence = Sequence([concept])
     ds.ContentSequence = Sequence([content_item])
+    ds.CompletionFlag = "COMPLETE"
+    ds.VerificationFlag = "UNVERIFIED"
 
     return ds
 

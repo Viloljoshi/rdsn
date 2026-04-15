@@ -329,6 +329,56 @@ def test_toggle_button_wired_to_toggle_all_tags():
     assert "onclick=\"toggleAllTags(" in html
 
 
+# ── Unit 10: getElementById cssEscape bug fix ────────────────────────────────
+
+
+def test_fetch_anon_headers_uses_literal_uid_not_css_escaped():
+    """fetchAndRenderAnonHeaders must use literal uid in getElementById, not cssEscape."""
+    html = _index_html()
+    start = html.index("async function fetchAndRenderAnonHeaders(")
+    end = html.index("\n  async function ", start + 1)
+    body = html[start:end]
+    assert "`phi-slot-${uid}`" in body, "phi-slot getElementById must use literal uid"
+    assert "`phi-slot-${cssEscape(uid)}`" not in body, "cssEscape must NOT be used in getElementById"
+
+
+def test_fetch_all_tags_uses_literal_uid_not_css_escaped():
+    """fetchAndRenderAllTags must use literal uid in getElementById, not cssEscape."""
+    html = _index_html()
+    start = html.index("async function fetchAndRenderAllTags(")
+    end = html.index("\n  function renderAllTagsTable(", start + 1)
+    body = html[start:end]
+    assert "`all-tags-slot-${uid}`" in body, "all-tags-slot getElementById must use literal uid"
+    assert "`all-tags-slot-${cssEscape(uid)}`" not in body, "cssEscape must NOT be used in getElementById"
+
+
+def test_css_escape_helper_still_present():
+    """cssEscape helper function must still exist (used by flashRow querySelector)."""
+    html = _index_html()
+    assert "function cssEscape(" in html
+
+
+def test_flash_row_still_uses_css_escape():
+    """flashRow still uses cssEscape for querySelector (CSS selector context — correct)."""
+    html = _index_html()
+    start = html.index("function flashRow(")
+    end = html.index("}", start)
+    body = html[start:end]
+    assert "cssEscape" in body
+
+
+def test_fetch_all_tags_has_error_path_in_catch():
+    """fetchAndRenderAllTags catch block sets slot.innerHTML to an error string."""
+    html = _index_html()
+    start = html.index("async function fetchAndRenderAllTags(")
+    end = html.index("\n  function renderAllTagsTable(", start + 1)
+    body = html[start:end]
+    assert "catch" in body
+    catch_start = body.index("catch")
+    catch_body = body[catch_start:]
+    assert "slot.innerHTML" in catch_body, "catch block must render an error into the slot"
+
+
 # ── Server still serves the page ─────────────────────────────────────────────
 
 

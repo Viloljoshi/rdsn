@@ -961,7 +961,7 @@
   }
 
   async function fetchAndRenderAnonHeaders(uid) {
-    const slot = document.getElementById(`phi-slot-${cssEscape(uid)}`);
+    const slot = document.getElementById(`phi-slot-${uid}`);
     if (!slot) return;
 
     if (_anonCache.has(uid)) {
@@ -1061,7 +1061,7 @@
   }
 
   async function fetchAndRenderAllTags(uid) {
-    const slot = document.getElementById(`all-tags-slot-${cssEscape(uid)}`);
+    const slot = document.getElementById(`all-tags-slot-${uid}`);
     if (!slot) return;
 
     if (_allTagsCache.has(uid)) {

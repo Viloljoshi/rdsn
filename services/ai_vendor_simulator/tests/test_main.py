@@ -89,6 +89,59 @@ def test_build_sr_falls_back_to_demo_patient_when_no_datasets():
     assert "Demo" in str(sr.PatientName) or sr.PatientName == "Demo^Patient"
 
 
+def test_build_sr_content_item_has_concept_name_code_sequence():
+    """Each ContentSequence item has a ConceptNameCodeSequence attribute."""
+    from ai_vendor_simulator.main import _build_sr
+
+    sr = _build_sr("1.2.3", [])
+    item = sr.ContentSequence[0]
+    assert hasattr(item, "ConceptNameCodeSequence")
+    assert len(item.ConceptNameCodeSequence) == 1
+
+
+def test_build_sr_concept_name_has_code_value():
+    """ConceptNameCodeSequence[0].CodeValue is set to the DCM Findings code."""
+    from ai_vendor_simulator.main import _build_sr
+
+    sr = _build_sr("1.2.3", [])
+    concept = sr.ContentSequence[0].ConceptNameCodeSequence[0]
+    assert concept.CodeValue == "121070"
+
+
+def test_build_sr_concept_name_has_coding_scheme_designator():
+    """ConceptNameCodeSequence[0].CodingSchemeDesignator is 'DCM'."""
+    from ai_vendor_simulator.main import _build_sr
+
+    sr = _build_sr("1.2.3", [])
+    concept = sr.ContentSequence[0].ConceptNameCodeSequence[0]
+    assert concept.CodingSchemeDesignator == "DCM"
+
+
+def test_build_sr_concept_name_has_code_meaning():
+    """ConceptNameCodeSequence[0].CodeMeaning is a non-empty string."""
+    from ai_vendor_simulator.main import _build_sr
+
+    sr = _build_sr("1.2.3", [])
+    concept = sr.ContentSequence[0].ConceptNameCodeSequence[0]
+    assert isinstance(concept.CodeMeaning, str) and concept.CodeMeaning
+
+
+def test_build_sr_has_completion_flag():
+    """SR dataset has CompletionFlag set to 'COMPLETE'."""
+    from ai_vendor_simulator.main import _build_sr
+
+    sr = _build_sr("1.2.3", [])
+    assert sr.CompletionFlag == "COMPLETE"
+
+
+def test_build_sr_has_verification_flag():
+    """SR dataset has VerificationFlag set to 'UNVERIFIED'."""
+    from ai_vendor_simulator.main import _build_sr
+
+    sr = _build_sr("1.2.3", [])
+    assert sr.VerificationFlag == "UNVERIFIED"
+
+
 # ---------------------------------------------------------------------------
 # SR sending
 # ---------------------------------------------------------------------------
