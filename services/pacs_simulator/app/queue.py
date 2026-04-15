@@ -154,7 +154,7 @@ def add_study_file(filename: str, data: bytes) -> str:
     study_uid, display_name = _parse_dicom_header(filename, data)
 
     with _lock:
-        is_new = _insert_file(study_uid, display_name, data)
+        _insert_file(study_uid, display_name, data)
 
     _broadcast({
         "type": "queue_update",
@@ -283,6 +283,7 @@ def _send_study(study_uid: str) -> None:
                 ae.add_requested_context(str(sop_uid), [str(file_ts)])
 
     # ── Open one association for the whole study ──────────────────────────────
+    ae.network_timeout = 30
     assoc = ae.associate(
         config.DICOM_SCP_HOST,
         config.DICOM_SCP_PORT,

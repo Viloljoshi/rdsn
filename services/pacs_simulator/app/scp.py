@@ -1,14 +1,16 @@
 """Inbound DICOM C-STORE SCP — receives results delivered by the platform.
 
-The SCP starts as a non-blocking server at module import time, consistent
-with the daemon worker pattern used by queue.py. Received files are stored
-in memory (newest-first) and broadcast to SSE clients in real time.
+The SCP starts as a non-blocking server at module import time when the
+PACS_SCP_AUTOSTART environment variable is set to "1" (the default in Docker).
+Tests set PACS_SCP_AUTOSTART=0 via monkeypatch.setenv before importing this
+module to prevent binding a real network port during test collection.
 
-This module is imported by app.main so the server starts when Gunicorn
-loads the application (--workers 1, single process).
+Received files are stored in memory (newest-first, capped at MAX_RESULTS) and
+broadcast to SSE clients in real time.
 """
 
 import logging
+import os
 import threading
 from datetime import datetime, timezone
 
@@ -17,6 +19,8 @@ from pynetdicom import AE, AllStoragePresentationContexts, evt
 from . import config
 
 logger = logging.getLogger(__name__)
+
+MAX_RESULTS = 500
 
 _results: list[dict] = []
 _lock = threading.Lock()
@@ -34,13 +38,17 @@ _SOP_CLASS_NAMES: dict[str, str] = {
 
 def _sop_class_description(sop_class_uid: str) -> str:
     """Return a human-readable name for a SOP class UID."""
-    return _SOP_CLASS_NAMES.get(sop_class_uid, f"DICOM ({sop_class_uid[:20]}...)")
+    if sop_class_uid in _SOP_CLASS_NAMES:
+        return _SOP_CLASS_NAMES[sop_class_uid]
+    truncated = sop_class_uid[:20]
+    suffix = "..." if len(sop_class_uid) > 20 else ""
+    return f"DICOM ({truncated}{suffix})"
 
 
 def handle_store(event) -> int:
     """Accept each inbound dataset and store metadata in _results."""
-    # events module is imported lazily to avoid a circular import at module load
-    # (scp.py is imported by main.py which imports events before scp).
+    # events module is imported lazily; scp.py is loaded before events finishes
+    # initialising when imported transitively through main.py.
     from . import events as _events_module
 
     ds = event.dataset
@@ -57,6 +65,8 @@ def handle_store(event) -> int:
 
     with _lock:
         _results.insert(0, entry)  # newest first
+        if len(_results) > MAX_RESULTS:
+            del _results[MAX_RESULTS:]
 
     logger.info("Result received: %s (%s)", sop_instance_uid, sop_class_desc)
 
@@ -75,15 +85,17 @@ def get_results() -> list[dict]:
 
 
 # ── Start the SCP at module import time (non-blocking) ───────────────────────
+# Set PACS_SCP_AUTOSTART=0 in test environments to prevent binding the real port.
 
-_ae = AE(ae_title=config.SCP_AE_TITLE)
-_ae.supported_contexts = AllStoragePresentationContexts
+if os.environ.get("PACS_SCP_AUTOSTART", "1") == "1":
+    _ae = AE(ae_title=config.SCP_AE_TITLE)
+    _ae.supported_contexts = AllStoragePresentationContexts
 
-_server = _ae.start_server(
-    ("0.0.0.0", config.SCP_PORT),
-    block=False,
-    evt_handlers=[(evt.EVT_C_STORE, handle_store)],
-)
-logger.info(
-    "Inbound SCP listening on port %d (AE: %s)", config.SCP_PORT, config.SCP_AE_TITLE
-)
+    _server = _ae.start_server(
+        ("0.0.0.0", config.SCP_PORT),
+        block=False,
+        evt_handlers=[(evt.EVT_C_STORE, handle_store)],
+    )
+    logger.info(
+        "Inbound SCP listening on port %d (AE: %s)", config.SCP_PORT, config.SCP_AE_TITLE
+    )

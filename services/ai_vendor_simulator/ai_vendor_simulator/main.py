@@ -8,34 +8,29 @@ Usage:
     python -m ai_vendor_simulator.main
 """
 
+import itertools
 import logging
-import os
 import signal
 import threading
 import time
+import weakref
+from datetime import datetime, timezone
 
 import pydicom
 from pydicom.dataset import FileDataset, FileMetaDataset
 from pydicom.sequence import Sequence
 from pydicom.uid import ExplicitVRLittleEndian, generate_uid
 from pynetdicom import AE, AllStoragePresentationContexts, evt
+from pynetdicom.sop_class import BasicTextSRStorage
 
+from . import config
+
+# Standalone demo service — stdlib logging is sufficient here; no shared-package dep.
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s %(message)s",
 )
 logger = logging.getLogger(__name__)
-
-# ── Configuration ─────────────────────────────────────────────────────────────
-
-SCP_AE_TITLE: str = os.environ.get("SCP_AE_TITLE", "AI_VENDOR")
-SCP_PORT: int = int(os.environ.get("SCP_PORT", "11115"))
-PLATFORM_SCP_HOST: str = os.environ.get("PLATFORM_SCP_HOST", "dicom-scp")
-PLATFORM_SCP_PORT: int = int(os.environ.get("PLATFORM_SCP_PORT", "11112"))
-PLATFORM_SCP_AE_TITLE: str = os.environ.get("PLATFORM_SCP_AE_TITLE", "DICOM_SCP")
-AI_PROCESSING_DELAY_SECONDS: float = float(
-    os.environ.get("AI_PROCESSING_DELAY_SECONDS", "3")
-)
 
 MOCK_REPORT_TEXT = (
     "No significant findings detected. "
@@ -43,29 +38,46 @@ MOCK_REPORT_TEXT = (
 )
 
 # ── Per-connection state ──────────────────────────────────────────────────────
+# conn_id is a monotonically incrementing integer assigned to each assoc object
+# via a WeakKeyDictionary. This avoids the id(assoc) ABA hazard where a new
+# association lands at the same memory address as a recently-freed one.
 
+_counter = itertools.count()
+_assoc_ids: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 _conn_datasets: dict[int, list[pydicom.Dataset]] = {}
 _lock = threading.Lock()
+
+# Non-daemon threads tracked so main() can join them on shutdown.
+_active_threads: list[threading.Thread] = []
+_threads_lock = threading.Lock()
+
+
+def _conn_id(assoc) -> int:
+    """Return a stable unique integer for *assoc*, creating one on first call."""
+    with _lock:
+        if assoc not in _assoc_ids:
+            _assoc_ids[assoc] = next(_counter)
+        return _assoc_ids[assoc]
 
 
 # ── Handlers ─────────────────────────────────────────────────────────────────
 
 
-def handle_store(event) -> int:
+def handle_store(event: evt.Event) -> int:
     """Accept each incoming dataset and accumulate by connection id."""
     ds = event.dataset
     ds.file_meta = event.file_meta
-    conn_id = id(event.assoc)
+    cid = _conn_id(event.assoc)
     with _lock:
-        _conn_datasets.setdefault(conn_id, []).append(ds)
+        _conn_datasets.setdefault(cid, []).append(ds)
     return 0x0000
 
 
-def handle_conn_close(event) -> None:
+def handle_conn_close(event: evt.Event) -> None:
     """When an association closes, group files by StudyInstanceUID and process each."""
-    conn_id = id(event.assoc)
+    cid = _conn_id(event.assoc)
     with _lock:
-        datasets = _conn_datasets.pop(conn_id, [])
+        datasets = _conn_datasets.pop(cid, [])
     if not datasets:
         return
 
@@ -75,12 +87,15 @@ def handle_conn_close(event) -> None:
         by_study.setdefault(uid, []).append(ds)
 
     for study_uid, study_datasets in by_study.items():
-        threading.Thread(
+        t = threading.Thread(
             target=_process_study,
             args=(study_uid, study_datasets),
-            daemon=True,
+            daemon=False,  # non-daemon so main() can join on shutdown
             name=f"ai-vendor-{study_uid[-8:]}",
-        ).start()
+        )
+        with _threads_lock:
+            _active_threads.append(t)
+        t.start()
 
 
 # ── Study processing ──────────────────────────────────────────────────────────
@@ -89,31 +104,39 @@ def handle_conn_close(event) -> None:
 def _process_study(study_uid: str, datasets: list[pydicom.Dataset]) -> None:
     """Wait the configured delay, build an SR, and send it back to the platform."""
     logger.info("study received: %s (%d file(s))", study_uid, len(datasets))
-    time.sleep(AI_PROCESSING_DELAY_SECONDS)
+    time.sleep(config.AI_PROCESSING_DELAY_SECONDS)
+    try:
+        sr = _build_sr(study_uid, datasets)
+        logger.info("SR generated for study %s", study_uid)
+        _send_sr(sr)
+    except Exception:
+        logger.exception("SR processing failed for study %s — SR not delivered", study_uid)
 
-    sr = _build_sr(study_uid)
-    logger.info("SR generated for study %s", study_uid)
-    _send_sr(sr)
 
-
-def _build_sr(study_uid: str) -> FileDataset:
+def _build_sr(study_uid: str, datasets: list[pydicom.Dataset]) -> FileDataset:
     """Build a minimal DICOM Basic Text SR carrying ``study_uid``."""
     sop_instance_uid = generate_uid()
+    now = datetime.now(timezone.utc)
 
     file_meta = FileMetaDataset()
-    file_meta.MediaStorageSOPClassUID = "1.2.840.10008.5.1.4.1.1.88.11"
+    file_meta.MediaStorageSOPClassUID = BasicTextSRStorage
     file_meta.MediaStorageSOPInstanceUID = sop_instance_uid
     file_meta.TransferSyntaxUID = ExplicitVRLittleEndian
 
     ds = FileDataset(None, {}, file_meta=file_meta, preamble=b"\x00" * 128)
 
-    ds.SOPClassUID = "1.2.840.10008.5.1.4.1.1.88.11"
+    ds.SOPClassUID = BasicTextSRStorage
     ds.SOPInstanceUID = sop_instance_uid
     ds.StudyInstanceUID = study_uid
     ds.SeriesInstanceUID = generate_uid()
     ds.Modality = "SR"
-    ds.PatientID = "DEMO_PATIENT"
-    ds.PatientName = "Demo^Patient"
+    ds.ContentDate = now.strftime("%Y%m%d")
+    ds.ContentTime = now.strftime("%H%M%S")
+
+    # Carry patient demographics from the original study when available.
+    first = datasets[0] if datasets else None
+    ds.PatientName = getattr(first, "PatientName", "Demo^Patient") if first else "Demo^Patient"
+    ds.PatientID = getattr(first, "PatientID", "DEMO_PATIENT") if first else "DEMO_PATIENT"
 
     content_item = pydicom.Dataset()
     content_item.RelationshipType = "CONTAINS"
@@ -127,40 +150,41 @@ def _build_sr(study_uid: str) -> FileDataset:
 def _send_sr(sr: FileDataset) -> None:
     """C-STORE the SR to the platform's DICOM SCP."""
     ae = AE()
-    ae.add_requested_context(
-        "1.2.840.10008.5.1.4.1.1.88.11",
-        ExplicitVRLittleEndian,
-    )
+    ae.network_timeout = config.NETWORK_TIMEOUT
+    ae.acse_timeout = config.ACSE_TIMEOUT
+    ae.dimse_timeout = config.DIMSE_TIMEOUT
+    ae.add_requested_context(BasicTextSRStorage, ExplicitVRLittleEndian)
     assoc = ae.associate(
-        PLATFORM_SCP_HOST,
-        PLATFORM_SCP_PORT,
-        ae_title=PLATFORM_SCP_AE_TITLE,
-        network_timeout=30,
+        config.PLATFORM_SCP_HOST,
+        config.PLATFORM_SCP_PORT,
+        ae_title=config.PLATFORM_SCP_AE_TITLE,
     )
     if not assoc.is_established:
         logger.error(
             "SR send failed: could not associate with %s:%d (AE: %s)",
-            PLATFORM_SCP_HOST,
-            PLATFORM_SCP_PORT,
-            PLATFORM_SCP_AE_TITLE,
+            config.PLATFORM_SCP_HOST,
+            config.PLATFORM_SCP_PORT,
+            config.PLATFORM_SCP_AE_TITLE,
         )
         return
     try:
         status = assoc.send_c_store(sr)
-        if status and status.Status == 0x0000:
+        if status is None:
+            logger.error(
+                "SR C-STORE failed: connection lost mid-transfer to %s:%d",
+                config.PLATFORM_SCP_HOST,
+                config.PLATFORM_SCP_PORT,
+            )
+        elif status.Status == 0x0000:
             logger.info(
                 "SR sent to %s:%d (AE: %s) for study %s",
-                PLATFORM_SCP_HOST,
-                PLATFORM_SCP_PORT,
-                PLATFORM_SCP_AE_TITLE,
+                config.PLATFORM_SCP_HOST,
+                config.PLATFORM_SCP_PORT,
+                config.PLATFORM_SCP_AE_TITLE,
                 sr.StudyInstanceUID,
             )
         else:
-            code = getattr(status, "Status", None)
-            logger.error(
-                "SR C-STORE returned status 0x%04X",
-                code if isinstance(code, int) else -1,
-            )
+            logger.error("SR C-STORE returned status 0x%04X", status.Status)
     finally:
         assoc.release()
 
@@ -170,10 +194,12 @@ def _send_sr(sr: FileDataset) -> None:
 
 def main() -> None:
     logger.info(
-        "AI vendor simulator starting on port %d (AE: %s)", SCP_PORT, SCP_AE_TITLE
+        "AI vendor simulator starting on port %d (AE: %s)",
+        config.SCP_PORT,
+        config.SCP_AE_TITLE,
     )
 
-    ae = AE(ae_title=SCP_AE_TITLE)
+    ae = AE(ae_title=config.SCP_AE_TITLE)
     ae.supported_contexts = AllStoragePresentationContexts
 
     handlers = [
@@ -182,11 +208,11 @@ def main() -> None:
     ]
 
     scp = ae.start_server(
-        ("0.0.0.0", SCP_PORT),
+        ("0.0.0.0", config.SCP_PORT),
         evt_handlers=handlers,
         block=False,
     )
-    logger.info("SCP listening on port %d", SCP_PORT)
+    logger.info("SCP listening on port %d", config.SCP_PORT)
 
     stop = threading.Event()
 
@@ -202,7 +228,15 @@ def main() -> None:
             time.sleep(1)
     finally:
         scp.shutdown()
-        logger.info("SCP stopped")
+        logger.info("SCP stopped — waiting for in-flight SR threads")
+        join_timeout = config.AI_PROCESSING_DELAY_SECONDS + 10
+        with _threads_lock:
+            threads_snapshot = list(_active_threads)
+        for t in threads_snapshot:
+            t.join(timeout=join_timeout)
+            if t.is_alive():
+                logger.warning("Thread %s did not finish within %.0fs — SR may be lost", t.name, join_timeout)
+        logger.info("Shutdown complete")
 
 
 if __name__ == "__main__":
