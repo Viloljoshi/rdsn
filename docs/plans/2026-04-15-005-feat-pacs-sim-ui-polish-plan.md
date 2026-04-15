@@ -1,7 +1,7 @@
 ---
 title: "feat: PACS Sim UI polish — report download, reset label, done checkmark, image rebuild"
 type: feat
-status: active
+status: completed
 date: 2026-04-15
 origin: docs/brainstorms/2026-04-15-010-pacs-sim-ui-polish-requirements.md
 ---
