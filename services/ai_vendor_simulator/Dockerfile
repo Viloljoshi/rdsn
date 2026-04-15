@@ -30,5 +30,6 @@ ENV PATH=/app/.venv/bin:$PATH
 USER appuser
 
 EXPOSE 11115
+EXPOSE 3003
 
-CMD ["python", "-m", "ai_vendor_simulator.main"]
+CMD ["gunicorn", "ai_vendor_simulator.app:app", "--bind", "0.0.0.0:3003", "--workers", "1", "--threads", "4", "--timeout", "120"]

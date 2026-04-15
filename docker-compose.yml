@@ -627,6 +627,8 @@ services:
       context: .
       dockerfile: services/ai_vendor_simulator/Dockerfile
       target: runtime
+    ports:
+      - "127.0.0.1:3003:3003"
     environment:
       SCP_AE_TITLE: ${AI_VENDOR_AE_TITLE:-AI_VENDOR}
       SCP_PORT: ${AI_VENDOR_SCP_PORT:-11115}
@@ -634,6 +636,7 @@ services:
       PLATFORM_SCP_PORT: 11112
       PLATFORM_SCP_AE_TITLE: ${DICOM_AE_TITLE:-DICOM_SCP}
       AI_PROCESSING_DELAY_SECONDS: ${AI_PROCESSING_DELAY_SECONDS:-3}
+      HTTP_PORT: ${AI_VENDOR_HTTP_PORT:-3003}
     networks:
       # frontend: receives C-STORE from forward-engine, sends SR back to dicom-scp
       # (both are on the frontend network)

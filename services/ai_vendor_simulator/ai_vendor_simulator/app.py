@@ -7,7 +7,6 @@ Usage (Gunicorn entry point):
     gunicorn ai_vendor_simulator.app:app --bind 0.0.0.0:3003 --workers 1 --threads 4
 """
 
-import os
 
 from flask import Flask, jsonify, send_from_directory
 

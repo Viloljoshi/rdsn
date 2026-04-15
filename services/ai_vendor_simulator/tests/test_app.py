@@ -82,7 +82,6 @@ def test_status_returns_completed_entries(client):
     assert data["studies"][0] == entry
 
 
-@pytest.mark.skip(reason="skipped until Unit 4 creates static/index.html")
 def test_root_returns_html(client):
     """GET / returns 200 with text/html content-type."""
     resp = client.get("/")
