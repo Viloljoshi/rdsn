@@ -243,8 +243,6 @@ if config.SCP_AUTOSTART:
     _ae.acse_timeout = config.ACSE_TIMEOUT
     _ae.dimse_timeout = config.DIMSE_TIMEOUT
     _ae.supported_contexts = AllStoragePresentationContexts
-    _ae.add_event_handler(EVT_C_STORE, handle_store)
-    _ae.add_event_handler(EVT_CONN_CLOSE, handle_conn_close)
     _server = _ae.start_server(
         ("0.0.0.0", config.SCP_PORT),
         block=False,
