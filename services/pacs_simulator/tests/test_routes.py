@@ -212,3 +212,85 @@ def test_send_zip_detected_by_magic_bytes(client):
     assert resp.status_code == 200
     assert resp.get_json()["queued"] == 1
     mock_batch.assert_called_once()
+
+
+# ── /api/worklist/reset ─────────────────────────────────────────────────────
+
+
+def _make_gw_response(status_code: int = 200, json_body: dict | None = None) -> MagicMock:
+    """Build a mock requests.Response for gateway calls."""
+    r = MagicMock()
+    r.status_code = status_code
+    r.ok = (200 <= status_code < 300)
+    r.json.return_value = json_body or {}
+    r.text = ""
+    return r
+
+
+def test_reset_returns_platform_reset_true_on_gateway_success(client):
+    """Gateway returns 200 → platform_reset:true in response."""
+    gw_resp = _make_gw_response(200, {"reset": {"redis": "ok", "db": "ok", "minio": "ok"}})
+    with patch("app.main.requests.post", return_value=gw_resp), \
+         patch("app.main.auth.get_token", return_value="tok"):
+        resp = client.post("/api/worklist/reset")
+
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["ok"] is True
+    assert data["platform_reset"] is True
+    assert data["stores"] == {"redis": "ok", "db": "ok", "minio": "ok"}
+
+
+def test_reset_returns_platform_reset_false_when_demo_mode_disabled(client):
+    """Gateway returns 404 → platform_reset:false, reason:demo_mode_disabled."""
+    gw_resp = _make_gw_response(404)
+    with patch("app.main.requests.post", return_value=gw_resp), \
+         patch("app.main.auth.get_token", return_value="tok"):
+        resp = client.post("/api/worklist/reset")
+
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["ok"] is True
+    assert data["platform_reset"] is False
+    assert data["reason"] == "demo_mode_disabled"
+
+
+def test_reset_returns_platform_reset_false_when_gateway_unreachable(client):
+    """requests.RequestException → platform_reset:false, local state still cleared."""
+    import requests as _req_mod
+    with patch("app.main.requests.post", side_effect=_req_mod.RequestException("timeout")), \
+         patch("app.main.auth.get_token", return_value="tok"):
+        resp = client.post("/api/worklist/reset")
+
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["platform_reset"] is False
+    assert "Gateway unreachable" in data["reason"]
+
+
+def test_reset_reauthenticates_on_401(client):
+    """First 401 from gateway triggers reauthenticate, second attempt succeeds."""
+    gw_401 = _make_gw_response(401)
+    gw_200 = _make_gw_response(200, {"reset": {"redis": "ok", "db": "ok", "minio": "ok"}})
+
+    with patch("app.main.requests.post", side_effect=[gw_401, gw_200]), \
+         patch("app.main.auth.get_token", return_value="tok"), \
+         patch("app.main.auth.reauthenticate") as mock_reauth:
+        resp = client.post("/api/worklist/reset")
+
+    mock_reauth.assert_called_once()
+    assert resp.get_json()["platform_reset"] is True
+
+
+def test_reset_local_state_cleared_even_on_gateway_failure(client):
+    """Local worklist is cleared even when gateway call fails."""
+    import app.worklist as wl
+    # Seed the worklist via the internal _entries dict.
+    wl._entries["test-uid"] = {"study_uid": "test-uid", "files_received": 1}
+
+    import requests as _req_mod
+    with patch("app.main.requests.post", side_effect=_req_mod.RequestException("gone")), \
+         patch("app.main.auth.get_token", return_value="tok"):
+        client.post("/api/worklist/reset")
+
+    assert wl.snapshot() == []

@@ -13,6 +13,8 @@ Usage:
         org_id = user["org_id"]
 """
 
+from functools import lru_cache
+
 import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
@@ -20,9 +22,6 @@ from fastapi.security import OAuth2PasswordBearer
 from .config import GatewaySettings
 
 _oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/token")
-
-
-from functools import lru_cache
 
 
 @lru_cache(maxsize=1)
@@ -58,3 +57,14 @@ def require_admin(user: dict = Depends(get_current_user)) -> dict:
             detail="Admin role required",
         )
     return user
+
+
+def require_demo_mode(settings: GatewaySettings = Depends(_get_settings)) -> None:
+    """Dependency that 404s when DEMO_MODE is not enabled.
+
+    Routes behind this dependency are indistinguishable from nonexistent routes
+    in production, preserving the principle that demo tooling is unreachable
+    unless explicitly enabled.
+    """
+    if not settings.demo_mode:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")

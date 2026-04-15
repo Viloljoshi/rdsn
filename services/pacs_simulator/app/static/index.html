@@ -421,6 +421,14 @@
       color: #fda4af; background: rgba(244,63,94,0.06);
       border: 1px solid rgba(244,63,94,0.2);
     }
+    .banner.success {
+      color: #6ee7b7; background: rgba(16,185,129,0.06);
+      border: 1px solid rgba(16,185,129,0.2);
+    }
+    .banner.warn {
+      color: #fcd34d; background: rgba(245,158,11,0.06);
+      border: 1px solid rgba(245,158,11,0.2);
+    }
     .spinner-sm {
       width: 12px; height: 12px;
       border: 2px solid rgba(255,255,255,0.18); border-top-color: var(--indigo);
@@ -525,14 +533,14 @@
         <div class="drop-icon">
           <svg viewBox="0 0 24 24"><path d="M14.5 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 12 15 15"/></svg>
         </div>
-        <div class="drop-title">Drop .dcm files, folders, or a DICOM ZIP here</div>
-        <div class="drop-hint">Supports individual files, multiple selection, and folder uploads</div>
+        <div class="drop-title">Drop a DICOM study folder or ZIP here</div>
+        <div class="drop-hint">Supports whole studies, individual DICOM files, or ZIP archives</div>
         <div class="drop-buttons">
-          <button class="btn btn-primary" id="browse-files-btn">Browse Files</button>
-          <button class="btn btn-secondary" id="browse-folder-btn">Browse Folder</button>
+          <button class="btn btn-primary" id="browse-folder-btn">Browse Folder</button>
+          <button class="btn btn-secondary" id="browse-files-btn">Browse Files</button>
         </div>
         <div id="drop-feedback"></div>
-        <input type="file" id="file-input" multiple accept=".dcm" />
+        <input type="file" id="file-input" multiple accept=".dcm,.zip" />
         <input type="file" id="folder-input" webkitdirectory multiple />
       </div>
     </div>
@@ -651,7 +659,16 @@
   });
   folderInput.addEventListener('change', () => {
     if (folderInput.files.length) {
-      const files = Array.from(folderInput.files).filter(f => f.name.toLowerCase().endsWith('.dcm'));
+      // Accept .dcm, .ima, and files with no extension (common DICOM naming conventions).
+      // Skip obviously non-DICOM formats and macOS metadata files.
+      const skipExt = new Set(['.jpg','.jpeg','.png','.gif','.pdf','.xml','.json','.txt','.html','.js','.css','.zip']);
+      const files = Array.from(folderInput.files).filter(f => {
+        const name = f.name.toLowerCase();
+        if (name.startsWith('._') || name === '.ds_store') return false;
+        const dot = name.lastIndexOf('.');
+        if (dot === -1) return true;               // no extension → likely DICOM
+        return !skipExt.has(name.slice(dot));      // exclude obvious non-DICOM types
+      });
       showCollectionFeedback(files.length);
       if (files.length > 0) sendFiles(files);
       folderInput.value = '';
@@ -695,13 +712,26 @@
     }
   }
   async function sendFiles(files) {
-    for (const file of files) {
-      const fd = new FormData();
-      fd.append('file', file);
-      try { await fetch('/api/send', { method: 'POST', body: fd }); }
-      catch (err) { console.error('Send error', err); }
+    if (!files || !files.length) return;
+    // Batch all files into a single multipart POST so the whole study
+    // arrives as one logical operation (one worklist row, one progress event).
+    const fd = new FormData();
+    for (const file of files) fd.append('file', file);
+    try {
+      const resp = await fetch('/api/send', { method: 'POST', body: fd });
+      if (!resp.ok) {
+        const body = await resp.json().catch(() => ({}));
+        showBanner('Upload failed: ' + (body.error || resp.status), 'error');
+        return;
+      }
+    } catch (err) {
+      showBanner('Upload failed: ' + err, 'error');
+      return;
     }
-    // Auto-collapse the send panel after a successful upload burst.
+    // Refresh worklist immediately so the newly queued study appears even if
+    // the SSE worklist_update event hasn't arrived yet.
+    loadWorklist();
+    // Auto-collapse the send panel after a successful upload.
     setTimeout(() => { document.getElementById('send-panel').classList.add('hidden'); }, 600);
   }
 
@@ -715,22 +745,40 @@
   });
   document.getElementById('btn-refresh').addEventListener('click', () => loadWorklist());
   document.getElementById('btn-reset-demo').addEventListener('click', async () => {
-    if (!confirm('Reset the local worklist? This clears the PACS Simulator view but does not affect the platform.')) return;
+    if (!confirm('Reset the demo? This wipes the local view AND all platform state (studies, queues, stored files) so the same study can be re-sent.')) return;
     try {
-      await fetch('/api/worklist/reset', { method: 'POST' });
+      const resp = await fetch('/api/worklist/reset', { method: 'POST' });
+      const data = await resp.json().catch(() => ({}));
       _state.clear();
       _anonCache.clear();
       _expandedUid = null;
       renderAll();
+      if (data.platform_reset) {
+        showBanner('Demo reset — platform is clean', 'success');
+      } else if (data.reason === 'demo_mode_disabled') {
+        showBanner(
+          'Local view cleared. Platform demo mode is off — pipeline state was NOT wiped. Set DEMO_MODE=true on the gateway to enable full reset.',
+          'warn',
+          0,   // persist until dismissed
+        );
+      } else {
+        showBanner('Local view cleared. Platform reset failed: ' + (data.reason || 'unknown error'), 'error');
+      }
     } catch (err) {
-      showBanner('Failed to reset: ' + err);
+      showBanner('Failed to reset: ' + err, 'error');
     }
   });
 
-  function showBanner(msg) {
+  /**
+   * Show a banner in the banner-slot.
+   * @param {string} msg  - Message text (will be HTML-escaped).
+   * @param {'error'|'success'|'warn'} level - Visual style (default 'error').
+   * @param {number} ttl  - Auto-dismiss delay in ms (0 = persist, default 5000).
+   */
+  function showBanner(msg, level = 'error', ttl = 5000) {
     const slot = document.getElementById('banner-slot');
-    slot.innerHTML = `<div class="banner error">${escHtml(msg)}</div>`;
-    setTimeout(() => { slot.innerHTML = ''; }, 5000);
+    slot.innerHTML = `<div class="banner ${escHtml(level)}">${escHtml(msg)}</div>`;
+    if (ttl > 0) setTimeout(() => { slot.innerHTML = ''; }, ttl);
   }
 
   // ── Worklist load + render ─────────────────────────────────────────────────

@@ -91,6 +91,81 @@ def test_reset_endpoint_wired_to_button():
     assert "/api/worklist/reset" in html
 
 
+# ── Unit 5: Batch upload ─────────────────────────────────────────────────────
+
+
+def test_send_files_uses_single_formdata_not_loop():
+    """sendFiles() appends all files to one FormData and calls fetch once."""
+    html = _index_html()
+    # The new implementation appends in a loop then calls fetch once outside the loop.
+    # Guard: no sequential "new FormData()" inside any for/while loop.
+    # Simple structural check: only one FormData() construction in sendFiles.
+    # We locate the function body and assert single FormData construction.
+    start = html.index("async function sendFiles(")
+    # Find the next top-level function to bound the body.
+    end = html.index("\n  async function ", start + 1) if "\n  async function " in html[start + 1:] else html.index("\n  // ──", start + 1)
+    body = html[start:end]
+    assert body.count("new FormData()") == 1, "sendFiles must build exactly one FormData"
+    assert body.count("fetch('/api/send'") == 1, "sendFiles must call fetch exactly once"
+
+
+def test_send_files_early_returns_on_empty_files():
+    """sendFiles() has an early-exit guard for empty/null files."""
+    html = _index_html()
+    start = html.index("async function sendFiles(")
+    end = html.index("\n  // ── Toolbar", start)
+    body = html[start:end]
+    assert "if (!files || !files.length) return" in body
+
+
+# ── Unit 6: Folder-first UX ──────────────────────────────────────────────────
+
+
+def test_browse_folder_btn_is_primary_and_comes_before_browse_files():
+    """Browse Folder is btn-primary and precedes Browse Files in DOM order."""
+    html = _index_html()
+    folder_pos = html.index('id="browse-folder-btn"')
+    files_pos = html.index('id="browse-files-btn"')
+    assert folder_pos < files_pos, "Browse Folder must precede Browse Files in markup"
+    # The Browse Folder button must carry btn-primary class.
+    # Locate the <button> tag that contains browse-folder-btn.
+    tag_start = html.rindex("<button", 0, folder_pos)
+    tag_end = html.index(">", folder_pos)
+    tag = html[tag_start:tag_end]
+    assert "btn-primary" in tag, "browse-folder-btn must have btn-primary class"
+
+
+def test_drop_zone_copy_foregrounds_whole_study():
+    """Drop zone title and hint mention study folder / ZIP."""
+    html = _index_html()
+    assert "Drop a DICOM study folder or ZIP here" in html
+    assert "whole studies" in html.lower() or "whole study" in html.lower() or "Supports whole studies" in html
+
+
+# ── Unit 7: Reset banners ────────────────────────────────────────────────────
+
+
+def test_show_banner_accepts_level_parameter():
+    """showBanner signature accepts a level argument."""
+    html = _index_html()
+    assert "function showBanner(msg, level" in html
+
+
+def test_banner_css_has_success_and_warn_variants():
+    """CSS defines .banner.success and .banner.warn classes."""
+    html = _index_html()
+    assert ".banner.success" in html
+    assert ".banner.warn" in html
+
+
+def test_reset_handler_checks_platform_reset_field():
+    """Reset click handler inspects platform_reset in response."""
+    html = _index_html()
+    assert "data.platform_reset" in html
+    assert "Demo reset — platform is clean" in html
+    assert "demo_mode_disabled" in html
+
+
 # ── Server still serves the page ─────────────────────────────────────────────
 
 

@@ -56,3 +56,10 @@ class GatewaySettings(BaseAppSettings):
     # (e.g. "ai-vendor-simulator"). Safe for local demo deployments; must remain
     # False in production where SSRF protection is required.
     allow_internal_destinations: bool = False
+
+    # Enable the platform-wide demo-reset endpoint (POST /admin/demo-reset).
+    # When True, the endpoint wipes studies, alias_mappings, all Redis job queues,
+    # and all MinIO bucket contents so the same study can be re-sent without
+    # container restarts. Must remain False in production — the endpoint 404s
+    # when this flag is not set.
+    demo_mode: bool = False

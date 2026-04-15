@@ -209,10 +209,51 @@ def create_app() -> Flask:
 
     @app.route("/api/worklist/reset", methods=["POST"])
     def reset_worklist() -> Response:
+        """Reset the local worklist AND call the gateway platform-wide demo reset.
+
+        Calls gateway POST /admin/demo-reset first (with retry-on-401), then
+        clears local in-process state regardless of the gateway outcome.
+
+        Response body:
+            {"ok": true, "platform_reset": true,  "stores": {...gateway result...}}
+            {"ok": true, "platform_reset": false, "reason": "demo_mode_disabled"}
+            {"ok": true, "platform_reset": false, "reason": "<error message>"}
+        """
+        platform_result: dict = {}
+        platform_reset = False
+        reason: str | None = None
+
+        url = config.GATEWAY_URL + "/admin/demo-reset"
+        for attempt in range(2):
+            try:
+                resp = requests.post(url, headers=_auth_headers(), timeout=30)
+            except requests.RequestException as exc:
+                reason = f"Gateway unreachable: {exc}"
+                break
+            if resp.status_code == 401 and attempt == 0:
+                auth.reauthenticate()
+                continue
+            if resp.status_code == 404:
+                reason = "demo_mode_disabled"
+                break
+            if resp.ok:
+                platform_reset = True
+                try:
+                    platform_result = resp.json().get("reset", {})
+                except Exception:
+                    platform_result = {}
+            else:
+                reason = resp.text[:400]
+            break
+
+        # Always clear local state even if the gateway call failed.
         _worklist_mod.reset()
         scp.reset()
         _anonymised_header_cache_clear()
-        return jsonify({"ok": True})
+
+        if platform_reset:
+            return jsonify({"ok": True, "platform_reset": True, "stores": platform_result})
+        return jsonify({"ok": True, "platform_reset": False, "reason": reason})
 
     # -------------------------------------------------------------------------
     # Webhook receiver (called by backend services via publish_study_status)

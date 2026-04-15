@@ -311,9 +311,16 @@ def test_reset_clears_worklist_and_caches(client):
         scp_mod._results.append({"sop_instance_uid": "x"})
     main_mod._anonymised_header_cache_put("uid-r", {"tags": []})
 
-    resp = client.post("/api/worklist/reset")
+    gw_resp = MagicMock(status_code=200, ok=True)
+    gw_resp.json.return_value = {"reset": {"redis": "ok", "db": "ok", "minio": "ok"}}
+    with patch("app.main.requests.post", return_value=gw_resp), \
+         patch("app.main.auth.get_token", return_value="tok"):
+        resp = client.post("/api/worklist/reset")
+
     assert resp.status_code == 200
-    assert resp.get_json() == {"ok": True}
+    data = resp.get_json()
+    assert data["ok"] is True
+    assert data["platform_reset"] is True
 
     assert wl.snapshot() == []
     assert scp_mod.get_results() == []

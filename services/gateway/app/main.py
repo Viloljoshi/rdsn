@@ -23,6 +23,7 @@ from shared.middleware import RequestContextMiddleware
 
 from . import auto_send_config, db, minio_client, redis_client, webhook_config
 from .config import GatewaySettings
+from .routers.admin import router as admin_router
 from .routers.audit import router as audit_router
 from .routers.auth_proxy import router as auth_proxy_router
 from .routers.config import router as config_router
@@ -128,6 +129,8 @@ def create_app() -> FastAPI:
     app.include_router(results_router)
     # Review workflow — approve/reject PHI-flagged studies (admin only for mutations)
     app.include_router(review_router)
+    # Demo tooling — 404s unless DEMO_MODE=true
+    app.include_router(admin_router)
 
     return app
 
