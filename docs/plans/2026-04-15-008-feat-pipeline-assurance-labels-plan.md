@@ -1,7 +1,7 @@
 ---
 title: "feat: Pipeline assurance labels and ai_result_* step coverage"
 type: feat
-status: active
+status: completed
 date: 2026-04-15
 origin: docs/brainstorms/2026-04-15-014-pipeline-status-assurance-labels-requirements.md
 ---

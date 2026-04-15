@@ -1,7 +1,7 @@
 ---
 title: "feat: Routing Rule — Multi-Select Modality Condition"
 type: feat
-status: active
+status: completed
 date: 2026-04-15
 origin: docs/brainstorms/2026-04-15-013-routing-rule-modality-multi-select-requirements.md
 ---

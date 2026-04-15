@@ -7,7 +7,7 @@ const STEPS = [
   { key: 'received',    label: 'Received',    icon: '01' },
   { key: 'anonymising', label: 'Anonymising',  icon: '02' },
   { key: 'anonymised',  label: 'Anonymised',   icon: '03' },
-  { key: 'delivered',   label: 'Delivered',    icon: '04' },
+  { key: 'delivered',   label: 'Forwarded',    icon: '04' },
   { key: 'restoring',   label: 'Restoring',   icon: '05' },
   { key: 'restored',    label: 'Restored',    icon: '06' },
 ] as const;
