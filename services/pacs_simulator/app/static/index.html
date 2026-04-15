@@ -837,7 +837,7 @@ function handleResultReceivedEvent(data) {
   el.prepend(item);
 }
 
-try { const r = await fetch('/api/results'); if (r.ok) renderResultsList(await r.json()); } catch (_) {}
+(async () => { try { const r = await fetch('/api/results'); if (r.ok) renderResultsList(await r.json()); } catch (_) {} })();
 
 function escHtml(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 </script>
