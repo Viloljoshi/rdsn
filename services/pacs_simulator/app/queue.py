@@ -243,7 +243,15 @@ def _worker() -> None:
             time.sleep(0.5)
             continue
 
-        _send_study(study_uid)
+        try:
+            _send_study(study_uid)
+        except Exception:
+            logger.exception("Worker: unhandled error sending study %s — marking failed", study_uid)
+            with _lock:
+                entry = _studies.get(study_uid)
+                if entry:
+                    entry["status"] = "failed"
+                    entry["error"] = "Unexpected send error — check logs"
 
 
 def _send_study(study_uid: str) -> None:
@@ -269,7 +277,11 @@ def _send_study(study_uid: str) -> None:
     })
 
     # ── Build AE — add presentation contexts for every file in the batch ─────
+    # Track added contexts to avoid hitting the 128-context DICOM limit when
+    # the study contains many files with the same SOP class / transfer syntax.
     ae = AE(ae_title="PACS_SIM")
+    _added_standard: set[str] = set()        # SOP UIDs with standard TS list
+    _added_exact: set[tuple[str, str]] = set()  # (SOP UID, exact TS) pairs
     for raw in files_snapshot:
         try:
             ds = pydicom.dcmread(io.BytesIO(raw), stop_before_pixels=True)
@@ -277,10 +289,21 @@ def _send_study(study_uid: str) -> None:
             continue
         sop_uid = getattr(ds, "SOPClassUID", None)
         if sop_uid:
-            ae.add_requested_context(str(sop_uid), _TRANSFER_SYNTAXES)
+            sop_str = str(sop_uid)
+            if sop_str not in _added_standard:
+                ae.add_requested_context(sop_str, _TRANSFER_SYNTAXES)
+                _added_standard.add(sop_str)
+            # Always propose a dedicated context for the file's exact transfer
+            # syntax. When the standard list has many options the SCP picks the
+            # first it supports (often Implicit VR LE); this separate proposal
+            # guarantees an accepted context that matches the file's encoding so
+            # send_c_store() can find it.
             file_ts = getattr(getattr(ds, "file_meta", None), "TransferSyntaxUID", None)
-            if file_ts and str(file_ts) not in _TRANSFER_SYNTAXES:
-                ae.add_requested_context(str(sop_uid), [str(file_ts)])
+            if file_ts:
+                key = (sop_str, str(file_ts))
+                if key not in _added_exact:
+                    ae.add_requested_context(sop_str, [str(file_ts)])
+                    _added_exact.add(key)
 
     # ── Open one association for the whole study ──────────────────────────────
     ae.network_timeout = 30

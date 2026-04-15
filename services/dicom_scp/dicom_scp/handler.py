@@ -59,7 +59,9 @@ def _handle_result_store(event, raw_bytes, study_uid, sop_class_uid, sop_uid,
     """
     sending_ae = getattr(event.assoc.requestor, 'ae_title', '').strip()
 
-    # 1. Lookup study by study_instance_uid (no org filter — vendor doesn't know our org)
+    # 1. Lookup study by study_instance_uid OR alias_study_uid.
+    # AI vendors return SRs carrying the anonymised alias UID (alias_study_uid),
+    # not the original UID — so we must check both columns.
     conn = db_factory()
     try:
         with conn:
@@ -68,10 +70,10 @@ def _handle_result_store(event, raw_bytes, study_uid, sop_class_uid, sop_uid,
                     """
                     SELECT id, alias_id, org_id, source_ae_title, source_host, source_port
                     FROM studies
-                    WHERE study_instance_uid = %s
+                    WHERE study_instance_uid = %s OR alias_study_uid = %s
                     LIMIT 1
                     """,
-                    (study_uid,),
+                    (study_uid, study_uid),
                 )
                 row = cur.fetchone()
     finally:

@@ -49,6 +49,7 @@ def _cstore_result(sop_bytes: bytes, ae_title: str, host: str, port: int) -> Non
         RuntimeError: If the association cannot be established or C-STORE fails.
     """
     ae = AE()
+    ae.network_timeout = _DICOM_NETWORK_TIMEOUT
 
     # Parse the SOP class from the file so we negotiate the right context.
     try:
@@ -70,7 +71,7 @@ def _cstore_result(sop_bytes: bytes, ae_title: str, host: str, port: int) -> Non
         ):
             ae.add_requested_context(ctx_uid)
 
-    assoc = ae.associate(host, int(port), ae_title=ae_title, network_timeout=_DICOM_NETWORK_TIMEOUT)
+    assoc = ae.associate(host, int(port), ae_title=ae_title)
     if not assoc.is_established:
         raise RuntimeError(
             f"C-STORE: could not establish association to {ae_title}@{host}:{port}"
@@ -117,9 +118,8 @@ def _get_delivery_target(job: dict, db_factory):
                     """
                     SELECT rr.result_return_enabled, rr.result_return_ae_override
                     FROM routing_rules rr
-                    JOIN ai_routing_jobs arj ON arj.routing_rule_id = rr.id
-                    WHERE arj.study_id = %s
-                    ORDER BY arj.created_at DESC
+                    JOIN studies s ON s.matched_rule_id = rr.id
+                    WHERE s.id = %s
                     LIMIT 1
                     """,
                     (study_id,),

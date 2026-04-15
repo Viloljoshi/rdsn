@@ -25,8 +25,29 @@ from collections import defaultdict
 import psycopg2
 import redis
 from minio import Minio
-from pynetdicom import AE, AllStoragePresentationContexts, evt
+from pynetdicom import AE, AllStoragePresentationContexts, build_context, evt
 from pynetdicom.sop_class import Verification
+
+# AllStoragePresentationContexts only includes uncompressed transfer syntaxes
+# (Implicit VR LE, Explicit VR LE). Rebuild every storage context with the
+# full set of common compressed syntaxes so the SCP accepts JPEG, JPEG 2000,
+# JPEG-LS, and RLE studies from PACS systems or simulators.
+_TRANSFER_SYNTAXES = [
+    "1.2.840.10008.1.2",       # Implicit VR Little Endian
+    "1.2.840.10008.1.2.1",     # Explicit VR Little Endian
+    "1.2.840.10008.1.2.4.50",  # JPEG Baseline (Process 1)
+    "1.2.840.10008.1.2.4.51",  # JPEG Extended (Process 2 & 4)
+    "1.2.840.10008.1.2.4.70",  # JPEG Lossless (Process 14, SV1)
+    "1.2.840.10008.1.2.4.80",  # JPEG-LS Lossless
+    "1.2.840.10008.1.2.4.81",  # JPEG-LS Near-Lossless
+    "1.2.840.10008.1.2.4.90",  # JPEG 2000 Lossless Only
+    "1.2.840.10008.1.2.4.91",  # JPEG 2000
+    "1.2.840.10008.1.2.5",     # RLE Lossless
+]
+_ALL_STORAGE_CONTEXTS = [
+    build_context(cx.abstract_syntax, _TRANSFER_SYNTAXES)
+    for cx in AllStoragePresentationContexts
+]
 
 from shared.logging import configure_logging
 from shared.study_status import StudyStatus
@@ -115,9 +136,9 @@ def _build_ae_and_handlers(
     """Configure a pynetdicom ApplicationEntity and return it with its handler list."""
     ae = AE(ae_title=settings.dicom_ae_title)
 
-    # Accept all standard Storage SOP Classes with all supported transfer syntaxes.
+    # Accept all standard Storage SOP Classes with compressed transfer syntaxes.
     # Demo scope: no AE Title allowlist — any PACS can C-STORE.
-    ae.supported_contexts = AllStoragePresentationContexts
+    ae.supported_contexts = _ALL_STORAGE_CONTEXTS
     # Add Verification SOP Class so C-ECHO association requests are accepted.
     # Required for PACS connectivity tests and the Docker healthcheck probe.
     ae.add_supported_context(Verification)

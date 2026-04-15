@@ -26,7 +26,7 @@ import zipfile
 import requests
 from flask import Flask, Response, jsonify, make_response, request, send_from_directory, stream_with_context
 
-from . import auth, config, events as _events_mod, queue
+from . import auth, config, events as _events_mod, queue, scp
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +90,10 @@ def create_app() -> Flask:
     @app.route("/api/queue")
     def get_queue() -> Response:
         return jsonify(queue.get_status())
+
+    @app.route("/api/results")
+    def get_results() -> Response:
+        return jsonify(scp.get_results())
 
     # -------------------------------------------------------------------------
     # Webhook receiver (called by backend services via publish_study_status)

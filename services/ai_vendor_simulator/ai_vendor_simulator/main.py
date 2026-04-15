@@ -25,9 +25,29 @@ import pydicom
 from pydicom.dataset import FileDataset, FileMetaDataset
 from pydicom.sequence import Sequence
 from pydicom.uid import ExplicitVRLittleEndian, generate_uid
-from pynetdicom import AE, AllStoragePresentationContexts, evt
+from pynetdicom import AE, AllStoragePresentationContexts, build_context, evt
 from pynetdicom.events import EVT_C_STORE, EVT_CONN_CLOSE
 from pynetdicom.sop_class import BasicTextSRStorage
+
+# AllStoragePresentationContexts only includes uncompressed transfer syntaxes.
+# Rebuild with common compressed syntaxes so the SCP accepts JPEG 2000 Lossless
+# studies forwarded from the anonymisation pipeline.
+_TRANSFER_SYNTAXES = [
+    "1.2.840.10008.1.2",       # Implicit VR Little Endian
+    "1.2.840.10008.1.2.1",     # Explicit VR Little Endian
+    "1.2.840.10008.1.2.4.50",  # JPEG Baseline
+    "1.2.840.10008.1.2.4.51",  # JPEG Extended
+    "1.2.840.10008.1.2.4.70",  # JPEG Lossless (Process 14)
+    "1.2.840.10008.1.2.4.80",  # JPEG-LS Lossless
+    "1.2.840.10008.1.2.4.81",  # JPEG-LS Near-Lossless
+    "1.2.840.10008.1.2.4.90",  # JPEG 2000 Lossless
+    "1.2.840.10008.1.2.4.91",  # JPEG 2000
+    "1.2.840.10008.1.2.5",     # RLE Lossless
+]
+_ALL_STORAGE_CONTEXTS = [
+    build_context(cx.abstract_syntax, _TRANSFER_SYNTAXES)
+    for cx in AllStoragePresentationContexts
+]
 
 from . import config
 
@@ -242,7 +262,7 @@ if config.SCP_AUTOSTART:
     _ae.network_timeout = config.NETWORK_TIMEOUT
     _ae.acse_timeout = config.ACSE_TIMEOUT
     _ae.dimse_timeout = config.DIMSE_TIMEOUT
-    _ae.supported_contexts = AllStoragePresentationContexts
+    _ae.supported_contexts = _ALL_STORAGE_CONTEXTS
     _server = _ae.start_server(
         ("0.0.0.0", config.SCP_PORT),
         block=False,

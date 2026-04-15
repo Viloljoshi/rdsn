@@ -22,6 +22,8 @@ DICOM_SCP_HOST: str = os.environ.get("DICOM_SCP_HOST", "dicom-scp")
 DICOM_SCP_PORT: int = int(os.environ.get("DICOM_SCP_PORT", "11112"))
 DICOM_AE_TITLE: str = os.environ.get("DICOM_AE_TITLE", "DICOM_SCP")
 ADMIN_USERNAME: str = os.environ.get("ADMIN_USERNAME", "admin")
+SCP_PORT: int = int(os.environ.get("PACS_SCP_PORT", "11113"))
+SCP_AE_TITLE: str = os.environ.get("PACS_SCP_AE_TITLE", "PACS_SIM")
 
 
 def get_admin_password() -> str:

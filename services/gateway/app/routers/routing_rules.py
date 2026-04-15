@@ -23,6 +23,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from .. import db
+from ..config import GatewaySettings
 from ..dependencies import get_current_user, require_admin
 
 logger = logging.getLogger(__name__)
@@ -73,6 +74,10 @@ def _err(code: str, message: str) -> dict:
     return {"error": {"code": code, "message": message}}
 
 
+def _gateway_settings() -> GatewaySettings:
+    return GatewaySettings()
+
+
 def _row_to_rule(row: dict) -> dict:
     return {
         "id": row["id"],
@@ -92,7 +97,9 @@ def _row_to_rule(row: dict) -> dict:
     }
 
 
-def _validate_result_ae_override(override: dict | None) -> str | None:
+def _validate_result_ae_override(
+    override: dict | None, *, allow_internal: bool = False
+) -> str | None:
     """Return an error message if result_return_ae_override is invalid, else None."""
     if override is None:
         return None
@@ -102,7 +109,7 @@ def _validate_result_ae_override(override: dict | None) -> str | None:
     host = override.get("host", "")
     if not host:
         return "result_return_ae_override.host is required"
-    if _is_ssrf_host(host):
+    if not allow_internal and _is_ssrf_host(host):
         return "result_return_ae_override.host must not target a private, loopback, or internal address"
     port = override.get("port")
     if port is None or not isinstance(port, int) or not (1 <= port <= 65535):
@@ -209,7 +216,7 @@ async def create_routing_rule(
     if webhook_err:
         return JSONResponse(status_code=422, content=_err("invalid_webhook_url", webhook_err))
 
-    ae_override_err = _validate_result_ae_override(body.result_return_ae_override)
+    ae_override_err = _validate_result_ae_override(body.result_return_ae_override, allow_internal=_gateway_settings().allow_internal_destinations)
     if ae_override_err:
         return JSONResponse(status_code=422, content=_err("invalid_result_ae_override", ae_override_err))
 
@@ -318,7 +325,7 @@ async def update_routing_rule(
             return JSONResponse(status_code=422, content=_err("invalid_webhook_url", webhook_err))
 
     if "result_return_ae_override" in body.model_fields_set and body.result_return_ae_override is not None:
-        ae_override_err = _validate_result_ae_override(body.result_return_ae_override)
+        ae_override_err = _validate_result_ae_override(body.result_return_ae_override, allow_internal=_gateway_settings().allow_internal_destinations)
         if ae_override_err:
             return JSONResponse(status_code=422, content=_err("invalid_result_ae_override", ae_override_err))
 

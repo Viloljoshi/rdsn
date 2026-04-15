@@ -42,11 +42,16 @@ def reidentify_dicom(result_bytes: bytes, phi_tags: dict) -> bytes:
     ds = pydicom.dcmread(io.BytesIO(result_bytes))
 
     for keyword, value in phi_tags.items():
+        if value is None or value == "None":
+            # PHI was stored as None for an optional tag — skip rather than
+            # injecting the string 'None' into a typed DICOM field (e.g. DS).
+            logger.debug("reidentify_dicom: skipping None-valued keyword %r", keyword)
+            continue
         try:
             setattr(ds, keyword, value)
-        except (AttributeError, TypeError):
-            # Unknown DICOM keyword or type-mismatched value — skip gracefully
-            logger.debug("reidentify_dicom: skipping unknown keyword %r", keyword)
+        except (AttributeError, TypeError, ValueError):
+            # Unknown DICOM keyword, type-mismatched, or unparseable value — skip
+            logger.debug("reidentify_dicom: skipping keyword %r value %r", keyword, value)
 
     buf = io.BytesIO()
     ds.save_as(buf, enforce_file_format=True)

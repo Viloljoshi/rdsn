@@ -1,6 +1,6 @@
 ---
 date: 2026-04-14
-status: active
+status: completed
 origin: docs/brainstorms/2026-04-14-001-destination-config-and-result-delivery-requirements.md
 type: feat
 ---

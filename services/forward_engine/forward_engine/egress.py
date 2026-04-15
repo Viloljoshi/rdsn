@@ -104,15 +104,34 @@ def send_cstore(
         RuntimeError: If the association cannot be established or a C-STORE fails.
     """
     ae = AE()
+    ae.network_timeout = _DICOM_NETWORK_TIMEOUT
     ae.add_requested_context(Verification)
 
-    # Pre-load datasets to discover SOP classes and add presentation contexts
+    # Pre-load datasets to discover SOP classes and add presentation contexts.
+    # Deduplicate by (SOP class, transfer syntax) to avoid hitting the 128-context
+    # DICOM limit when a study has many files with the same SOP class.
     datasets: list[pydicom.Dataset] = []
+    _added_sop: set[str] = set()
+    _added_exact: set[tuple[str, str]] = set()
     for raw in files:
         try:
             ds = pydicom.dcmread(io.BytesIO(raw))
             if hasattr(ds, "SOPClassUID"):
-                ae.add_requested_context(ds.SOPClassUID)
+                sop_str = str(ds.SOPClassUID)
+                if sop_str not in _added_sop:
+                    ae.add_requested_context(sop_str)
+                    _added_sop.add(sop_str)
+                # Also add a context for the file's exact transfer syntax so the
+                # SCP can accept it even if it prefers a different TS for the SOP.
+                file_ts = getattr(getattr(ds, "file_meta", None), "TransferSyntaxUID", None)
+                if file_ts:
+                    key = (sop_str, str(file_ts))
+                    if key not in _added_exact:
+                        try:
+                            ae.add_requested_context(sop_str, [str(file_ts)])
+                        except ValueError:
+                            pass  # 128-context limit hit; skip
+                        _added_exact.add(key)
             datasets.append(ds)
         except Exception:
             logger.exception("C-STORE egress: skipping unparseable DICOM file")
@@ -120,7 +139,7 @@ def send_cstore(
     if not datasets:
         raise RuntimeError("C-STORE egress: no valid DICOM datasets to send")
 
-    assoc = ae.associate(host, port, ae_title=ae_title, network_timeout=_DICOM_NETWORK_TIMEOUT)
+    assoc = ae.associate(host, port, ae_title=ae_title)
     if not assoc.is_established:
         raise RuntimeError(
             f"C-STORE egress: could not establish association to {ae_title}@{host}:{port}"

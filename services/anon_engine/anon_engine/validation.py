@@ -81,12 +81,34 @@ _PS315_REMOVE_TAGS: dict[Tag, str] = {
 }
 
 
+_DEMO_TAGS: frozenset[Tag] = frozenset(
+    Tag(int(h[:4], 16), int(h[4:], 16)) for h in {"00101010", "00101020", "00101030", "00100040"}
+)
+
+_CODE_113108 = "113108"  # DICOM Retain Patient Characteristics option
+
+
+def _has_retain_characteristics(ds) -> bool:
+    """Return True if the dataset asserts the 113108 Retain Patient Characteristics option."""
+    seq = getattr(ds, "DeidentificationMethodCodeSequence", None)
+    if not seq:
+        return False
+    return any(
+        getattr(item, "CodeValue", None) == _CODE_113108
+        for item in seq
+    )
+
+
 def validate_phi_removed(anonymised_bytes: bytes) -> list[str]:
     """Verify that PS3.15 PHI tags have been removed from anonymised DICOM bytes.
 
     Reads the dataset (skipping pixel data for speed) and checks each tag in
     the PS3.15 Basic Confidentiality Profile "remove" list. Returns a sorted
     list of keyword names for any that are still present.
+
+    Tags permitted by an asserted DICOM compliance option are excluded:
+    - 113108 (Retain Patient Characteristics): PatientAge, PatientSex,
+      PatientSize, PatientWeight are legitimately kept.
 
     An empty return value means the file passes PS3.15 top-level validation.
     A non-empty list means PHI tags remain — the study must NOT be forwarded.
@@ -102,10 +124,11 @@ def validate_phi_removed(anonymised_bytes: bytes) -> list[str]:
         pydicom.errors.InvalidDicomError: If the bytes are not valid DICOM.
     """
     ds = pydicom.dcmread(io.BytesIO(anonymised_bytes), stop_before_pixels=True)
+    retain_chars = _has_retain_characteristics(ds)
     violations = [
         keyword
         for tag, keyword in _PS315_REMOVE_TAGS.items()
-        if tag in ds
+        if tag in ds and not (retain_chars and tag in _DEMO_TAGS)
     ]
     violations.sort()
     if violations:
