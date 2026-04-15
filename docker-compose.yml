@@ -308,6 +308,7 @@ services:
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
       PACS_WEBHOOK_URL: ${PACS_WEBHOOK_URL:-http://pacs-simulator:3002/api/webhook}
+      ALLOW_INTERNAL_DESTINATIONS: "true"
     ports:
       - "8000:8000"
     networks:

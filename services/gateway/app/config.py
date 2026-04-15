@@ -51,3 +51,8 @@ class GatewaySettings(BaseAppSettings):
     # Generate: python3 -c "import base64,os; print(base64.b64encode(os.urandom(32)).decode())"
     # Default: 32 zero bytes — for local development only; override in production.
     credentials_encryption_key: str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+
+    # Allow destinations whose host is a Docker-internal / single-label name
+    # (e.g. "ai-vendor-simulator"). Safe for local demo deployments; must remain
+    # False in production where SSRF protection is required.
+    allow_internal_destinations: bool = False

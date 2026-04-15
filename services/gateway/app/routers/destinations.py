@@ -88,6 +88,8 @@ def _validate_endpoint(
     protocol: str,
     endpoint_url: str | None,
     host: str | None,
+    *,
+    allow_internal: bool = False,
 ) -> str | None:
     """Return a validation error message, or None if the endpoint is safe."""
     if protocol == "dicomweb":
@@ -96,12 +98,12 @@ def _validate_endpoint(
         if not endpoint_url.lower().startswith("https://"):
             return "endpoint_url must use HTTPS for dicomweb protocol"
         parsed = urllib.parse.urlparse(endpoint_url)
-        if _is_ssrf_host(parsed.hostname or ""):
+        if not allow_internal and _is_ssrf_host(parsed.hostname or ""):
             return "endpoint_url must not target a private, loopback, or internal address"
     elif protocol == "cstore":
         if not host:
             return "host is required for cstore protocol"
-        if _is_ssrf_host(host):
+        if not allow_internal and _is_ssrf_host(host):
             return "host must not target a private, loopback, or internal address"
     return None
 
@@ -253,7 +255,10 @@ async def create_destination(
             content=_err("invalid_return_method", f"return_method must be one of: {', '.join(sorted(_VALID_RETURN_METHODS))}"),
         )
 
-    endpoint_err = _validate_endpoint(body.protocol, body.endpoint_url, body.host)
+    endpoint_err = _validate_endpoint(
+        body.protocol, body.endpoint_url, body.host,
+        allow_internal=_gateway_settings().allow_internal_destinations,
+    )
     if endpoint_err:
         return JSONResponse(status_code=422, content=_err("invalid_endpoint", endpoint_err))
 
@@ -377,7 +382,10 @@ async def update_destination(
 
     # Re-validate endpoint if protocol, url, or host changed
     if body.protocol is not None or body.endpoint_url is not None or body.host is not None:
-        endpoint_err = _validate_endpoint(effective_protocol, effective_url, effective_host)
+        endpoint_err = _validate_endpoint(
+            effective_protocol, effective_url, effective_host,
+            allow_internal=_gateway_settings().allow_internal_destinations,
+        )
         if endpoint_err:
             return JSONResponse(status_code=422, content=_err("invalid_endpoint", endpoint_err))
 
