@@ -128,6 +128,7 @@ def _new_entry(study_uid: str) -> dict[str, Any]:
         "report_received_at": None,
         "report_source_ae": None,
         "report_sop_class": None,
+        "report_sop_instance_uid": None,
         "uploaded_at": None,
         "updated_at": _now_iso(),
     }
@@ -178,6 +179,7 @@ def _entry_snapshot(entry: dict[str, Any]) -> dict[str, Any]:
         "report_received_at": entry["report_received_at"],
         "report_source_ae": entry["report_source_ae"],
         "report_sop_class": entry["report_sop_class"],
+        "report_sop_instance_uid": entry["report_sop_instance_uid"],
         "uploaded_at": entry["uploaded_at"],
         "updated_at": entry["updated_at"],
     }
@@ -272,6 +274,7 @@ def apply_result(
     sop_class_desc: str | None = None,
     source_ae: str | None = None,
     received_at: str | None = None,
+    sop_instance_uid: str | None = None,
 ) -> dict[str, Any]:
     """Record arrival of an AI vendor SR for ``study_uid``.
 
@@ -297,6 +300,7 @@ def apply_result(
         entry["report_received_at"] = received_at
         entry["report_source_ae"] = source_ae
         entry["report_sop_class"] = sop_class_desc
+        entry["report_sop_instance_uid"] = sop_instance_uid
         entry["updated_at"] = _now_iso()
         _trim_locked()
         snap = _entry_snapshot(entry)

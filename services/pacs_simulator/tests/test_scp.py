@@ -1,8 +1,13 @@
 """Tests for app.scp — inbound C-STORE SCP result receiver."""
 
+import io
 import os
 from datetime import datetime
 from unittest.mock import MagicMock, patch
+
+import pydicom
+import pydicom.uid
+from pydicom.dataset import Dataset, FileMetaDataset
 
 # Prevent the module-level _ae.start_server() from binding a real port during tests.
 os.environ.setdefault("PACS_SCP_AUTOSTART", "0")
@@ -52,6 +57,28 @@ def _content_item(value_type: str, text_value: str | None = None):
     else:
         item.TextValue = text_value
     return item
+
+
+def _make_real_dataset(sop_instance_uid: str = "1.2.3.real") -> Dataset:
+    """Return a minimal but serialisable pydicom Dataset (not a MagicMock)."""
+    ds = Dataset()
+    ds.file_meta = FileMetaDataset()
+    ds.file_meta.MediaStorageSOPClassUID = "1.2.840.10008.5.1.4.1.1.88.11"
+    ds.file_meta.MediaStorageSOPInstanceUID = sop_instance_uid
+    ds.file_meta.TransferSyntaxUID = "1.2.840.10008.1.2.1"
+    ds.SOPClassUID = "1.2.840.10008.5.1.4.1.1.88.11"
+    ds.SOPInstanceUID = sop_instance_uid
+    ds.StudyInstanceUID = "1.2.3.study"
+    ds.ContentSequence = None
+    return ds
+
+
+def _make_real_store_event(sop_instance_uid: str = "1.2.3.real", source_ae: str = "AI") -> MagicMock:
+    """Build an EVT_C_STORE event with a real pydicom Dataset (not a MagicMock)."""
+    event = MagicMock()
+    event.dataset = _make_real_dataset(sop_instance_uid)
+    event.assoc.requestor.ae_title = source_ae
+    return event
 
 
 # ---------------------------------------------------------------------------
@@ -374,6 +401,137 @@ def test_handle_store_entry_includes_report_fields():
         assert latest["study_instance_uid"] == "study.persist"
         assert latest["report_text"] == "Persisted report."
         assert latest["source_ae"] == "AI_VENDOR"
+    finally:
+        with scp_mod._lock:
+            scp_mod._results[:] = original_results
+
+
+# ---------------------------------------------------------------------------
+# dicom_bytes storage and get_result_bytes
+# ---------------------------------------------------------------------------
+
+def test_handle_store_stores_dicom_bytes_for_real_dataset():
+    """With a real pydicom Dataset, entry dicom_bytes is non-None bytes."""
+    import app.scp as scp_mod
+
+    event = _make_real_store_event("1.2.real.bytes")
+    original_results = list(scp_mod._results)
+    try:
+        with patch("app.events.broadcast"), patch("app.worklist.apply_result"):
+            scp_mod.handle_store(event)
+
+        entry = next(r for r in scp_mod._results if r["sop_instance_uid"] == "1.2.real.bytes")
+        assert entry["dicom_bytes"] is not None
+        assert isinstance(entry["dicom_bytes"], bytes)
+        assert len(entry["dicom_bytes"]) > 0
+    finally:
+        with scp_mod._lock:
+            scp_mod._results[:] = original_results
+
+
+def test_handle_store_dicom_bytes_none_for_mock_dataset():
+    """MagicMock Dataset cannot be serialised — dicom_bytes is None, but
+    handle_store still returns 0x0000 (graceful fallback)."""
+    import app.scp as scp_mod
+
+    event = _make_store_event("1.2.mock.bytes")
+    original_results = list(scp_mod._results)
+    try:
+        with patch("app.events.broadcast"), patch("app.worklist.apply_result"):
+            result = scp_mod.handle_store(event)
+
+        assert result == 0x0000
+        entry = next(r for r in scp_mod._results if r["sop_instance_uid"] == "1.2.mock.bytes")
+        assert entry["dicom_bytes"] is None
+    finally:
+        with scp_mod._lock:
+            scp_mod._results[:] = original_results
+
+
+def test_handle_store_broadcast_excludes_dicom_bytes():
+    """SSE broadcast payload must NOT contain dicom_bytes."""
+    import app.scp as scp_mod
+
+    event = _make_real_store_event("1.2.bcast.bytes")
+    broadcast_calls = []
+    original_results = list(scp_mod._results)
+    try:
+        with patch("app.events.broadcast", side_effect=broadcast_calls.append), \
+             patch("app.worklist.apply_result"):
+            scp_mod.handle_store(event)
+
+        assert len(broadcast_calls) == 1
+        payload = broadcast_calls[0]
+        assert "dicom_bytes" not in payload
+        assert payload["sop_instance_uid"] == "1.2.bcast.bytes"
+    finally:
+        with scp_mod._lock:
+            scp_mod._results[:] = original_results
+
+
+def test_get_result_bytes_returns_bytes_for_known_uid():
+    """get_result_bytes returns the stored bytes for a known SOP Instance UID."""
+    import app.scp as scp_mod
+
+    event = _make_real_store_event("1.2.lookup.bytes")
+    original_results = list(scp_mod._results)
+    try:
+        with patch("app.events.broadcast"), patch("app.worklist.apply_result"):
+            scp_mod.handle_store(event)
+
+        result = scp_mod.get_result_bytes("1.2.lookup.bytes")
+        assert result is not None
+        assert isinstance(result, bytes)
+    finally:
+        with scp_mod._lock:
+            scp_mod._results[:] = original_results
+
+
+def test_get_result_bytes_returns_none_for_unknown_uid():
+    """get_result_bytes returns None when the UID is not in _results."""
+    import app.scp as scp_mod
+
+    assert scp_mod.get_result_bytes("does.not.exist") is None
+
+
+def test_get_result_bytes_returns_none_after_reset():
+    """get_result_bytes returns None once scp.reset() has been called."""
+    import app.scp as scp_mod
+
+    event = _make_real_store_event("1.2.reset.bytes")
+    original_results = list(scp_mod._results)
+    try:
+        with patch("app.events.broadcast"), patch("app.worklist.apply_result"):
+            scp_mod.handle_store(event)
+
+        assert scp_mod.get_result_bytes("1.2.reset.bytes") is not None
+        scp_mod.reset()
+        assert scp_mod.get_result_bytes("1.2.reset.bytes") is None
+    finally:
+        with scp_mod._lock:
+            scp_mod._results[:] = original_results
+
+
+# ---------------------------------------------------------------------------
+# handle_store: sop_instance_uid passed to apply_result
+# ---------------------------------------------------------------------------
+
+def test_handle_store_passes_sop_instance_uid_to_apply_result():
+    """apply_result receives sop_instance_uid matching the SR's SOP Instance UID."""
+    import app.scp as scp_mod
+
+    event = _make_real_store_event("1.2.sop.pass")
+    event.dataset.StudyInstanceUID = "1.2.study.pass"
+
+    fake_apply = MagicMock()
+    original_results = list(scp_mod._results)
+    try:
+        with patch("app.events.broadcast"), \
+             patch("app.worklist.apply_result", fake_apply):
+            scp_mod.handle_store(event)
+
+        fake_apply.assert_called_once()
+        assert fake_apply.call_args.kwargs.get("sop_instance_uid") == "1.2.sop.pass"
     finally:
         with scp_mod._lock:
             scp_mod._results[:] = original_results

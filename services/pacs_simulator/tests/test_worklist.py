@@ -396,3 +396,38 @@ def test_apply_result_emits_worklist_update_broadcast(reset_worklist):
     assert payload["type"] == "worklist_update"
     assert payload["study_uid"] == "uid-bcast-r"
     assert payload["report_text"] == "rpt"
+
+
+# ---------------------------------------------------------------------------
+# apply_result: report_sop_instance_uid
+# ---------------------------------------------------------------------------
+
+def test_apply_result_stores_sop_instance_uid():
+    """apply_result with sop_instance_uid stores it on the snapshot."""
+    import app.worklist as wl
+
+    uid = "1.2.3.uid.store"
+    snap = wl.apply_result(
+        uid,
+        report_text="findings",
+        sop_instance_uid="1.2.840.sop.99",
+    )
+    assert snap["report_sop_instance_uid"] == "1.2.840.sop.99"
+
+
+def test_apply_result_sop_instance_uid_defaults_to_none():
+    """apply_result without sop_instance_uid leaves field as None."""
+    import app.worklist as wl
+
+    snap = wl.apply_result("1.2.3.uid.none", report_text="r")
+    assert snap["report_sop_instance_uid"] is None
+
+
+def test_new_entry_includes_report_sop_instance_uid_field():
+    """Freshly uploaded study has report_sop_instance_uid = None in snapshot."""
+    import app.worklist as wl
+
+    uid = "1.2.3.uid.new"
+    snap = wl.record_upload(uid, "x.dcm", _make_dicom_bytes(uid))
+    assert "report_sop_instance_uid" in snap
+    assert snap["report_sop_instance_uid"] is None

@@ -9,11 +9,13 @@ Received files are stored in memory (newest-first, capped at MAX_RESULTS) and
 broadcast to SSE clients in real time.
 """
 
+import io
 import logging
 import os
 import threading
 from datetime import datetime, timezone
 
+import pydicom
 from pynetdicom import AE, AllStoragePresentationContexts, evt
 
 from . import config
@@ -95,6 +97,16 @@ def handle_store(event) -> int:
     report_text = _extract_sr_text(ds)
     timestamp = datetime.now(timezone.utc).isoformat()
 
+    # Serialise the dataset to raw DICOM bytes for the download endpoint.
+    # Failure is non-fatal — dicom_bytes stays None and C-STORE still succeeds.
+    dicom_bytes: bytes | None = None
+    try:
+        buf = io.BytesIO()
+        pydicom.dcmwrite(buf, ds, write_like_original=False)
+        dicom_bytes = buf.getvalue()
+    except Exception:
+        logger.debug("scp: could not serialise dataset to bytes — skipping", exc_info=True)
+
     entry = {
         "filename": f"{sop_instance_uid}.dcm",
         "timestamp": timestamp,
@@ -103,6 +115,7 @@ def handle_store(event) -> int:
         "study_instance_uid": study_instance_uid,
         "report_text": report_text,
         "source_ae": source_ae,
+        "dicom_bytes": dicom_bytes,
     }
 
     with _lock:
@@ -112,8 +125,10 @@ def handle_store(event) -> int:
 
     logger.info("Result received: %s (%s)", sop_instance_uid, sop_class_desc)
 
+    # Exclude dicom_bytes from the SSE broadcast — it must not travel over the wire.
+    broadcast_payload = {k: v for k, v in entry.items() if k != "dicom_bytes"}
     try:
-        _events_module.broadcast({"type": "result_received", **entry})
+        _events_module.broadcast({"type": "result_received", **broadcast_payload})
     except Exception:
         logger.debug("events.broadcast failed — ignoring", exc_info=True)
 
@@ -131,6 +146,7 @@ def handle_store(event) -> int:
                 sop_class_desc=sop_class_desc,
                 source_ae=source_ae,
                 received_at=timestamp,
+                sop_instance_uid=sop_instance_uid,
             )
         except Exception:
             logger.debug("worklist.apply_result failed — ignoring", exc_info=True)
@@ -142,6 +158,19 @@ def get_results() -> list[dict]:
     """Return all received results, newest first."""
     with _lock:
         return list(_results)
+
+
+def get_result_bytes(sop_instance_uid: str) -> bytes | None:
+    """Return the raw DICOM bytes for the given SOP Instance UID, or None.
+
+    Returns None when the UID is not in the results list (not found, evicted,
+    or serialisation failed at receive time).
+    """
+    with _lock:
+        for entry in _results:
+            if entry.get("sop_instance_uid") == sop_instance_uid:
+                return entry.get("dicom_bytes")
+    return None
 
 
 def reset() -> None:
