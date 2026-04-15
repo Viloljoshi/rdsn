@@ -274,8 +274,8 @@
       animation: spin 1.1s linear infinite;
     }
     .checkpoint.cp-done {
-      color: #6ee7b7; background: rgba(16,185,129,0.12);
-      border: 1px solid rgba(16,185,129,0.25);
+      color: #fff; background: #10b981;
+      border: 1px solid #059669;
     }
     .checkpoint.cp-failed {
       color: #fda4af; background: rgba(244,63,94,0.12);
@@ -513,7 +513,7 @@
     </button>
     <button class="btn btn-ghost" id="btn-reset-demo" title="Clears the local worklist (does not affect the platform)">
       <svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-2 14a2 2 0 01-2 2H9a2 2 0 01-2-2L5 6"/></svg>
-      Reset demo
+      Reset
     </button>
     <div class="toolbar-spacer"></div>
     <div class="toolbar-count"><strong id="study-count">0</strong>studies</div>
@@ -1021,6 +1021,10 @@
     if (!s.report_text) {
       return `<div class="report-empty">Awaiting AI report…</div>`;
     }
+    const downloadReport = `<a class="btn btn-secondary" href="data:text/plain;charset=utf-8,${encodeURIComponent(s.report_text)}" download="ai-report.txt">
+         <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+         Download report
+       </a>`;
     const downloadSr = s.report_sop_instance_uid
       ? `<a class="btn btn-secondary" href="/api/scp-results/${escHtml(s.report_sop_instance_uid)}" download>
            <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
@@ -1028,7 +1032,7 @@
          </a>`
       : '';
     return `
-      ${downloadSr ? `<div class="detail-section-actions">${downloadSr}</div>` : ''}
+      <div class="detail-section-actions">${downloadReport}${downloadSr}</div>
       <div class="report-block">${escHtml(s.report_text)}</div>
       <div class="report-meta">
         ${s.report_received_at ? `<span><strong>Received:</strong>${escHtml(new Date(s.report_received_at).toLocaleString())}</span>` : ''}

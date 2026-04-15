@@ -166,6 +166,79 @@ def test_reset_handler_checks_platform_reset_field():
     assert "demo_mode_disabled" in html
 
 
+# ── Unit 9: UI polish — report download, reset label, done checkmark ─────────
+
+
+def test_download_report_button_present():
+    """renderReportSection includes a 'Download report' anchor with a data URI."""
+    html = _index_html()
+    assert 'download="ai-report.txt"' in html
+
+
+def test_download_report_uses_data_uri():
+    """The Download report href uses a data:text/plain URI scheme."""
+    html = _index_html()
+    assert "data:text/plain;charset=utf-8," in html
+
+
+def test_download_report_label():
+    """The Download report anchor has the correct visible label."""
+    html = _index_html()
+    assert "Download report" in html
+
+
+def test_download_report_uses_encode_uri_component():
+    """The data URI encodes the report text via encodeURIComponent."""
+    html = _index_html()
+    assert "encodeURIComponent(s.report_text)" in html
+
+
+def test_download_report_guarded_by_report_text():
+    """Download report is only rendered when report_text is present (early-return guard)."""
+    html = _index_html()
+    assert "if (!s.report_text)" in html
+
+
+def test_reset_button_label_is_reset_not_reset_demo():
+    """The Reset toolbar button label is 'Reset', not 'Reset demo'."""
+    html = _index_html()
+    assert "Reset demo" not in html
+    # The button id must still be intact
+    assert 'id="btn-reset-demo"' in html
+
+
+def test_cp_done_has_solid_green_background():
+    """The .cp-done CSS uses a solid green fill (not a translucent rgba)."""
+    html = _index_html()
+    assert "background: #10b981" in html
+
+
+def test_cp_done_has_white_icon_color():
+    """The .cp-done CSS sets color to white so the SVG checkmark is white on green."""
+    html = _index_html()
+    # The relevant block must set color to #fff
+    start = html.index(".checkpoint.cp-done")
+    end = html.index("}", start)
+    block = html[start:end]
+    assert "color: #fff" in block
+
+
+def test_cp_done_uses_solid_border():
+    """The .cp-done border uses a solid green color, not rgba."""
+    html = _index_html()
+    start = html.index(".checkpoint.cp-done")
+    end = html.index("}", start)
+    block = html[start:end]
+    assert "rgba" not in block
+
+
+def test_other_checkpoint_states_unchanged():
+    """The cp-pending and cp-none states are unaffected by the cp-done change."""
+    html = _index_html()
+    assert "color: #a5b4fc" in html   # cp-pending color unchanged
+    assert "background: rgba(99,102,241" in html  # cp-pending background unchanged
+
+
 # ── Unit 8: AI SR download button ────────────────────────────────────────────
 
 
