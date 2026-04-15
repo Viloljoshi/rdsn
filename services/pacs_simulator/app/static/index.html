@@ -154,7 +154,7 @@
     .drop-wrapper::before {
       content: ''; position: absolute; inset: 0; border-radius: inherit;
       background: conic-gradient(from 0deg, var(--indigo), var(--violet), var(--cyan), var(--indigo));
-      opacity: 0; transition: opacity 0.4s;
+      opacity: 0; transition: opacity 0.4s; pointer-events: none;
     }
     .drop-wrapper:hover::before, .drop-wrapper.drag-over::before { opacity: 0.35; }
     .drop-wrapper.drag-over::before { opacity: 0.7; animation: rotate-gradient 3s linear infinite; }
@@ -544,7 +544,11 @@ const folderInput = document.getElementById('folder-input');
 document.getElementById('browse-files-btn').addEventListener('click', e => { e.stopPropagation(); fileInput.click(); });
 document.getElementById('browse-folder-btn').addEventListener('click', e => { e.stopPropagation(); folderInput.click(); });
 dropZone.addEventListener('dragover', e => { e.preventDefault(); dropWrapper.classList.add('drag-over'); });
-dropZone.addEventListener('dragleave', () => dropWrapper.classList.remove('drag-over'));
+dropZone.addEventListener('dragleave', e => {
+  if (!dropZone.contains(e.relatedTarget)) dropWrapper.classList.remove('drag-over');
+});
+document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('drop', e => e.preventDefault());
 dropZone.addEventListener('drop', async e => {
   e.preventDefault();
   dropWrapper.classList.remove('drag-over');

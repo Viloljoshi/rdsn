@@ -1,5 +1,6 @@
 """Tests for ai_vendor_simulator.main — SR generation, SCU send, and handlers."""
 
+import pytest
 from unittest.mock import MagicMock, patch
 
 
@@ -363,3 +364,121 @@ def test_handle_conn_close_noop_when_no_datasets():
         m.handle_conn_close(event)
 
     mock_thread_cls.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# _completed list and get_completed()
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=False)
+def reset_completed():
+    """Clear _completed before and after each test that uses it."""
+    import ai_vendor_simulator.main as m
+
+    m._completed.clear()
+    yield
+    m._completed.clear()
+
+
+def test_process_study_appends_to_completed_on_success(reset_completed):
+    """_process_study appends an sr_sent entry to _completed on success."""
+    import ai_vendor_simulator.main as m
+
+    mock_ds = MagicMock()
+    mock_ds.Modality = "CT"
+
+    with (
+        patch("ai_vendor_simulator.main.time.sleep"),
+        patch("ai_vendor_simulator.main._build_sr", return_value=MagicMock()),
+        patch("ai_vendor_simulator.main._send_sr"),
+    ):
+        m._process_study("1.2.3", [mock_ds])
+
+    completed = m.get_completed()
+    assert len(completed) == 1
+    assert completed[0]["status"] == "sr_sent"
+    assert completed[0]["study_uid"] == "1.2.3"
+    assert completed[0]["file_count"] == 1
+
+
+def test_process_study_appends_failed_entry_when_send_raises(reset_completed):
+    """_process_study appends a send_failed entry when _send_sr raises."""
+    import ai_vendor_simulator.main as m
+
+    with (
+        patch("ai_vendor_simulator.main.time.sleep"),
+        patch("ai_vendor_simulator.main._build_sr", return_value=MagicMock()),
+        patch("ai_vendor_simulator.main._send_sr", side_effect=RuntimeError("boom")),
+    ):
+        m._process_study("1.2.3", [])  # must not raise
+
+    completed = m.get_completed()
+    assert len(completed) == 1
+    assert completed[0]["status"] == "send_failed"
+
+
+def test_get_completed_returns_snapshot_not_reference(reset_completed):
+    """get_completed() returns a copy — mutating the result does not affect the store."""
+    import ai_vendor_simulator.main as m
+
+    m._completed.append({"study_uid": "x", "file_count": 1, "status": "sr_sent",
+                          "timestamp": "t", "modality": "CT"})
+
+    snapshot = m.get_completed()
+    snapshot.append({"study_uid": "y", "file_count": 0, "status": "sr_sent",
+                     "timestamp": "t", "modality": "MR"})
+
+    assert len(m.get_completed()) == 1
+
+
+def test_completed_capped_at_max(reset_completed):
+    """_completed is trimmed to MAX_COMPLETED after each append."""
+    import ai_vendor_simulator.main as m
+
+    # Pre-populate with MAX_COMPLETED entries (200 entries → cap is 200)
+    for i in range(201):
+        m._completed.append({"study_uid": str(i), "file_count": 1, "status": "sr_sent",
+                              "timestamp": "t", "modality": "CT"})
+
+    with (
+        patch("ai_vendor_simulator.main.time.sleep"),
+        patch("ai_vendor_simulator.main._build_sr", return_value=MagicMock()),
+        patch("ai_vendor_simulator.main._send_sr"),
+    ):
+        m._process_study("new.study", [MagicMock()])
+
+    assert len(m.get_completed()) == m.MAX_COMPLETED
+
+
+def test_modality_extracted_from_dataset(reset_completed):
+    """_process_study records the Modality from the first dataset."""
+    import ai_vendor_simulator.main as m
+
+    mock_ds = MagicMock()
+    mock_ds.Modality = "CT"
+
+    with (
+        patch("ai_vendor_simulator.main.time.sleep"),
+        patch("ai_vendor_simulator.main._build_sr", return_value=MagicMock()),
+        patch("ai_vendor_simulator.main._send_sr"),
+    ):
+        m._process_study("1.2.3", [mock_ds])
+
+    assert m.get_completed()[0]["modality"] == "CT"
+
+
+def test_modality_defaults_to_unknown_when_missing(reset_completed):
+    """_process_study records 'UNKNOWN' modality when the dataset has no Modality."""
+    import ai_vendor_simulator.main as m
+
+    mock_ds = MagicMock(spec=[])  # spec=[] means no attributes at all
+
+    with (
+        patch("ai_vendor_simulator.main.time.sleep"),
+        patch("ai_vendor_simulator.main._build_sr", return_value=MagicMock()),
+        patch("ai_vendor_simulator.main._send_sr"),
+    ):
+        m._process_study("1.2.3", [mock_ds])
+
+    assert m.get_completed()[0]["modality"] == "UNKNOWN"

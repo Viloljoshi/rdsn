@@ -51,6 +51,16 @@ _lock = threading.Lock()
 _active_threads: list[threading.Thread] = []
 _threads_lock = threading.Lock()
 
+MAX_COMPLETED = 200
+_completed: list[dict] = []
+_completed_lock = threading.Lock()
+
+
+def get_completed() -> list[dict]:
+    """Return a snapshot of all completed study processing entries."""
+    with _completed_lock:
+        return list(_completed)
+
 
 def _conn_id(assoc) -> int:
     """Return a stable unique integer for *assoc*, creating one on first call."""
@@ -105,12 +115,37 @@ def _process_study(study_uid: str, datasets: list[pydicom.Dataset]) -> None:
     """Wait the configured delay, build an SR, and send it back to the platform."""
     logger.info("study received: %s (%d file(s))", study_uid, len(datasets))
     time.sleep(config.AI_PROCESSING_DELAY_SECONDS)
+    modality = "UNKNOWN"
+    if datasets:
+        modality = str(getattr(datasets[0], "Modality", "UNKNOWN"))
     try:
         sr = _build_sr(study_uid, datasets)
         logger.info("SR generated for study %s", study_uid)
         _send_sr(sr)
+        entry = {
+            "study_uid": study_uid,
+            "file_count": len(datasets),
+            "status": "sr_sent",
+            "timestamp": datetime.utcnow().isoformat(),
+            "modality": modality,
+        }
+        with _completed_lock:
+            _completed.append(entry)
+            if len(_completed) > MAX_COMPLETED:
+                del _completed[MAX_COMPLETED:]
     except Exception:
         logger.exception("SR processing failed for study %s — SR not delivered", study_uid)
+        entry = {
+            "study_uid": study_uid,
+            "file_count": len(datasets),
+            "status": "send_failed",
+            "timestamp": datetime.utcnow().isoformat(),
+            "modality": modality,
+        }
+        with _completed_lock:
+            _completed.append(entry)
+            if len(_completed) > MAX_COMPLETED:
+                del _completed[MAX_COMPLETED:]
 
 
 def _build_sr(study_uid: str, datasets: list[pydicom.Dataset]) -> FileDataset:
