@@ -14,7 +14,6 @@ StudyDescription, ReferringPhysicianName, InstitutionName.
 """
 
 import ipaddress
-import json
 import logging
 import urllib.parse
 
@@ -255,10 +254,10 @@ async def create_routing_rule(
                           created_at, updated_at
                 """,
                 org_id, body.name, body.priority, body.destination_id,
-                body.profile_id, json.dumps(body.conditions), body.enabled,
+                body.profile_id, body.conditions, body.enabled,
                 body.assurance_enabled, body.assurance_alert_webhook,
                 body.result_return_enabled,
-                json.dumps(body.result_return_ae_override) if body.result_return_ae_override else None,
+                body.result_return_ae_override,
             )
     except asyncpg.UniqueViolationError:
         return JSONResponse(
@@ -375,7 +374,7 @@ async def update_routing_rule(
     if body.profile_id is not None:
         _add("profile_id", body.profile_id)
     if body.conditions is not None:
-        _add("conditions", json.dumps(body.conditions), "::jsonb")
+        _add("conditions", body.conditions, "::jsonb")
     if body.enabled is not None:
         _add("enabled", body.enabled)
     if body.assurance_enabled is not None:
@@ -387,7 +386,7 @@ async def update_routing_rule(
     if "result_return_ae_override" in body.model_fields_set:
         _add(
             "result_return_ae_override",
-            json.dumps(body.result_return_ae_override) if body.result_return_ae_override else None,
+            body.result_return_ae_override,
             "::jsonb",
         )
 
