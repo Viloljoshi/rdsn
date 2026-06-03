@@ -69,7 +69,7 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
     },
   );
 
-  const assuranceQuery = `/audit-events?event_types=assurance_blocked&event_types=assurance_passed&alias_id=${aliasId}&limit=10`;
+  const assuranceQuery = `/audit-events?event_types=assurance_blocked&event_types=assurance_passed&event_types=assurance_verify_blocked&event_types=assurance_verify_passed&alias_id=${aliasId}&limit=10`;
   const { data: assuranceData } = useSWR<AuditResponse>(
     aliasId ? assuranceQuery : null,
     fetcher,
@@ -184,8 +184,8 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
   // Derive the most recent assurance event for this study
   const assuranceEvents = assuranceData?.events ?? [];
   const latestAssurance = assuranceEvents.length > 0 ? assuranceEvents[0] : null;
-  const isAssuranceBlocked = latestAssurance?.event_type === 'assurance_blocked';
-  const isAssurancePassed  = latestAssurance?.event_type === 'assurance_passed';
+  const isAssuranceBlocked = latestAssurance?.event_type === 'assurance_blocked' || latestAssurance?.event_type === 'assurance_verify_blocked';
+  const isAssurancePassed  = latestAssurance?.event_type === 'assurance_passed' || latestAssurance?.event_type === 'assurance_verify_passed';
   const blockedTags = isAssuranceBlocked && latestAssurance?.metadata
     ? (latestAssurance.metadata['blocked_tags'] as string[] | undefined)
     : undefined;
@@ -551,9 +551,13 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
               <div className="rounded-lg bg-white/[0.02] border border-rose-500/20 p-4">
                 <div className="flex items-center justify-between">
                   <div>
-                    <p className="text-[13px] font-medium text-slate-200">Unblock Study</p>
+                    <p className="text-[13px] font-medium text-slate-200">
+                      {isAssuranceBlocked ? 'Anonymise & Retry' : 'Unblock Study'}
+                    </p>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      Re-enters the anonymisation pipeline. Ensure the upstream issue is resolved first.
+                      {isAssuranceBlocked
+                        ? 'PHI found in original files. Triggers anonymisation then re-forwards to AI vendor.'
+                        : 'Re-enters the anonymisation pipeline. Ensure the upstream issue is resolved first.'}
                     </p>
                   </div>
                   <button
@@ -562,9 +566,9 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
                     className="inline-flex items-center gap-2 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:bg-slate-800 disabled:text-slate-600 disabled:ring-1 disabled:ring-white/[0.06] text-white font-semibold py-2.5 px-5 text-[13px] transition-all duration-200"
                   >
                     {unblockStatus === 'loading' ? (
-                      <><Loader2 className="w-4 h-4 animate-spin" /> Unblocking...</>
+                      <><Loader2 className="w-4 h-4 animate-spin" /> {isAssuranceBlocked ? 'Anonymising...' : 'Unblocking...'}</>
                     ) : (
-                      <><ShieldX className="w-4 h-4" /> Unblock</>
+                      <><ShieldX className="w-4 h-4" /> {isAssuranceBlocked ? 'Anonymise & Retry' : 'Unblock'}</>
                     )}
                   </button>
                 </div>

@@ -2,7 +2,8 @@
 
 Tests:
   - _rule_matches: AND logic with empty/matching/non-matching conditions
-  - _evaluate_routing_rules: first match wins, disabled rules skipped
+  - _evaluate_routing_rules: first match wins, disabled rules skipped,
+    assurance_enabled and assurance_alert_webhook returned
   - _dispatch_after_anonymised: forward_jobs enqueued on match
   - _dispatch_after_anonymised: pending_review set for PHI-flagged modalities
   - _dispatch_after_anonymised: auto-send path when no rule matched
@@ -173,69 +174,91 @@ def _make_db_factory_with_study_and_rules(study_row, rules):
 def test_evaluate_routing_rules_first_match_wins():
     """First matching rule by priority wins."""
     study_row = ("CT", "CHEST", None, None, None)
+    # Each rule row: (id, destination_id, profile_id, conditions, assurance_enabled, alert_webhook)
     rules = [
-        (1, 10, None, [{"tag": "Modality", "value": "CT"}]),    # priority 5 → matches
-        (2, 20, 3,    [{"tag": "Modality", "value": "CT"}]),    # priority 10 → also matches, but skipped
+        (1, 10, None, [{"tag": "Modality", "value": "CT"}], False, None),
+        (2, 20, 3,    [{"tag": "Modality", "value": "CT"}], False, None),
     ]
 
     db_factory = _make_db_factory_with_study_and_rules(study_row, rules)
-    matched_rule_id, matched_dest_id, matched_profile_id, modality = \
+    matched_rule_id, matched_dest_id, matched_profile_id, modality, assurance_enabled, alert_webhook = \
         _evaluate_routing_rules("demo-org", "1.2.3", db_factory)
 
     assert matched_rule_id == 1
     assert matched_dest_id == 10
     assert matched_profile_id is None
     assert modality == "CT"
+    assert assurance_enabled is False
+    assert alert_webhook is None
 
 
 def test_evaluate_routing_rules_no_match():
-    """Returns all None when no rule matches."""
+    """Returns all None / False when no rule matches."""
     study_row = ("MR", None, None, None, None)
     rules = [
-        (1, 10, None, [{"tag": "Modality", "value": "CT"}]),  # CT rule, won't match MR
+        (1, 10, None, [{"tag": "Modality", "value": "CT"}], False, None),
     ]
 
     db_factory = _make_db_factory_with_study_and_rules(study_row, rules)
-    matched_rule_id, matched_dest_id, matched_profile_id, modality = \
+    matched_rule_id, matched_dest_id, matched_profile_id, modality, assurance_enabled, alert_webhook = \
         _evaluate_routing_rules("demo-org", "1.2.3", db_factory)
 
     assert matched_rule_id is None
     assert matched_dest_id is None
     assert matched_profile_id is None
-    assert modality == "MR"  # modality is still returned even with no match
+    assert modality == "MR"
+    assert assurance_enabled is False
+    assert alert_webhook is None
 
 
 def test_evaluate_routing_rules_returns_profile_id_from_rule():
     """Matched rule's profile_id is returned."""
     study_row = ("CT", None, None, None, None)
     rules = [
-        (7, 5, 42, [{"tag": "Modality", "value": "CT"}]),  # profile_id=42
+        (7, 5, 42, [{"tag": "Modality", "value": "CT"}], False, None),
     ]
 
     db_factory = _make_db_factory_with_study_and_rules(study_row, rules)
-    _, _, matched_profile_id, _ = _evaluate_routing_rules("demo-org", "1.2.3", db_factory)
+    _, _, matched_profile_id, _, _, _ = _evaluate_routing_rules("demo-org", "1.2.3", db_factory)
 
     assert matched_profile_id == 42
 
 
+def test_evaluate_routing_rules_returns_assurance_fields():
+    """assurance_enabled and assurance_alert_webhook are returned from matched rule."""
+    study_row = ("CT", None, None, None, None)
+    rules = [
+        (3, 7, None, [{"tag": "Modality", "value": "CT"}], True, "https://example.com/alert"),
+    ]
+
+    db_factory = _make_db_factory_with_study_and_rules(study_row, rules)
+    _, _, _, _, assurance_enabled, alert_webhook = \
+        _evaluate_routing_rules("demo-org", "1.2.3", db_factory)
+
+    assert assurance_enabled is True
+    assert alert_webhook == "https://example.com/alert"
+
+
 def test_evaluate_routing_rules_db_error_returns_none():
-    """DB failure returns all None gracefully (Strict fallback)."""
+    """DB failure returns all None / False gracefully (Strict fallback)."""
     def db_factory():
         conn = MagicMock()
         conn.cursor.side_effect = RuntimeError("DB connection failure")
         return conn
 
-    matched_rule_id, matched_dest_id, matched_profile_id, modality = \
+    matched_rule_id, matched_dest_id, matched_profile_id, modality, assurance_enabled, alert_webhook = \
         _evaluate_routing_rules("demo-org", "1.2.3", db_factory)
 
     assert matched_rule_id is None
     assert matched_dest_id is None
     assert matched_profile_id is None
     assert modality is None
+    assert assurance_enabled is False
+    assert alert_webhook is None
 
 
 def test_evaluate_routing_rules_no_study_row_returns_none():
-    """Returns all None when study row doesn't exist."""
+    """Returns all None / False when study row doesn't exist."""
     def db_factory():
         conn = MagicMock()
         cur = MagicMock()
@@ -247,11 +270,13 @@ def test_evaluate_routing_rules_no_study_row_returns_none():
         conn.__exit__ = MagicMock(return_value=False)
         return conn
 
-    matched_rule_id, matched_dest_id, _, modality = \
+    matched_rule_id, matched_dest_id, _, modality, assurance_enabled, alert_webhook = \
         _evaluate_routing_rules("demo-org", "1.2.3", db_factory)
 
     assert matched_rule_id is None
     assert modality is None
+    assert assurance_enabled is False
+    assert alert_webhook is None
 
 
 # ── _dispatch_after_anonymised ────────────────────────────────────────────────
@@ -388,3 +413,211 @@ def test_dispatch_rule_match_none_destination_falls_back_to_auto_send():
 
     mock_auto_send.assert_called_once()
     redis_client.rpush.assert_not_called()
+
+
+# ── Verify mode (_run_verify_mode) ────────────────────────────────────────────
+
+
+def _make_verify_db_factory(rowcount=1):
+    """db_factory whose UPDATEs succeed with rowcount rows."""
+    def db_factory():
+        conn = MagicMock()
+        cur = MagicMock()
+        cur.__enter__ = lambda s: s
+        cur.__exit__ = MagicMock(return_value=False)
+        cur.rowcount = rowcount
+        conn.cursor.return_value = cur
+        conn.__enter__ = lambda s: s
+        conn.__exit__ = MagicMock(return_value=False)
+        return conn
+    return db_factory
+
+
+def _make_clean_dicom_bytes() -> bytes:
+    """Build DICOM bytes with only dummy/empty PHI values (assess_phi_tags → 0 violations)."""
+    import io as _io
+    import pydicom
+    from pydicom.dataset import Dataset, FileDataset, FileMetaDataset
+    from pydicom.uid import ExplicitVRLittleEndian, generate_uid
+
+    file_meta = FileMetaDataset()
+    file_meta.MediaStorageSOPClassUID = "1.2.840.10008.5.1.4.1.1.2"
+    sop_uid = generate_uid()
+    file_meta.MediaStorageSOPInstanceUID = sop_uid
+    file_meta.TransferSyntaxUID = ExplicitVRLittleEndian
+
+    ds = FileDataset(None, {}, file_meta=file_meta, preamble=b"\x00" * 128)
+    ds.SOPClassUID = "1.2.840.10008.5.1.4.1.1.2"
+    ds.SOPInstanceUID = sop_uid
+    ds.StudyInstanceUID = generate_uid()
+    ds.SeriesInstanceUID = generate_uid()
+    # Dummy values only — no real PHI
+    ds.PatientName = "ANONYMOUS^ANONYMOUS"
+    ds.PatientID = "ANONYMOUS"
+
+    buf = _io.BytesIO()
+    ds.save_as(buf, enforce_file_format=True)
+    return buf.getvalue()
+
+
+def _make_phi_dicom_bytes() -> bytes:
+    """Build DICOM bytes with real PHI values (assess_phi_tags → ≥1 violation)."""
+    import io as _io
+    from pydicom.dataset import FileDataset, FileMetaDataset
+    from pydicom.uid import ExplicitVRLittleEndian, generate_uid
+
+    file_meta = FileMetaDataset()
+    file_meta.MediaStorageSOPClassUID = "1.2.840.10008.5.1.4.1.1.2"
+    sop_uid = generate_uid()
+    file_meta.MediaStorageSOPInstanceUID = sop_uid
+    file_meta.TransferSyntaxUID = ExplicitVRLittleEndian
+
+    ds = FileDataset(None, {}, file_meta=file_meta, preamble=b"\x00" * 128)
+    ds.SOPClassUID = "1.2.840.10008.5.1.4.1.1.2"
+    ds.SOPInstanceUID = sop_uid
+    ds.StudyInstanceUID = generate_uid()
+    ds.SeriesInstanceUID = generate_uid()
+    # Real PHI — must trigger a violation
+    ds.PatientName = "Smith^John"
+    ds.PatientID = "MRN-12345"
+
+    buf = _io.BytesIO()
+    ds.save_as(buf, enforce_file_format=True)
+    return buf.getvalue()
+
+
+def _make_minio_with_files(files: dict[str, bytes]):
+    """Build a mock minio_client serving the given {object_name: bytes} files."""
+    from unittest.mock import MagicMock
+
+    def make_obj(name):
+        obj = MagicMock()
+        obj.object_name = name
+        return obj
+
+    minio_client = MagicMock()
+    minio_client.list_objects.return_value = [make_obj(name) for name in files]
+
+    def get_object(bucket, name):
+        resp = MagicMock()
+        resp.read.return_value = files[name]
+        resp.close = MagicMock()
+        resp.release_conn = MagicMock()
+        return resp
+
+    minio_client.get_object.side_effect = get_object
+    return minio_client
+
+
+def test_run_verify_mode_clean_study_enqueues_forward_job():
+    """Clean study: forward_jobs enqueued with verify_mode=True, status → forwarding."""
+    from anon_engine.main import _run_verify_mode
+    from shared.queue_names import ANON_JOBS_PROCESSING, FORWARD_JOBS
+
+    org_id = "demo-org"
+    study_uid = "1.2.999"
+    raw_job = json.dumps({"org_id": org_id, "study_uid": study_uid}).encode()
+
+    clean_bytes = _make_clean_dicom_bytes()
+    minio_client = _make_minio_with_files({f"{org_id}/{study_uid}/sop1.dcm": clean_bytes})
+    redis_client = MagicMock()
+    redis_client.lrem.return_value = 1
+    db_factory = _make_verify_db_factory()
+
+    with patch("anon_engine.main.publish_study_status"):
+        _run_verify_mode(
+            raw_job=raw_job,
+            org_id=org_id,
+            study_uid=study_uid,
+            matched_rule_id=5,
+            matched_destination_id=3,
+            assurance_alert_webhook=None,
+            minio_client=minio_client,
+            redis_client=redis_client,
+            db_factory=db_factory,
+            audit_client=None,
+        )
+
+    # forward_jobs must be enqueued
+    redis_client.rpush.assert_called_once()
+    call_args = redis_client.rpush.call_args
+    assert call_args[0][0] == FORWARD_JOBS
+    payload = json.loads(call_args[0][1])
+    assert payload["org_id"] == org_id
+    assert payload["verify_mode"] is True
+    assert payload["destination_id"] == 3
+    assert payload["study_uid"] == study_uid
+
+    # Job removed from processing queue
+    redis_client.lrem.assert_called_once_with(ANON_JOBS_PROCESSING, 1, raw_job)
+
+
+def test_run_verify_mode_phi_study_blocks_and_does_not_forward():
+    """Study with real PHI: status → blocked, no forward_job enqueued."""
+    from anon_engine.main import _run_verify_mode
+    from shared.queue_names import ANON_JOBS_PROCESSING, FORWARD_JOBS
+
+    org_id = "demo-org"
+    study_uid = "1.2.888"
+    raw_job = json.dumps({"org_id": org_id, "study_uid": study_uid}).encode()
+
+    phi_bytes = _make_phi_dicom_bytes()
+    minio_client = _make_minio_with_files({f"{org_id}/{study_uid}/sop1.dcm": phi_bytes})
+    redis_client = MagicMock()
+    redis_client.lrem.return_value = 1
+    db_factory = _make_verify_db_factory()
+
+    with patch("anon_engine.main.publish_study_status"):
+        _run_verify_mode(
+            raw_job=raw_job,
+            org_id=org_id,
+            study_uid=study_uid,
+            matched_rule_id=5,
+            matched_destination_id=3,
+            assurance_alert_webhook=None,
+            minio_client=minio_client,
+            redis_client=redis_client,
+            db_factory=db_factory,
+            audit_client=None,
+        )
+
+    # No forward job must be enqueued
+    redis_client.rpush.assert_not_called()
+    # Job removed from processing queue
+    redis_client.lrem.assert_called_once_with(ANON_JOBS_PROCESSING, 1, raw_job)
+
+
+def test_run_verify_mode_phi_study_fires_alert_webhook():
+    """Study with PHI fires the assurance_alert_webhook when configured."""
+    from anon_engine.main import _run_verify_mode, _fire_assurance_alert
+
+    org_id = "demo-org"
+    study_uid = "1.2.777"
+    raw_job = json.dumps({"org_id": org_id, "study_uid": study_uid}).encode()
+    alert_url = "https://example.com/webhook"
+
+    phi_bytes = _make_phi_dicom_bytes()
+    minio_client = _make_minio_with_files({f"{org_id}/{study_uid}/sop1.dcm": phi_bytes})
+    redis_client = MagicMock()
+    redis_client.lrem.return_value = 1
+    db_factory = _make_verify_db_factory()
+
+    with patch("anon_engine.main.publish_study_status"), \
+         patch("anon_engine.main._fire_assurance_alert") as mock_alert:
+        _run_verify_mode(
+            raw_job=raw_job,
+            org_id=org_id,
+            study_uid=study_uid,
+            matched_rule_id=5,
+            matched_destination_id=3,
+            assurance_alert_webhook=alert_url,
+            minio_client=minio_client,
+            redis_client=redis_client,
+            db_factory=db_factory,
+            audit_client=None,
+        )
+
+    mock_alert.assert_called_once()
+    call_kwargs = mock_alert.call_args[0]
+    assert call_kwargs[0] == alert_url
+    assert "violations_by_sop" in call_kwargs[1]

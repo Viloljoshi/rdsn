@@ -413,7 +413,10 @@ async def upload_restore(
 
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
-            "SELECT alias_id, status, study_instance_uid FROM studies WHERE org_id = $1 AND alias_id = $2::uuid",
+            """
+            SELECT alias_id, status, study_instance_uid, alias_study_uid
+            FROM studies WHERE org_id = $1 AND alias_id = $2::uuid
+            """,
             org_id,
             alias_id,
         )
@@ -422,6 +425,19 @@ async def upload_restore(
         return JSONResponse(
             status_code=404,
             content=_err("study_not_found", "Study not found"),
+        )
+
+    # Verify-mode studies were forwarded without anonymisation — no PHI mapping
+    # exists in the Secure Ledger, so re-identification cannot be performed.
+    if row["alias_study_uid"] is None:
+        return JSONResponse(
+            status_code=422,
+            content=_err(
+                "restore_not_supported",
+                "Restore is not available for studies forwarded in verify mode. "
+                "The original files were not anonymised by this platform and "
+                "no re-identification mapping exists.",
+            ),
         )
 
     if row["status"] not in _VALID_RESTORE_STATUSES:
@@ -663,6 +679,10 @@ async def unblock_study(
     Re-enters the full anonymisation pipeline (not just re-forwarding) so that
     any upstream fix (PACS resend, profile update) is applied before the next
     forwarding attempt.
+
+    For verify-mode blocked studies (where the sending PACS failed to anonymise),
+    force_anonymise=True is injected into the job payload so the anon engine
+    performs full anonymisation instead of re-running the verify check.
     """
     org_id = user["org_id"]
 
@@ -718,7 +738,13 @@ async def unblock_study(
     # Enqueue re-anonymisation.  If rpush fails, roll back the status so the study
     # doesn't land at 'received' with no queue entry (stale-scan does not cover
     # 'received', so it would wait indefinitely without this compensating rollback).
-    job = json.dumps({"org_id": org_id, "study_uid": row["study_instance_uid"]})
+    # force_anonymise=True bypasses the verify-mode check in the anon engine so
+    # that manually unblocked studies always go through full anonymisation.
+    job = json.dumps({
+        "org_id": org_id,
+        "study_uid": row["study_instance_uid"],
+        "force_anonymise": True,
+    })
     try:
         rdb.rpush(ANON_JOBS, job)
     except Exception:

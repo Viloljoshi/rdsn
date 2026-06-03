@@ -278,6 +278,29 @@ def _download_anonymised_files(minio_client, org_id: str, alias_id: str) -> list
     return files
 
 
+def _download_original_files(minio_client, org_id: str, study_uid: str) -> list[bytes]:
+    """Download all original DICOM files for this study from MinIO.
+
+    Used in verify mode: the originals are forwarded as received because the
+    sending PACS is responsible for anonymisation and the PHI check passed.
+    """
+    prefix = f"{org_id}/{study_uid}/"
+    objects = list(minio_client.list_objects("originals", prefix=prefix, recursive=True))
+    if not objects:
+        return []
+
+    files: list[bytes] = []
+    for obj in objects:
+        response = minio_client.get_object("originals", obj.object_name)
+        try:
+            files.append(response.read())
+        finally:
+            response.close()
+            response.release_conn()
+
+    return files
+
+
 def _process_forward_job(
     job: dict,
     raw_job: bytes,
@@ -292,13 +315,19 @@ def _process_forward_job(
     alias_id = job["alias_id"]
     destination_id = job["destination_id"]
     retry_count = job.get("retry_count", 0)
+    # verify_mode=True means the anon_engine already verified the originals are
+    # clean and is forwarding them as-is. study_uid is only present when
+    # verify_mode=True — it locates the originals bucket prefix.
+    verify_mode: bool = job.get("verify_mode", False)
+    study_uid: str | None = job.get("study_uid")
 
     logger.info(
-        "Processing forward_job: org=%s alias_id=%s destination_id=%d retry=%d",
+        "Processing forward_job: org=%s alias_id=%s destination_id=%d retry=%d verify_mode=%s",
         org_id,
         alias_id,
         destination_id,
         retry_count,
+        verify_mode,
     )
 
     # ── Load destination config ───────────────────────────────────────────────
@@ -329,85 +358,118 @@ def _process_forward_job(
             redis_client.lrem(FORWARD_JOBS_PROCESSING, 1, raw_job)
             return
 
-    # ── Download anonymised files from MinIO ──────────────────────────────────
-    files = _download_anonymised_files(minio_client, org_id, alias_id)
-    if not files:
-        logger.warning(
-            "No anonymised files found for alias_id=%s — cannot forward", alias_id
-        )
-        _handle_failure(
-            job, raw_job, org_id, alias_id, retry_count, retry_max,
-            dest["retry_backoff_seconds"], redis_client, db_factory,
-            audit_client, dest["name"], dest["protocol"], "no_files_in_minio",
-        )
-        return
-
-    # ── Assurance gate ────────────────────────────────────────────────────────
-    with contextlib.closing(db_factory()) as conn:
-        assurance_enabled, alert_url = _load_rule_assurance(conn, org_id, alias_id)
-    if assurance_enabled:
-        violations_by_sop: dict[str, list[str]] = {}
-        warnings_metadata: dict[str, dict] = {}
-        for sop_bytes in files:
-            try:
-                result = assess_phi_tags(sop_bytes, strict=False)
-            except Exception:
-                # Treat unreadable or invalid DICOM as a violation to be safe
-                sop_uid = _extract_sop_uid(sop_bytes)
-                violations_by_sop[sop_uid] = ["InvalidDicom"]
-                continue
-            sop_uid = _extract_sop_uid(sop_bytes)
-            if result.violations:
-                violations_by_sop[sop_uid] = result.violations
-            if result.warnings or result.private_tag_groups:
-                warnings_metadata[sop_uid] = {
-                    "warnings": result.warnings,
-                    "private_tags": result.private_tag_groups,
-                }
-        if violations_by_sop:
-            with contextlib.closing(db_factory()) as conn:
-                _update_blocked(conn, org_id, alias_id)
-            audit_client.record(
-                event_type="assurance_blocked",
-                org_id=org_id,
-                alias_id=alias_id,
-                actor="forward_engine",
-                outcome="failure",
-                metadata={
-                    "violations_by_sop": violations_by_sop,
-                    "warnings": warnings_metadata,
-                    "destination_name": dest["name"],
-                },
+    # ── Download files from MinIO ─────────────────────────────────────────────
+    # verify_mode: read from originals/ using study_uid (PHI check already passed)
+    # standard:    read from anonymised/ using alias_id
+    if verify_mode:
+        if not study_uid:
+            logger.error(
+                "verify_mode job for alias_id=%s is missing study_uid — cannot forward",
+                alias_id,
             )
-            if alert_url:
-                try:
-                    _fire_assurance_alert(alert_url, {
-                        "alias_id": alias_id,
-                        "org_id": org_id,
-                        "destination_name": dest["name"],
-                        "violations_by_sop": violations_by_sop,
-                        "summary": (
-                            f"Study blocked: PHI found in {len(violations_by_sop)} SOP instance(s)"
-                        ),
-                    })
-                except Exception:
-                    logger.warning("Assurance alert dispatch failed for alias_id=%s", alias_id)
-            redis_client.lrem(FORWARD_JOBS_PROCESSING, 1, raw_job)
-            logger.warning(
-                "Assurance gate BLOCKED study org=%s alias_id=%s — PHI found in %d SOP(s): %s",
-                org_id, alias_id, len(violations_by_sop), list(violations_by_sop.values())[:3],
+            _handle_failure(
+                job, raw_job, org_id, alias_id, retry_count, retry_max,
+                dest["retry_backoff_seconds"], redis_client, db_factory,
+                audit_client, dest["name"], dest["protocol"], "verify_mode_missing_study_uid",
             )
             return
-        else:
-            audit_client.record(
-                event_type="assurance_passed",
-                org_id=org_id,
-                alias_id=alias_id,
-                actor="forward_engine",
-                outcome="success",
-                metadata={"warnings": warnings_metadata} if warnings_metadata else None,
+        files = _download_original_files(minio_client, org_id, study_uid)
+        if not files:
+            logger.warning(
+                "verify_mode: no original files found for org=%s study_uid=%s alias_id=%s — cannot forward",
+                org_id, study_uid, alias_id,
             )
-            logger.info("Assurance gate PASSED study org=%s alias_id=%s", org_id, alias_id)
+            _handle_failure(
+                job, raw_job, org_id, alias_id, retry_count, retry_max,
+                dest["retry_backoff_seconds"], redis_client, db_factory,
+                audit_client, dest["name"], dest["protocol"], "no_files_in_minio",
+            )
+            return
+        logger.info(
+            "verify_mode: forwarding %d original file(s) for org=%s alias_id=%s",
+            len(files), org_id, alias_id,
+        )
+    else:
+        files = _download_anonymised_files(minio_client, org_id, alias_id)
+        if not files:
+            logger.warning(
+                "No anonymised files found for alias_id=%s — cannot forward", alias_id
+            )
+            _handle_failure(
+                job, raw_job, org_id, alias_id, retry_count, retry_max,
+                dest["retry_backoff_seconds"], redis_client, db_factory,
+                audit_client, dest["name"], dest["protocol"], "no_files_in_minio",
+            )
+            return
+
+    # ── Assurance gate (standard path only) ──────────────────────────────────
+    # verify_mode jobs have already passed the PHI check in anon_engine — skip.
+    if not verify_mode:
+        with contextlib.closing(db_factory()) as conn:
+            assurance_enabled, alert_url = _load_rule_assurance(conn, org_id, alias_id)
+        if assurance_enabled:
+            violations_by_sop: dict[str, list[str]] = {}
+            warnings_metadata: dict[str, dict] = {}
+            for sop_bytes in files:
+                try:
+                    result = assess_phi_tags(sop_bytes, strict=False)
+                except Exception:
+                    # Treat unreadable or invalid DICOM as a violation to be safe
+                    sop_uid = _extract_sop_uid(sop_bytes)
+                    violations_by_sop[sop_uid] = ["InvalidDicom"]
+                    continue
+                sop_uid = _extract_sop_uid(sop_bytes)
+                if result.violations:
+                    violations_by_sop[sop_uid] = result.violations
+                if result.warnings or result.private_tag_groups:
+                    warnings_metadata[sop_uid] = {
+                        "warnings": result.warnings,
+                        "private_tags": result.private_tag_groups,
+                    }
+            if violations_by_sop:
+                with contextlib.closing(db_factory()) as conn:
+                    _update_blocked(conn, org_id, alias_id)
+                audit_client.record(
+                    event_type="assurance_blocked",
+                    org_id=org_id,
+                    alias_id=alias_id,
+                    actor="forward_engine",
+                    outcome="failure",
+                    metadata={
+                        "violations_by_sop": violations_by_sop,
+                        "warnings": warnings_metadata,
+                        "destination_name": dest["name"],
+                    },
+                )
+                if alert_url:
+                    try:
+                        _fire_assurance_alert(alert_url, {
+                            "alias_id": alias_id,
+                            "org_id": org_id,
+                            "destination_name": dest["name"],
+                            "violations_by_sop": violations_by_sop,
+                            "summary": (
+                                f"Study blocked: PHI found in {len(violations_by_sop)} SOP instance(s)"
+                            ),
+                        })
+                    except Exception:
+                        logger.warning("Assurance alert dispatch failed for alias_id=%s", alias_id)
+                redis_client.lrem(FORWARD_JOBS_PROCESSING, 1, raw_job)
+                logger.warning(
+                    "Assurance gate BLOCKED study org=%s alias_id=%s — PHI found in %d SOP(s): %s",
+                    org_id, alias_id, len(violations_by_sop), list(violations_by_sop.values())[:3],
+                )
+                return
+            else:
+                audit_client.record(
+                    event_type="assurance_passed",
+                    org_id=org_id,
+                    alias_id=alias_id,
+                    actor="forward_engine",
+                    outcome="success",
+                    metadata={"warnings": warnings_metadata} if warnings_metadata else None,
+                )
+                logger.info("Assurance gate PASSED study org=%s alias_id=%s", org_id, alias_id)
 
     # ── Send via configured protocol ──────────────────────────────────────────
     try:

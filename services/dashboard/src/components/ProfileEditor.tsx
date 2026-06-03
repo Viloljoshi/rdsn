@@ -51,8 +51,11 @@ const COMMON_TAGS: { hex: string; name: string }[] = [
 
 function groupByAction(tagActions: Record<string, TagAction>): Record<TagAction, string[]> {
   const grouped: Record<TagAction, string[]> = { keep: [], remove: [], replace: [], offset: [] };
+  if (typeof tagActions !== 'object' || tagActions === null) return grouped;
   for (const [tag, action] of Object.entries(tagActions)) {
-    grouped[action].push(tag);
+    if (action in grouped) {
+      grouped[action].push(tag);
+    }
   }
   return grouped;
 }

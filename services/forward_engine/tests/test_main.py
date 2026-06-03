@@ -16,6 +16,7 @@ from pydicom.uid import ExplicitVRLittleEndian, generate_uid
 from forward_engine.main import (
     _check_forwarding_status,
     _download_anonymised_files,
+    _download_original_files,
     _extract_sop_uid,
     _fire_assurance_alert,
     _handle_failure,
@@ -892,3 +893,127 @@ def test_process_job_no_matched_rule():
     called_event_types = [c.kwargs["event_type"] for c in audit.record.call_args_list]
     assert "assurance_blocked" not in called_event_types
     assert "assurance_passed" not in called_event_types
+
+
+# ── _download_original_files ──────────────────────────────────────────────────
+
+
+def test_download_original_files_reads_from_originals_bucket():
+    """_download_original_files reads from originals/ bucket using study_uid prefix."""
+    content = b"dicom-bytes"
+    minio = MagicMock()
+    obj = _make_minio_object(f"originals/{ORG_ID}/1.2.3.4/sop1.dcm")
+    minio.list_objects.return_value = [obj]
+    minio.get_object.return_value = _make_minio_stream(content)
+
+    result = _download_original_files(minio, ORG_ID, "1.2.3.4")
+
+    minio.list_objects.assert_called_once_with(
+        "originals", prefix=f"{ORG_ID}/1.2.3.4/", recursive=True
+    )
+    assert result == [content]
+
+
+def test_download_original_files_returns_empty_when_no_files():
+    """_download_original_files returns [] when no objects found."""
+    minio = MagicMock()
+    minio.list_objects.return_value = []
+
+    result = _download_original_files(minio, ORG_ID, "1.2.3.4")
+    assert result == []
+
+
+# ── verify_mode in _process_forward_job ──────────────────────────────────────
+
+
+def _make_verify_mode_job_setup(dcm_files: list[bytes], protocol: str = "dicomweb"):
+    """Build mock setup for verify_mode=True forward job tests.
+
+    verify_mode jobs skip _load_rule_assurance, reading originals instead.
+    Connection sequence:
+      [0] _load_destination
+      [1] _check_forwarding_status
+      [2] _update_forwarded (on success)
+    """
+    study_uid = "1.2.999.study"
+    job = {
+        "org_id": ORG_ID,
+        "alias_id": ALIAS_ID,
+        "destination_id": DEST_ID,
+        "retry_count": 0,
+        "verify_mode": True,
+        "study_uid": study_uid,
+    }
+    raw_job = json.dumps(job).encode()
+    dest_row = _make_dest_row(protocol=protocol)
+
+    conn0 = _make_conn_with_side_effects(dest_row)
+    conn1 = _make_conn_with_side_effects(("forwarding",))
+    conn2 = _make_conn_with_side_effects(None)  # _update_forwarded
+
+    conns = [conn0, conn1, conn2]
+    conn_iter = iter(conns)
+
+    def factory():
+        return next(conn_iter)
+
+    minio = MagicMock()
+    objs = [_make_minio_object(f"originals/{ORG_ID}/{study_uid}/file{i}.dcm")
+            for i in range(len(dcm_files))]
+    minio.list_objects.return_value = objs
+    minio.get_object.side_effect = [_make_minio_stream(b) for b in dcm_files]
+
+    redis_mock = MagicMock()
+    audit = MagicMock()
+    settings = _make_settings()
+
+    return job, raw_job, factory, minio, redis_mock, audit, settings
+
+
+def test_verify_mode_reads_from_originals_bucket():
+    """verify_mode=True reads files from originals/ bucket (not anonymised/)."""
+    clean_dcm = _make_clean_dcm_bytes()
+    job, raw_job, factory, minio, redis_mock, audit, settings = _make_verify_mode_job_setup(
+        dcm_files=[clean_dcm],
+    )
+
+    with patch("forward_engine.main.send_dicomweb"):
+        _process_forward_job(job, raw_job, settings, minio, redis_mock, factory, audit, _TEST_KEY)
+
+    # Must have listed originals/, NOT anonymised/
+    list_call_args = minio.list_objects.call_args
+    assert list_call_args[0][0] == "originals"
+    assert job["study_uid"] in list_call_args[1]["prefix"]
+
+
+def test_verify_mode_skips_assurance_gate():
+    """verify_mode=True bypasses the assurance gate entirely — no _load_rule_assurance call."""
+    clean_dcm = _make_clean_dcm_bytes()
+    job, raw_job, factory, minio, redis_mock, audit, settings = _make_verify_mode_job_setup(
+        dcm_files=[clean_dcm],
+    )
+
+    with patch("forward_engine.main.send_dicomweb"):
+        with patch("forward_engine.main._load_rule_assurance") as mock_gate:
+            _process_forward_job(job, raw_job, settings, minio, redis_mock, factory, audit, _TEST_KEY)
+
+    # Assurance gate must not be called in verify_mode
+    mock_gate.assert_not_called()
+    called_event_types = [c.kwargs["event_type"] for c in audit.record.call_args_list]
+    assert "assurance_blocked" not in called_event_types
+    assert "assurance_passed" not in called_event_types
+
+
+def test_verify_mode_forwards_successfully():
+    """verify_mode=True: clean originals are forwarded and status advances to forwarded."""
+    clean_dcm = _make_clean_dcm_bytes()
+    job, raw_job, factory, minio, redis_mock, audit, settings = _make_verify_mode_job_setup(
+        dcm_files=[clean_dcm],
+    )
+
+    with patch("forward_engine.main.send_dicomweb") as mock_send:
+        _process_forward_job(job, raw_job, settings, minio, redis_mock, factory, audit, _TEST_KEY)
+
+    mock_send.assert_called_once()
+    called_event_types = [c.kwargs["event_type"] for c in audit.record.call_args_list]
+    assert "study_forwarded" in called_event_types

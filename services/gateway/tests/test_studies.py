@@ -518,7 +518,7 @@ async def test_deliver_study_returns_401_without_token(app):
 
 async def test_restore_upload_returns_202_and_enqueues_job(app, mock_conn, mock_minio, mock_redis):
     """POST /studies/{alias_id}/restore returns 202, transitions to 'restoring', enqueues job."""
-    mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID, "status": "anonymised", "study_instance_uid": STUDY_UID}
+    mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID, "status": "anonymised", "study_instance_uid": STUDY_UID, "alias_study_uid": "1.2.999.alias"}
     mock_conn.execute.return_value = "UPDATE 1"
 
     token = _make_token()
@@ -563,7 +563,7 @@ async def test_restore_upload_from_delivered_status_succeeds(
     app, mock_conn, mock_minio, mock_redis
 ):
     """POST /studies/{alias_id}/restore from 'delivered' status (also valid) returns 202."""
-    mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID, "status": "delivered", "study_instance_uid": STUDY_UID}
+    mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID, "status": "delivered", "study_instance_uid": STUDY_UID, "alias_study_uid": "1.2.999.alias"}
     mock_conn.execute.return_value = "UPDATE 1"
 
     token = _make_token()
@@ -585,7 +585,7 @@ async def test_restore_upload_from_delivered_status_succeeds(
 
 async def test_restore_upload_returns_409_when_already_restoring(app, mock_conn):
     """POST /studies/{alias_id}/restore when status='restoring' returns 409."""
-    mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID, "status": "restoring", "study_instance_uid": STUDY_UID}
+    mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID, "status": "restoring", "study_instance_uid": STUDY_UID, "alias_study_uid": "1.2.999.alias"}
     token = _make_token()
 
     zip_buf = io.BytesIO()
@@ -606,7 +606,7 @@ async def test_restore_upload_returns_409_when_already_restoring(app, mock_conn)
 
 async def test_restore_upload_returns_409_for_received_status(app, mock_conn):
     """POST /studies/{alias_id}/restore for a 'received' study returns 409 Conflict."""
-    mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID, "status": "received", "study_instance_uid": STUDY_UID}
+    mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID, "status": "received", "study_instance_uid": STUDY_UID, "alias_study_uid": "1.2.999.alias"}
     token = _make_token()
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -622,7 +622,7 @@ async def test_restore_upload_returns_409_for_received_status(app, mock_conn):
 
 async def test_restore_upload_returns_409_for_anonymising_status(app, mock_conn):
     """POST /studies/{alias_id}/restore for an 'anonymising' study returns 409 Conflict."""
-    mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID, "status": "anonymising", "study_instance_uid": STUDY_UID}
+    mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID, "status": "anonymising", "study_instance_uid": STUDY_UID, "alias_study_uid": "1.2.999.alias"}
     token = _make_token()
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -634,6 +634,25 @@ async def test_restore_upload_returns_409_for_anonymising_status(app, mock_conn)
 
     assert resp.status_code == 409
     assert resp.json()["error"]["code"] == "invalid_status"
+
+
+async def test_restore_upload_returns_422_for_verify_mode_study(app, mock_conn):
+    """POST /studies/{alias_id}/restore returns 422 for verify-mode studies (alias_study_uid IS NULL)."""
+    mock_conn.fetchrow.return_value = {
+        "alias_id": ALIAS_ID, "status": "anonymised", "study_instance_uid": STUDY_UID,
+        "alias_study_uid": None,  # verify-mode: no PHI mapping exists
+    }
+    token = _make_token()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post(
+            f"/studies/{ALIAS_ID}/restore",
+            headers={"Authorization": f"Bearer {token}"},
+            files={"file": ("restore.zip", b"FAKECONTENT", "application/zip")},
+        )
+
+    assert resp.status_code == 422
+    assert resp.json()["error"]["code"] == "restore_not_supported"
 
 
 async def test_restore_upload_not_found_returns_404(app, mock_conn):
@@ -872,6 +891,9 @@ async def test_unblock_returns_200_and_enqueues_anon_job(app, mock_conn, mock_re
     assert queue_name == "anon_jobs"
     assert job_payload["org_id"] == ORG_ID
     assert job_payload["study_uid"] == STUDY_UID
+    # force_anonymise=True must be present so anon_engine skips the verify check
+    # and runs full anonymisation (needed for blocked verify-mode studies).
+    assert job_payload["force_anonymise"] is True
 
 
 async def test_unblock_404_for_unknown_alias(app, mock_conn):
