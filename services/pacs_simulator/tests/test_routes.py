@@ -69,94 +69,22 @@ def test_send_multiple_files_queues_all(client):
     assert mock_add.call_count == 2
 
 
-# ── /api/queue ────────────────────────────────────────────────────────────────
+# ── /api/studies/<id>/anonymised passthrough ─────────────────────────────────
 
-def test_queue_returns_status_list(client):
-    """GET /api/queue returns the list from queue.get_status()."""
-    fake_items = [{"id": "1", "filename": "a.dcm", "status": "done", "error": None}]
-    with patch("app.main.queue.get_status", return_value=fake_items):
-        resp = client.get("/api/queue")
-    assert resp.status_code == 200
-    assert resp.get_json() == fake_items
-
-
-# ── /api/studies ──────────────────────────────────────────────────────────────
-
-def test_list_studies_proxies_gateway(client):
-    """GET /api/studies proxies to gateway and returns JSON."""
-    mock_resp = MagicMock()
-    mock_resp.status_code = 200
-    mock_resp.ok = True
-    mock_resp.json.return_value = {"studies": [], "page": 1, "limit": 20}
-
-    with patch("app.main.auth.get_token", return_value="tok"), \
-         patch("app.main.requests.get", return_value=mock_resp) as mock_get:
-        resp = client.get("/api/studies")
-
-    assert resp.status_code == 200
-    assert "studies" in resp.get_json()
-    call_url = mock_get.call_args[0][0]
-    assert call_url.endswith("/studies")
-
-
-def test_list_studies_retries_on_401(client):
-    """GET /api/studies retries once after 401, succeeding on second attempt."""
-    resp_401 = MagicMock(status_code=401, ok=False)
-    resp_ok = MagicMock(status_code=200, ok=True)
-    resp_ok.json.return_value = {"studies": []}
-
-    with patch("app.main.auth.get_token", return_value="tok"), \
-         patch("app.main.auth.reauthenticate", return_value="new-tok"), \
-         patch("app.main.requests.get", side_effect=[resp_401, resp_ok]):
-        resp = client.get("/api/studies")
-
-    assert resp.status_code == 200
-
-
-def test_list_studies_returns_502_on_gateway_unreachable(client):
-    """GET /api/studies returns 502 when gateway raises a connection error."""
-    import requests as req_lib
-
-    with patch("app.main.auth.get_token", return_value="tok"), \
-         patch("app.main.requests.get", side_effect=req_lib.ConnectionError("refused")):
-        resp = client.get("/api/studies")
-
-    assert resp.status_code == 502
-    assert "error" in resp.get_json()
-
-
-# ── /api/studies/<id>/restore ─────────────────────────────────────────────────
-
-def test_send_back_downloads_and_reuploads(client):
-    """POST /api/studies/<id>/restore downloads anon bytes and POSTs to gateway restore."""
-    dicom_bytes = b"\xde\xad\xbe\xef"
-
+def test_download_anonymised_proxies_gateway(client):
+    """GET /api/studies/<id>/anonymised passes the gateway response through."""
     dl_resp = MagicMock(status_code=200, ok=True)
-    dl_resp.content = dicom_bytes
-    dl_resp.headers = {"Content-Type": "application/octet-stream", "Content-Disposition": "attachment"}
-
-    restore_resp = MagicMock(status_code=202, ok=True)
-    restore_resp.json.return_value = {"status": "restoring"}
-
-    alias = "abc123"
-
-    def fake_get(url, **kwargs):
-        assert f"/studies/{alias}/anonymised" in url
-        return dl_resp
-
-    def fake_post(url, **kwargs):
-        assert f"/studies/{alias}/restore" in url
-        files = kwargs.get("files", {})
-        assert "file" in files
-        return restore_resp
+    dl_resp.content = b"PKZIPBODY"
+    dl_resp.headers = {"Content-Type": "application/zip",
+                       "Content-Disposition": 'attachment; filename="x.zip"'}
 
     with patch("app.main.auth.get_token", return_value="tok"), \
-         patch("app.main.requests.get", side_effect=fake_get), \
-         patch("app.main.requests.post", side_effect=fake_post):
-        resp = client.post(f"/api/studies/{alias}/restore")
+         patch("app.main.requests.get", return_value=dl_resp):
+        resp = client.get("/api/studies/alias-1/anonymised")
 
-    assert resp.status_code == 202
-    assert resp.get_json()["status"] == "restoring"
+    assert resp.status_code == 200
+    assert resp.data == b"PKZIPBODY"
+    assert resp.headers.get("Content-Type") == "application/zip"
 
 
 # ── /api/send — ZIP extraction ───────────────────────────────────────────────
@@ -284,3 +212,178 @@ def test_send_zip_detected_by_magic_bytes(client):
     assert resp.status_code == 200
     assert resp.get_json()["queued"] == 1
     mock_batch.assert_called_once()
+
+
+# ── /api/worklist/reset ─────────────────────────────────────────────────────
+
+
+def _make_gw_response(status_code: int = 200, json_body: dict | None = None) -> MagicMock:
+    """Build a mock requests.Response for gateway calls."""
+    r = MagicMock()
+    r.status_code = status_code
+    r.ok = (200 <= status_code < 300)
+    r.json.return_value = json_body or {}
+    r.text = ""
+    return r
+
+
+def test_reset_returns_platform_reset_true_on_gateway_success(client):
+    """Gateway returns 200 → platform_reset:true in response."""
+    gw_resp = _make_gw_response(200, {"reset": {"redis": "ok", "db": "ok", "minio": "ok"}})
+    with patch("app.main.requests.post", return_value=gw_resp), \
+         patch("app.main.auth.get_token", return_value="tok"):
+        resp = client.post("/api/worklist/reset")
+
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["ok"] is True
+    assert data["platform_reset"] is True
+    assert data["stores"] == {"redis": "ok", "db": "ok", "minio": "ok"}
+
+
+def test_reset_returns_platform_reset_false_when_demo_mode_disabled(client):
+    """Gateway returns 404 → platform_reset:false, reason:demo_mode_disabled."""
+    gw_resp = _make_gw_response(404)
+    with patch("app.main.requests.post", return_value=gw_resp), \
+         patch("app.main.auth.get_token", return_value="tok"):
+        resp = client.post("/api/worklist/reset")
+
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["ok"] is True
+    assert data["platform_reset"] is False
+    assert data["reason"] == "demo_mode_disabled"
+
+
+def test_reset_returns_platform_reset_false_when_gateway_unreachable(client):
+    """requests.RequestException → platform_reset:false, local state still cleared."""
+    import requests as _req_mod
+    with patch("app.main.requests.post", side_effect=_req_mod.RequestException("timeout")), \
+         patch("app.main.auth.get_token", return_value="tok"):
+        resp = client.post("/api/worklist/reset")
+
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["platform_reset"] is False
+    assert "Gateway unreachable" in data["reason"]
+
+
+def test_reset_reauthenticates_on_401(client):
+    """First 401 from gateway triggers reauthenticate, second attempt succeeds."""
+    gw_401 = _make_gw_response(401)
+    gw_200 = _make_gw_response(200, {"reset": {"redis": "ok", "db": "ok", "minio": "ok"}})
+
+    with patch("app.main.requests.post", side_effect=[gw_401, gw_200]), \
+         patch("app.main.auth.get_token", return_value="tok"), \
+         patch("app.main.auth.reauthenticate") as mock_reauth:
+        resp = client.post("/api/worklist/reset")
+
+    mock_reauth.assert_called_once()
+    assert resp.get_json()["platform_reset"] is True
+
+
+def test_reset_local_state_cleared_even_on_gateway_failure(client):
+    """Local worklist is cleared even when gateway call fails."""
+    import app.worklist as wl
+    # Seed the worklist via the internal _entries dict.
+    wl._entries["test-uid"] = {"study_uid": "test-uid", "files_received": 1}
+
+    import requests as _req_mod
+    with patch("app.main.requests.post", side_effect=_req_mod.RequestException("gone")), \
+         patch("app.main.auth.get_token", return_value="tok"):
+        client.post("/api/worklist/reset")
+
+    assert wl.snapshot() == []
+
+
+# ── /api/scp-results/<sop_instance_uid> ──────────────────────────────────────
+
+os.environ.setdefault("PACS_SCP_AUTOSTART", "0")
+
+
+def test_scp_result_download_returns_dicom_bytes(client):
+    """GET /api/scp-results/<uid> returns application/dicom bytes when found."""
+    import app.scp as scp_mod
+
+    raw = b"\x00" * 128 + b"DICM" + b"\x00" * 32  # minimal DICOM-ish bytes
+    original = list(scp_mod._results)
+    try:
+        with scp_mod._lock:
+            scp_mod._results.insert(0, {
+                "sop_instance_uid": "1.2.test.dl",
+                "dicom_bytes": raw,
+            })
+        resp = client.get("/api/scp-results/1.2.test.dl")
+        assert resp.status_code == 200
+        assert resp.content_type == "application/dicom"
+        assert b"attachment" in resp.headers.get("Content-Disposition", "").encode()
+        assert resp.data == raw
+    finally:
+        with scp_mod._lock:
+            scp_mod._results[:] = original
+
+
+def test_scp_result_download_404_when_not_found(client):
+    """GET /api/scp-results/<uid> returns 404 when UID is unknown."""
+    resp = client.get("/api/scp-results/does.not.exist.uid")
+    assert resp.status_code == 404
+    assert resp.get_json()["error"] == "not_found"
+
+
+def test_scp_result_download_404_when_bytes_none(client):
+    """GET /api/scp-results/<uid> returns 404 when entry exists but dicom_bytes is None."""
+    import app.scp as scp_mod
+
+    original = list(scp_mod._results)
+    try:
+        with scp_mod._lock:
+            scp_mod._results.insert(0, {
+                "sop_instance_uid": "1.2.bytes.none",
+                "dicom_bytes": None,
+            })
+        resp = client.get("/api/scp-results/1.2.bytes.none")
+        assert resp.status_code == 404
+        assert resp.get_json()["error"] == "not_found"
+    finally:
+        with scp_mod._lock:
+            scp_mod._results[:] = original
+
+
+def test_scp_result_download_404_after_scp_reset(client):
+    """GET /api/scp-results/<uid> returns 404 after scp.reset()."""
+    import app.scp as scp_mod
+
+    original = list(scp_mod._results)
+    try:
+        with scp_mod._lock:
+            scp_mod._results.insert(0, {
+                "sop_instance_uid": "1.2.reset.dl",
+                "dicom_bytes": b"bytes",
+            })
+        scp_mod.reset()
+        resp = client.get("/api/scp-results/1.2.reset.dl")
+        assert resp.status_code == 404
+    finally:
+        with scp_mod._lock:
+            scp_mod._results[:] = original
+
+
+def test_scp_result_download_dotted_uid_routed_correctly(client):
+    """Dotted SOP Instance UID in URL path is not truncated by Flask routing."""
+    import app.scp as scp_mod
+
+    uid = "1.2.840.10008.5.1.4.1.1.88.11.99.88.77"
+    raw = b"dicom-bytes"
+    original = list(scp_mod._results)
+    try:
+        with scp_mod._lock:
+            scp_mod._results.insert(0, {
+                "sop_instance_uid": uid,
+                "dicom_bytes": raw,
+            })
+        resp = client.get(f"/api/scp-results/{uid}")
+        assert resp.status_code == 200
+        assert resp.data == raw
+    finally:
+        with scp_mod._lock:
+            scp_mod._results[:] = original

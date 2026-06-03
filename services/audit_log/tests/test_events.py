@@ -245,3 +245,99 @@ async def test_pagination_limit_offset(client, mock_conn):
     data = response.json()
     assert data["limit"] == 10
     assert data["offset"] == 20
+
+
+# ── /internal/events/incidents tests ─────────────────────────────────────────────────
+
+
+async def test_incidents_returns_empty_list(client, mock_conn):
+    """GET /internal/events/incidents with no events → 200 with empty list."""
+    mock_conn.fetch.return_value = []
+
+    response = await client.get("/internal/events/incidents", params={"org_id": ORG_ID})
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["events"] == []
+    assert "event_types" in data
+    assert "limit" in data
+
+
+async def test_incidents_returns_incident_events(client, mock_conn):
+    """GET /internal/events/incidents returns validation_failed events."""
+    alias_id = uuid4()
+    mock_conn.fetch.return_value = [
+        _make_row(
+            event_id=5,
+            event_type="validation_failed",
+            alias_id=alias_id,
+            outcome="failure",
+        )
+    ]
+
+    response = await client.get("/internal/events/incidents", params={"org_id": ORG_ID})
+
+    assert response.status_code == 200
+    data = response.json()
+    assert len(data["events"]) == 1
+    assert data["events"][0]["event_type"] == "validation_failed"
+    assert data["events"][0]["outcome"] == "failure"
+
+
+async def test_incidents_filters_by_event_type(client, mock_conn):
+    """event_types param restricts which incident types are returned."""
+    mock_conn.fetch.return_value = []
+
+    response = await client.get(
+        "/internal/events/incidents",
+        params={"org_id": ORG_ID, "event_types": "validation_failed"},
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["event_types"] == ["validation_failed"]
+
+
+async def test_incidents_rejects_unknown_event_type(client, mock_conn):
+    """Unknown event type in filter → 422."""
+    response = await client.get(
+        "/internal/events/incidents",
+        params={"org_id": ORG_ID, "event_types": "not_a_real_type"},
+    )
+
+    assert response.status_code == 422
+
+
+async def test_incidents_default_types_are_all_incident_types(client, mock_conn):
+    """Without event_types param, all incident types are included."""
+    mock_conn.fetch.return_value = []
+
+    response = await client.get("/internal/events/incidents", params={"org_id": ORG_ID})
+
+    assert response.status_code == 200
+    data = response.json()
+    resolved = set(data["event_types"])
+    assert "auth_failed" in resolved
+    assert "forwarding_failed" in resolved
+    assert "validation_failed" in resolved
+
+
+async def test_incidents_pagination(client, mock_conn):
+    """limit and offset are reflected in the incidents response."""
+    mock_conn.fetch.return_value = []
+
+    response = await client.get(
+        "/internal/events/incidents",
+        params={"org_id": ORG_ID, "limit": 5, "offset": 10},
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["limit"] == 5
+    assert data["offset"] == 10
+
+
+async def test_incidents_requires_org_id(client, mock_conn):
+    """GET /internal/events/incidents without org_id → 422."""
+    response = await client.get("/internal/events/incidents")
+    assert response.status_code == 422

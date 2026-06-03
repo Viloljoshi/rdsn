@@ -11,14 +11,28 @@ Usage in route handlers (via dependency injection):
         row = await conn.fetchrow(...)
 """
 
+import json
+
 import asyncpg
 
 _pool: asyncpg.Pool | None = None
 
 
+async def _init_connection(conn: asyncpg.Connection) -> None:
+    """Register JSON/JSONB codecs so columns are decoded as Python objects."""
+    await conn.set_type_codec(
+        "jsonb", encoder=json.dumps, decoder=json.loads,
+        schema="pg_catalog", format="text",
+    )
+    await conn.set_type_codec(
+        "json", encoder=json.dumps, decoder=json.loads,
+        schema="pg_catalog", format="text",
+    )
+
+
 async def create_pool(dsn: str) -> asyncpg.Pool:
     global _pool
-    _pool = await asyncpg.create_pool(dsn)
+    _pool = await asyncpg.create_pool(dsn, init=_init_connection)
     return _pool
 
 

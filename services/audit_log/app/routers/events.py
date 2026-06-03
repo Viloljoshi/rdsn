@@ -3,6 +3,7 @@
 Endpoints:
     POST /internal/events          — append an audit event
     GET  /internal/events          — paginated read by org_id
+    GET  /internal/incidents       — filtered view for incident investigation
 
 No authentication — isolated by the `backend` Docker network (internal: true).
 """
@@ -10,6 +11,7 @@ No authentication — isolated by the `backend` Docker network (internal: true).
 import asyncio
 import json
 import logging
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -117,3 +119,115 @@ async def list_events(
         for row in rows
     ]
     return {"events": events, "limit": limit, "offset": offset}
+
+
+# ── Incident investigation view ───────────────────────────────────────────────
+
+_INCIDENT_EVENT_TYPES = frozenset({
+    "auth_failed",
+    "forwarding_failed",
+    "validation_failed",
+    "assurance_blocked",
+    "ai_result_received",
+    "result_unmatched",
+    "ai_result_reidentified",
+    "ai_result_delivered",
+    "ai_result_failed",
+})
+
+
+@router.get("/incidents")
+async def list_incidents(
+    org_id: str = Query(..., description="Organisation ID to filter events"),
+    event_types: list[str] = Query(
+        default=None,
+        description="Incident event types to include (default: all incident types). "
+        "Valid values: auth_failed, forwarding_failed, validation_failed, assurance_blocked, "
+        "ai_result_received, result_unmatched, ai_result_reidentified, ai_result_delivered, ai_result_failed",
+    ),
+    from_ts: datetime | None = Query(
+        default=None,
+        description="Inclusive lower bound for created_at (ISO 8601)",
+    ),
+    to_ts: datetime | None = Query(
+        default=None,
+        description="Exclusive upper bound for created_at (ISO 8601)",
+    ),
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    pool: asyncpg.Pool = Depends(_get_pool),
+) -> dict:
+    """Return paginated incident events for an org for manual investigation.
+
+    Default event types: auth_failed, forwarding_failed, validation_failed,
+    assurance_blocked, ai_result_received, result_unmatched, ai_result_reidentified,
+    ai_result_delivered, ai_result_failed.
+    Supports optional time-range filtering for DPDP/HIPAA incident response.
+    """
+    # Validate and filter requested event types
+    if event_types:
+        invalid = [t for t in event_types if t not in _INCIDENT_EVENT_TYPES]
+        if invalid:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Unknown incident event type(s): {invalid}. "
+                       f"Valid types: {sorted(_INCIDENT_EVENT_TYPES)}",
+            )
+        resolved_types = [t for t in event_types if t in _INCIDENT_EVENT_TYPES]
+    else:
+        resolved_types = list(_INCIDENT_EVENT_TYPES)
+
+    # Build query with optional time-range filters
+    conditions = ["org_id = $1", "event_type = ANY($2)"]
+    params: list = [org_id, resolved_types]
+    param_idx = 3
+
+    if from_ts is not None:
+        conditions.append(f"created_at >= ${param_idx}")
+        params.append(from_ts)
+        param_idx += 1
+
+    if to_ts is not None:
+        conditions.append(f"created_at < ${param_idx}")
+        params.append(to_ts)
+        param_idx += 1
+
+    params.extend([limit, offset])
+    where_clause = " AND ".join(conditions)
+
+    sql = f"""
+        SELECT id, event_type, org_id, alias_id, actor, outcome, created_at, metadata
+        FROM audit_events
+        WHERE {where_clause}
+        ORDER BY created_at DESC, id DESC
+        LIMIT ${param_idx} OFFSET ${param_idx + 1}
+    """
+
+    try:
+        async with pool.acquire(timeout=5.0) as conn:
+            rows = await conn.fetch(sql, *params)
+    except asyncio.TimeoutError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Database unavailable — try again shortly.",
+        )
+
+    events = [
+        {
+            "id": row["id"],
+            "event_type": row["event_type"],
+            "org_id": row["org_id"],
+            "alias_id": str(row["alias_id"]) if row["alias_id"] else None,
+            "actor": row["actor"],
+            "outcome": row["outcome"],
+            "created_at": row["created_at"].isoformat(),
+            "metadata": json.loads(row["metadata"]) if row["metadata"] else None,
+        }
+        for row in rows
+    ]
+    return {
+        "events": events,
+        "event_types": resolved_types,
+        "limit": limit,
+        "offset": offset,
+    }

@@ -6,25 +6,15 @@ import { useRouter } from 'next/navigation';
 import { useAuth } from '@/contexts/auth-context';
 import { fetcher, apiFetch } from '@/lib/api-client';
 import { StatusBadge } from '@/components/StatusBadge';
-import { PipelineProgress } from '@/components/PipelineProgress';
+import { PipelineProgress, AI_ROUTING_STATUSES } from '@/components/PipelineProgress';
 import {
-  ArrowLeft,
-  Download,
-  Loader2,
-  Upload,
-  Clock,
-  Hash,
-  Calendar,
-  Shield,
-  FileCheck,
-  AlertTriangle,
-  CheckCircle2,
-  Copy,
-  Info,
-  Activity,
+  ArrowLeft, Download, Loader2, Upload, Clock, Hash, Calendar,
+  ShieldCheck, ShieldX, FlaskConical,
+  Shield, FileCheck, AlertTriangle, CheckCircle2, Copy, Info, Activity,
 } from 'lucide-react';
 import Link from 'next/link';
 import { authToken } from '@/lib/auth-token';
+import { ForwardingStatus } from '@/components/ForwardingStatus';
 
 interface StudyDetail {
   alias_id: string;
@@ -33,6 +23,20 @@ interface StudyDetail {
   sha256_restored: string | null;
   created_at: string | null;
   updated_at: string | null;
+  // AI routing fields (present when study matched a routing rule)
+  rule_name?: string | null;
+  destination_name?: string | null;
+}
+
+interface AuditEvent {
+  id: number;
+  event_type: string;
+  alias_id: string | null;
+  metadata: Record<string, unknown> | null;
+}
+
+interface AuditResponse {
+  events: AuditEvent[];
 }
 
 function formatDateTime(iso: string | null): string {
@@ -51,7 +55,7 @@ function copyToClipboard(text: string) {
 
 export default function StudyDetailPage({ params }: { params: Promise<{ aliasId: string }> }) {
   const { aliasId } = use(params);
-  const { logout } = useAuth();
+  const { logout, role } = useAuth();
   const router = useRouter();
 
   const { data: study, error, mutate } = useSWR<StudyDetail>(
@@ -65,10 +69,22 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
     },
   );
 
+  const assuranceQuery = `/audit-events?event_types=assurance_blocked&event_types=assurance_passed&event_types=assurance_verify_blocked&event_types=assurance_verify_passed&alias_id=${aliasId}&limit=10`;
+  const { data: assuranceData } = useSWR<AuditResponse>(
+    aliasId ? assuranceQuery : null,
+    fetcher,
+  );
+
   const [restoreStatus, setRestoreStatus] = useState<
     'idle' | 'uploading' | 'success' | 'error' | 'conflict'
   >('idle');
   const [restoreError, setRestoreError] = useState<string | null>(null);
+
+  const [downloadStatus, setDownloadStatus] = useState<'idle' | 'loading' | 'error'>('idle');
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+
+  const [unblockStatus, setUnblockStatus] = useState<'idle' | 'loading' | 'error'>('idle');
+  const [unblockError, setUnblockError] = useState<string | null>(null);
 
   async function handleRestoreUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -99,25 +115,80 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
     }
   }
 
-  async function handleDownload() {
-    const apiBase = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000';
-    const token = authToken.get();
-    const res = await fetch(`${apiBase}/studies/${aliasId}/anonymised`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-    if (!res.ok) return;
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${aliasId}_anonymised.zip`;
-    a.click();
-    URL.revokeObjectURL(url);
-    mutate();
+  async function handleUnblock() {
+    setUnblockStatus('loading');
+    setUnblockError(null);
+    try {
+      const res = await apiFetch(`/studies/${aliasId}/unblock`, { method: 'PATCH' });
+      if (res.ok) {
+        setUnblockStatus('idle');
+        mutate();
+      } else {
+        const body = await res.json().catch(() => ({}));
+        setUnblockStatus('error');
+        setUnblockError(
+          body?.error?.message ?? `Unblock failed (HTTP ${res.status}) — please try again.`
+        );
+      }
+    } catch {
+      setUnblockStatus('error');
+      setUnblockError('Unblock failed — please check your connection and try again.');
+    }
   }
 
-  const canDownload = study?.status === 'anonymised' || study?.status === 'delivered';
+  async function handleDownload() {
+    setDownloadStatus('loading');
+    setDownloadError(null);
+    try {
+      const apiBase = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000';
+      const token = authToken.get();
+      const res = await fetch(`${apiBase}/studies/${aliasId}/anonymised`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) {
+        setDownloadStatus('error');
+        setDownloadError(`Download failed (HTTP ${res.status}) — please try again.`);
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${aliasId}_anonymised.zip`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 100);
+      setDownloadStatus('idle');
+      mutate();
+    } catch {
+      setDownloadStatus('error');
+      setDownloadError('Download failed — please check your connection and try again.');
+    }
+  }
+
+  const AI_RESULT_STATUSES = new Set([
+    'ai_result_received', 'ai_result_available', 'ai_result_delivered', 'ai_result_failed',
+  ]);
+
+  // Anonymised file exists for all statuses that come after anonymisation completes.
+  const DOWNLOAD_ALLOWED_STATUSES = new Set([
+    'anonymised', 'delivered',
+    'restoring', 'restored',
+    'ai_result_received', 'ai_result_available', 'ai_result_delivered', 'ai_result_failed',
+  ]);
+  const canDownload = study ? DOWNLOAD_ALLOWED_STATUSES.has(study.status) : false;
   const canRestore = study?.status === 'anonymised' || study?.status === 'delivered';
+  const canUnblock = study?.status === 'blocked' && role === 'admin';
+
+  // Derive the most recent assurance event for this study
+  const assuranceEvents = assuranceData?.events ?? [];
+  const latestAssurance = assuranceEvents.length > 0 ? assuranceEvents[0] : null;
+  const isAssuranceBlocked = latestAssurance?.event_type === 'assurance_blocked' || latestAssurance?.event_type === 'assurance_verify_blocked';
+  const isAssurancePassed  = latestAssurance?.event_type === 'assurance_passed' || latestAssurance?.event_type === 'assurance_verify_passed';
+  const blockedTags = isAssuranceBlocked && latestAssurance?.metadata
+    ? (latestAssurance.metadata['blocked_tags'] as string[] | undefined)
+    : undefined;
 
   if (error && !study) {
     return (
@@ -286,11 +357,102 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
               </div>
               <div>
                 <h2 className="text-[14px] font-semibold text-white">Pipeline Status</h2>
-                <p className="text-[11px] text-slate-500">End-to-end DICOM processing workflow</p>
+                <p className="text-[11px] text-slate-500">
+                  {AI_ROUTING_STATUSES.has(study.status)
+                    ? 'End-to-end assurance workflow'
+                    : 'End-to-end DICOM processing workflow'}
+                </p>
               </div>
             </div>
             <PipelineProgress status={study.status} updatedAt={study.updated_at} />
           </div>
+
+          {/* ── AI Routing section (shown only for routed studies) ── */}
+          <ForwardingStatus
+            info={{
+              status: study.status,
+              rule_name: study.rule_name,
+              destination_name: study.destination_name,
+              updated_at: study.updated_at,
+            }}
+          />
+
+          {/* ── Assurance Gate status (shown when an assurance event exists) ── */}
+          {(isAssurancePassed || isAssuranceBlocked) && (
+            <div className="rounded-2xl bg-slate-900/50 border border-white/[0.06] p-6 backdrop-blur-sm">
+              <h2 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500 mb-4">Assurance Gate</h2>
+              {isAssurancePassed && (
+                <div className="inline-flex items-center gap-2 rounded-full bg-emerald-500/[0.12] border border-emerald-500/30 px-3.5 py-1.5 text-[13px] font-semibold text-emerald-300">
+                  <ShieldCheck className="w-4 h-4" />
+                  Assurance: Passed
+                </div>
+              )}
+              {isAssuranceBlocked && (
+                <div className="space-y-2">
+                  <div className="inline-flex items-center gap-2 rounded-full bg-rose-500/[0.12] border border-rose-500/30 px-3.5 py-1.5 text-[13px] font-semibold text-rose-300">
+                    <ShieldX className="w-4 h-4" />
+                    Assurance: Blocked
+                    {blockedTags && blockedTags.length > 0 && (
+                      <span className="font-normal text-rose-400">— {blockedTags.join(', ')}</span>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ── AI Results section (shown when study carries an AI result status) ── */}
+          {AI_RESULT_STATUSES.has(study.status) && (
+            <div className="rounded-2xl bg-slate-900/50 border border-white/[0.06] p-6 backdrop-blur-sm">
+              <div className="flex items-center gap-2 mb-4">
+                <FlaskConical className="h-3.5 w-3.5 text-slate-500" />
+                <h2 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">AI Results</h2>
+              </div>
+
+              {/* Result status badge */}
+              <div className="mb-4">
+                {study.status === 'ai_result_received' && (
+                  <div className="inline-flex items-center gap-2 rounded-full bg-amber-500/[0.12] border border-amber-500/30 px-3.5 py-1.5 text-[13px] font-semibold text-amber-300">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Received — pending re-identification
+                  </div>
+                )}
+                {study.status === 'ai_result_available' && (
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <div className="inline-flex items-center gap-2 rounded-full bg-blue-500/[0.12] border border-blue-500/30 px-3.5 py-1.5 text-[13px] font-semibold text-blue-300">
+                      <Download className="w-4 h-4" />
+                      Available — stored, pending PACS delivery
+                    </div>
+                    <button
+                      disabled
+                      title="Download coming soon"
+                      className="inline-flex items-center gap-2 rounded-xl bg-slate-800 disabled:text-slate-600 ring-1 ring-white/[0.06] font-semibold py-2 px-4 text-[13px] cursor-not-allowed"
+                    >
+                      <Download className="w-4 h-4" />
+                      Download Results
+                    </button>
+                  </div>
+                )}
+                {study.status === 'ai_result_delivered' && (
+                  <div className="inline-flex items-center gap-2 rounded-full bg-emerald-500/[0.12] border border-emerald-500/30 px-3.5 py-1.5 text-[13px] font-semibold text-emerald-300">
+                    <ShieldCheck className="w-4 h-4" />
+                    Delivered to PACS
+                  </div>
+                )}
+                {study.status === 'ai_result_failed' && (
+                  <div className="inline-flex items-center gap-2 rounded-full bg-rose-500/[0.12] border border-rose-500/30 px-3.5 py-1.5 text-[13px] font-semibold text-rose-300">
+                    <ShieldX className="w-4 h-4" />
+                    Delivery failed
+                  </div>
+                )}
+              </div>
+
+              {/* Informational note */}
+              <p className="text-[12px] text-slate-500 leading-relaxed">
+                Result files received from AI vendor. Re-identification and delivery handled by result engine.
+              </p>
+            </div>
+          )}
 
           {/* ── Actions ── */}
           <div className="enterprise-card p-6 space-y-5">
@@ -317,13 +479,22 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
                 </div>
                 <button
                   onClick={handleDownload}
-                  disabled={!canDownload}
+                  disabled={!canDownload || downloadStatus === 'loading'}
                   className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 disabled:from-slate-800 disabled:to-slate-800 disabled:text-slate-600 disabled:ring-1 disabled:ring-white/[0.06] text-white font-semibold py-2.5 px-5 text-[13px] transition-all duration-200 shadow-lg shadow-indigo-500/20 disabled:shadow-none"
                 >
-                  <Download className="w-4 h-4" />
-                  Download
+                  {downloadStatus === 'loading' ? (
+                    <><Loader2 className="w-4 h-4 animate-spin" /> Downloading...</>
+                  ) : (
+                    <><Download className="w-4 h-4" /> Download</>
+                  )}
                 </button>
               </div>
+              {downloadStatus === 'error' && downloadError && (
+                <div className="mt-3 rounded-lg bg-rose-500/[0.08] border border-rose-500/20 px-4 py-3 text-[13px] text-rose-300 flex items-center gap-2" role="alert">
+                  <AlertTriangle className="h-4 w-4 flex-shrink-0" />
+                  {downloadError}
+                </div>
+              )}
             </div>
 
             {/* Restore upload */}
@@ -372,6 +543,41 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
                   <span className="font-medium">Restore Initiated</span>
                   <span className="text-emerald-400/70 ml-1">&mdash; Pipeline status will update within seconds.</span>
                 </div>
+              </div>
+            )}
+
+            {/* Unblock — admin only, blocked studies only */}
+            {canUnblock && (
+              <div className="rounded-lg bg-white/[0.02] border border-rose-500/20 p-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-[13px] font-medium text-slate-200">
+                      {isAssuranceBlocked ? 'Anonymise & Retry' : 'Unblock Study'}
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      {isAssuranceBlocked
+                        ? 'PHI found in original files. Triggers anonymisation then re-forwards to AI vendor.'
+                        : 'Re-enters the anonymisation pipeline. Ensure the upstream issue is resolved first.'}
+                    </p>
+                  </div>
+                  <button
+                    onClick={handleUnblock}
+                    disabled={unblockStatus === 'loading'}
+                    className="inline-flex items-center gap-2 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:bg-slate-800 disabled:text-slate-600 disabled:ring-1 disabled:ring-white/[0.06] text-white font-semibold py-2.5 px-5 text-[13px] transition-all duration-200"
+                  >
+                    {unblockStatus === 'loading' ? (
+                      <><Loader2 className="w-4 h-4 animate-spin" /> {isAssuranceBlocked ? 'Anonymising...' : 'Unblocking...'}</>
+                    ) : (
+                      <><ShieldX className="w-4 h-4" /> {isAssuranceBlocked ? 'Anonymise & Retry' : 'Unblock'}</>
+                    )}
+                  </button>
+                </div>
+                {unblockStatus === 'error' && unblockError && (
+                  <div className="mt-3 rounded-lg bg-rose-500/[0.08] border border-rose-500/20 px-4 py-3 text-[13px] text-rose-300 flex items-center gap-2" role="alert">
+                    <AlertTriangle className="h-4 w-4 flex-shrink-0" />
+                    {unblockError}
+                  </div>
+                )}
               </div>
             )}
           </div>

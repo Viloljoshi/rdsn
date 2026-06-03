@@ -5,6 +5,8 @@ const BADGES = [
     tooltip: 'De-identification and PHI handling aligned with HIPAA Safe Harbor (45 CFR §164.514).' },
   { label: 'GDPR',      color: 'text-blue-400',    ring: 'ring-blue-500/20',    bg: 'bg-blue-500/[0.08]',
     tooltip: 'Personal data processing with lawful basis and pseudonymisation under GDPR Art. 25.' },
+  { label: 'APA 1988',  color: 'text-cyan-400',    ring: 'ring-cyan-500/20',    bg: 'bg-cyan-500/[0.08]',
+    tooltip: 'Compliant with the Australian Privacy Act 1988 and Australian Privacy Principles (APPs) for health records.' },
   { label: 'DPDP 2023', color: 'text-amber-400',   ring: 'ring-amber-500/20',   bg: 'bg-amber-500/[0.08]',
     tooltip: "Data protection obligations under India's Digital Personal Data Protection Act 2023." },
   { label: 'IT Act',    color: 'text-violet-400',   ring: 'ring-violet-500/20',  bg: 'bg-violet-500/[0.08]',

@@ -9,7 +9,7 @@ import json
 import threading
 import uuid
 from collections import defaultdict
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -19,6 +19,7 @@ from dicom_scp.handler import (
     STATUS_OUT_OF_RESOURCES,
     STATUS_SUCCESS,
     _enqueue_studies,
+    _is_ai_result_sop,
     make_aborted_handler,
     make_released_handler,
     make_store_handler,
@@ -662,3 +663,165 @@ def test_enqueue_studies_queues_when_receiving(settings, redis_mock, db_factory_
     assert payload["org_id"] == ORG_ID
     assert payload["study_uid"] == STUDY_UID
     # publish_study_status now uses HTTP POST (not Redis publish) — no redis.publish assertion
+
+
+# ── AI result SOP detection (_is_ai_result_sop) ───────────────────────────────
+
+SR_UID = "1.2.840.10008.5.1.4.1.1.88.67"          # Comprehensive SR
+GSPS_UID = "1.2.840.10008.5.1.4.1.1.11.1"          # Grayscale Softcopy PS
+SEG_UID = "1.2.840.10008.5.1.4.1.1.66.4"            # Segmentation Storage
+CT_UID = "1.2.840.10008.5.1.4.1.1.2"               # CT Image Storage (normal patient SOP)
+ALIAS_ID = str(uuid.uuid4())
+
+
+def test_is_ai_result_sop_sr_prefix():
+    """SR prefix UID is detected as an AI result SOP."""
+    assert _is_ai_result_sop(SR_UID) is True
+
+
+def test_is_ai_result_sop_gsps_exact():
+    """GSPS exact UID is detected as an AI result SOP."""
+    assert _is_ai_result_sop(GSPS_UID) is True
+
+
+def test_is_ai_result_sop_seg_exact():
+    """SEG exact UID is detected as an AI result SOP."""
+    assert _is_ai_result_sop(SEG_UID) is True
+
+
+def test_is_ai_result_sop_ct_false():
+    """CT SOP class UID is NOT an AI result SOP."""
+    assert _is_ai_result_sop(CT_UID) is False
+
+
+def test_is_ai_result_sop_empty_false():
+    """Empty SOP class UID is NOT an AI result SOP."""
+    assert _is_ai_result_sop("") is False
+
+
+# ── _handle_result_store via make_store_handler ───────────────────────────────
+
+
+def _make_result_db_factory(alias_id=ALIAS_ID, org_id=ORG_ID, study_id=42,
+                             known_vendor=False, study_found=True):
+    """Build a db_factory mock for result ingest path.
+
+    First call (study lookup): returns (study_id, alias_id, org_id, ae, host, port)
+                               or None if study_found=False.
+    Second call (vendor check): returns (1,) if known_vendor else None.
+    Third call (status update): succeeds silently (rowcount=1).
+    """
+    # Connection 1 — study lookup
+    conn1 = MagicMock()
+    conn1.__enter__ = MagicMock(return_value=conn1)
+    conn1.__exit__ = MagicMock(return_value=False)
+    cur1 = MagicMock()
+    cur1.__enter__ = MagicMock(return_value=cur1)
+    cur1.__exit__ = MagicMock(return_value=False)
+    if study_found:
+        cur1.fetchone.return_value = (study_id, alias_id, org_id, "PACS", "10.0.0.1", 11112)
+    else:
+        cur1.fetchone.return_value = None
+    conn1.cursor.return_value = cur1
+
+    # Connection 2 — vendor check
+    conn2 = MagicMock()
+    conn2.__enter__ = MagicMock(return_value=conn2)
+    conn2.__exit__ = MagicMock(return_value=False)
+    cur2 = MagicMock()
+    cur2.__enter__ = MagicMock(return_value=cur2)
+    cur2.__exit__ = MagicMock(return_value=False)
+    cur2.fetchone.return_value = (1,) if known_vendor else None
+    conn2.cursor.return_value = cur2
+
+    # Connection 3 — status update
+    conn3 = MagicMock()
+    conn3.__enter__ = MagicMock(return_value=conn3)
+    conn3.__exit__ = MagicMock(return_value=False)
+    cur3 = MagicMock()
+    cur3.__enter__ = MagicMock(return_value=cur3)
+    cur3.__exit__ = MagicMock(return_value=False)
+    cur3.rowcount = 1
+    conn3.cursor.return_value = cur3
+
+    factory = MagicMock(side_effect=[conn1, conn2, conn3])
+    return factory
+
+
+def _make_result_event(study_uid=STUDY_UID, sop_uid=SR_UID, sop_class_uid=SR_UID,
+                        encoded_bytes=SAMPLE_BYTES, ae_title=b"VENDOR_AI       "):
+    """Build a mock event with SOPClassUID set to an SR/result UID."""
+    event = MagicMock()
+    event.assoc = _make_assoc(ae_title=ae_title)
+    event.encoded_dataset.return_value = encoded_bytes
+    event.dataset.StudyInstanceUID = study_uid
+    event.dataset.SOPInstanceUID = sop_uid
+    event.dataset.SOPClassUID = sop_class_uid
+    return event
+
+
+def test_result_store_minio_key_pattern(settings, minio_mock, redis_mock):
+    """SR SOP class: MinIO put_object called with anonymised/{org}/{alias}/results/{sop}.dcm."""
+    db_factory = _make_result_db_factory()
+    handler = _make_handler(settings, minio_mock, redis_mock, db_factory)
+    event = _make_result_event()
+
+    result = handler(event)
+
+    assert result == STATUS_SUCCESS
+    minio_mock.put_object.assert_called_once()
+    bucket = minio_mock.put_object.call_args[0][0]
+    key = minio_mock.put_object.call_args[0][1]
+    assert bucket == "anonymised"
+    assert key == f"{ORG_ID}/{ALIAS_ID}/results/{SR_UID}.dcm"
+
+
+def test_result_store_redis_lpush_called(settings, minio_mock, redis_mock):
+    """SR SOP class: redis lpush called with RESULT_INGEST_JOBS queue name."""
+    from shared.queue_names import RESULT_INGEST_JOBS
+
+    db_factory = _make_result_db_factory()
+    handler = _make_handler(settings, minio_mock, redis_mock, db_factory)
+    event = _make_result_event()
+
+    result = handler(event)
+
+    assert result == STATUS_SUCCESS
+    redis_mock.lpush.assert_called_once()
+    queue_name, payload_str = redis_mock.lpush.call_args[0]
+    assert queue_name == RESULT_INGEST_JOBS
+    payload = json.loads(payload_str)
+    assert payload["alias_id"] == ALIAS_ID
+    assert payload["org_id"] == ORG_ID
+    assert payload["sop_class_uid"] == SR_UID
+    assert "minio_key" in payload
+
+
+def test_result_store_study_not_found_returns_success_no_minio(settings, minio_mock, redis_mock):
+    """When study not found by study_instance_uid: STATUS_SUCCESS, no MinIO call."""
+    db_factory = _make_result_db_factory(study_found=False)
+    handler = _make_handler(settings, minio_mock, redis_mock, db_factory)
+    event = _make_result_event()
+
+    result = handler(event)
+
+    assert result == STATUS_SUCCESS
+    minio_mock.put_object.assert_not_called()
+    redis_mock.lpush.assert_not_called()
+
+
+def test_normal_sop_uses_anon_jobs_path(settings, minio_mock, redis_mock, db_factory_mock):
+    """CT SOP class goes through normal path: MinIO originals/ write, no lpush."""
+    handler = _make_handler(settings, minio_mock, redis_mock, db_factory_mock)
+    # CT SOP class UID — normal patient image
+    event = _make_event()
+    event.dataset.SOPClassUID = CT_UID
+
+    result = handler(event)
+
+    assert result == STATUS_SUCCESS
+    # Normal path writes to "originals" bucket
+    bucket = minio_mock.put_object.call_args[0][0]
+    assert bucket == "originals"
+    # Normal path does NOT use lpush (result path uses lpush; normal uses rpush via EVT_RELEASED)
+    redis_mock.lpush.assert_not_called()

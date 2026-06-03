@@ -518,7 +518,7 @@ async def test_deliver_study_returns_401_without_token(app):
 
 async def test_restore_upload_returns_202_and_enqueues_job(app, mock_conn, mock_minio, mock_redis):
     """POST /studies/{alias_id}/restore returns 202, transitions to 'restoring', enqueues job."""
-    mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID, "status": "anonymised", "study_instance_uid": STUDY_UID}
+    mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID, "status": "anonymised", "study_instance_uid": STUDY_UID, "alias_study_uid": "1.2.999.alias"}
     mock_conn.execute.return_value = "UPDATE 1"
 
     token = _make_token()
@@ -563,7 +563,7 @@ async def test_restore_upload_from_delivered_status_succeeds(
     app, mock_conn, mock_minio, mock_redis
 ):
     """POST /studies/{alias_id}/restore from 'delivered' status (also valid) returns 202."""
-    mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID, "status": "delivered", "study_instance_uid": STUDY_UID}
+    mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID, "status": "delivered", "study_instance_uid": STUDY_UID, "alias_study_uid": "1.2.999.alias"}
     mock_conn.execute.return_value = "UPDATE 1"
 
     token = _make_token()
@@ -585,7 +585,7 @@ async def test_restore_upload_from_delivered_status_succeeds(
 
 async def test_restore_upload_returns_409_when_already_restoring(app, mock_conn):
     """POST /studies/{alias_id}/restore when status='restoring' returns 409."""
-    mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID, "status": "restoring", "study_instance_uid": STUDY_UID}
+    mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID, "status": "restoring", "study_instance_uid": STUDY_UID, "alias_study_uid": "1.2.999.alias"}
     token = _make_token()
 
     zip_buf = io.BytesIO()
@@ -606,7 +606,7 @@ async def test_restore_upload_returns_409_when_already_restoring(app, mock_conn)
 
 async def test_restore_upload_returns_409_for_received_status(app, mock_conn):
     """POST /studies/{alias_id}/restore for a 'received' study returns 409 Conflict."""
-    mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID, "status": "received", "study_instance_uid": STUDY_UID}
+    mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID, "status": "received", "study_instance_uid": STUDY_UID, "alias_study_uid": "1.2.999.alias"}
     token = _make_token()
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -622,7 +622,7 @@ async def test_restore_upload_returns_409_for_received_status(app, mock_conn):
 
 async def test_restore_upload_returns_409_for_anonymising_status(app, mock_conn):
     """POST /studies/{alias_id}/restore for an 'anonymising' study returns 409 Conflict."""
-    mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID, "status": "anonymising", "study_instance_uid": STUDY_UID}
+    mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID, "status": "anonymising", "study_instance_uid": STUDY_UID, "alias_study_uid": "1.2.999.alias"}
     token = _make_token()
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -634,6 +634,25 @@ async def test_restore_upload_returns_409_for_anonymising_status(app, mock_conn)
 
     assert resp.status_code == 409
     assert resp.json()["error"]["code"] == "invalid_status"
+
+
+async def test_restore_upload_returns_422_for_verify_mode_study(app, mock_conn):
+    """POST /studies/{alias_id}/restore returns 422 for verify-mode studies (alias_study_uid IS NULL)."""
+    mock_conn.fetchrow.return_value = {
+        "alias_id": ALIAS_ID, "status": "anonymised", "study_instance_uid": STUDY_UID,
+        "alias_study_uid": None,  # verify-mode: no PHI mapping exists
+    }
+    token = _make_token()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post(
+            f"/studies/{ALIAS_ID}/restore",
+            headers={"Authorization": f"Bearer {token}"},
+            files={"file": ("restore.zip", b"FAKECONTENT", "application/zip")},
+        )
+
+    assert resp.status_code == 422
+    assert resp.json()["error"]["code"] == "restore_not_supported"
 
 
 async def test_restore_upload_not_found_returns_404(app, mock_conn):
@@ -673,7 +692,9 @@ def _restored_row(alias_id: str = ALIAS_ID) -> dict:
 async def test_download_restored_returns_zip_headers(app, mock_conn, mock_minio):
     """GET /{alias_id}/restored returns 200 with correct Content-Type and headers."""
     mock_conn.fetchrow.return_value = _restored_row()
-    mock_minio.get_object.return_value = _make_minio_stream_response(b"FAKE_RESTORE_ZIP")
+    obj = _make_minio_object(f"processed/{ORG_ID}/{ALIAS_ID}/restored/0001.dcm")
+    mock_minio.list_objects.return_value = [obj]
+    mock_minio.get_object.return_value = _make_minio_stream_response(b"FAKE_RESTORE_DCM")
     token = _make_token()
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -689,10 +710,12 @@ async def test_download_restored_returns_zip_headers(app, mock_conn, mock_minio)
 
 
 async def test_download_restored_streams_zip_bytes(app, mock_conn, mock_minio):
-    """GET /{alias_id}/restored streams the raw bytes from MinIO restore.zip."""
-    zip_bytes = b"PK\x03\x04FAKE_ZIP_CONTENT"
+    """GET /{alias_id}/restored assembles a ZIP from individual restored files."""
+    dcm_content = b"DICOM_RESTORED_BYTES"
     mock_conn.fetchrow.return_value = _restored_row()
-    mock_minio.get_object.return_value = _make_minio_stream_response(zip_bytes)
+    obj = _make_minio_object(f"processed/{ORG_ID}/{ALIAS_ID}/restored/0001.dcm")
+    mock_minio.list_objects.return_value = [obj]
+    mock_minio.get_object.return_value = _make_minio_stream_response(dcm_content)
     token = _make_token()
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -702,10 +725,13 @@ async def test_download_restored_streams_zip_bytes(app, mock_conn, mock_minio):
         )
 
     assert resp.status_code == 200
-    assert resp.content == zip_bytes
-    # Verify correct bucket and key were used
+    # Response is a streaming ZIP containing the restored .dcm file
+    zf = zipfile.ZipFile(io.BytesIO(resp.content))
+    assert "0001.dcm" in zf.namelist()
+    assert zf.read("0001.dcm") == dcm_content
+    # Verify correct bucket and key were fetched
     mock_minio.get_object.assert_called_once_with(
-        "processed", f"processed/{ORG_ID}/{ALIAS_ID}/restore.zip"
+        "processed", f"processed/{ORG_ID}/{ALIAS_ID}/restored/0001.dcm"
     )
 
 
@@ -740,7 +766,7 @@ async def test_download_restored_wrong_status_returns_404(app, mock_conn):
         )
 
     assert resp.status_code == 404
-    assert resp.json()["error"]["code"] == "study_not_found"
+    assert resp.json()["error"]["code"] == "study_not_restored"
 
 
 async def test_download_restored_file_not_found_in_minio(app, mock_conn, mock_minio):
@@ -772,7 +798,9 @@ async def test_download_restored_returns_401_without_token(app):
 async def test_download_restored_triggers_audit_background_task(app, mock_conn, mock_minio):
     """Successful download fires a study.restored_downloaded audit event."""
     mock_conn.fetchrow.return_value = _restored_row()
-    mock_minio.get_object.return_value = _make_minio_stream_response(b"ZIP")
+    obj = _make_minio_object(f"processed/{ORG_ID}/{ALIAS_ID}/restored/0001.dcm")
+    mock_minio.list_objects.return_value = [obj]
+    mock_minio.get_object.return_value = _make_minio_stream_response(b"DICOM")
     token = _make_token()
 
     with patch("app.routers.studies.httpx.AsyncClient") as mock_http_cls:
@@ -799,8 +827,10 @@ async def test_download_restored_triggers_audit_background_task(app, mock_conn, 
 async def test_download_restored_redownload_succeeds(app, mock_conn, mock_minio):
     """Re-downloading a restored study succeeds — no status mutation means idempotent reads."""
     mock_conn.fetchrow.return_value = _restored_row()
-    zip_bytes = b"ZIP_CONTENT"
-    mock_minio.get_object.return_value = _make_minio_stream_response(zip_bytes)
+    dcm_content = b"DICOM_CONTENT"
+    obj = _make_minio_object(f"processed/{ORG_ID}/{ALIAS_ID}/restored/0001.dcm")
+    mock_minio.list_objects.return_value = [obj]
+    mock_minio.get_object.return_value = _make_minio_stream_response(dcm_content)
     token = _make_token()
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -809,7 +839,7 @@ async def test_download_restored_redownload_succeeds(app, mock_conn, mock_minio)
             headers={"Authorization": f"Bearer {token}"},
         )
 
-    mock_minio.get_object.return_value = _make_minio_stream_response(zip_bytes)
+    mock_minio.get_object.return_value = _make_minio_stream_response(dcm_content)
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         resp2 = await client.get(
@@ -820,3 +850,115 @@ async def test_download_restored_redownload_succeeds(app, mock_conn, mock_minio)
     assert resp1.status_code == 200
     assert resp2.status_code == 200
     assert resp1.content == resp2.content
+
+
+# ── PATCH /studies/{alias_id}/unblock ─────────────────────────────────────────
+
+
+def _blocked_row(
+    alias_id: str = ALIAS_ID,
+    study_uid: str = STUDY_UID,
+) -> dict:
+    return {
+        "alias_id": alias_id,
+        "status": "blocked",
+        "study_instance_uid": study_uid,
+    }
+
+
+async def test_unblock_returns_200_and_enqueues_anon_job(app, mock_conn, mock_redis):
+    """PATCH /studies/{id}/unblock → 200, study transitions to received, job queued."""
+    mock_conn.fetchrow.return_value = _blocked_row()
+    mock_conn.execute.return_value = "UPDATE 1"
+
+    token = _make_token(role="admin")
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        resp = await ac.patch(
+            f"/studies/{ALIAS_ID}/unblock",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["alias_id"] == ALIAS_ID
+    assert body["status"] == "received"
+
+    mock_redis.rpush.assert_called_once()
+    call_args = mock_redis.rpush.call_args
+    queue_name = call_args[0][0]
+    job_payload = json.loads(call_args[0][1])
+    assert queue_name == "anon_jobs"
+    assert job_payload["org_id"] == ORG_ID
+    assert job_payload["study_uid"] == STUDY_UID
+    # force_anonymise=True must be present so anon_engine skips the verify check
+    # and runs full anonymisation (needed for blocked verify-mode studies).
+    assert job_payload["force_anonymise"] is True
+
+
+async def test_unblock_404_for_unknown_alias(app, mock_conn):
+    """PATCH /studies/{id}/unblock → 404 when alias_id not found."""
+    mock_conn.fetchrow.return_value = None
+
+    token = _make_token(role="admin")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        resp = await ac.patch(
+            f"/studies/{ALIAS_ID}/unblock",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert resp.status_code == 404
+    assert resp.json()["error"]["code"] == "study_not_found"
+
+
+async def test_unblock_409_when_not_blocked(app, mock_conn):
+    """PATCH /studies/{id}/unblock → 409 when study is not in blocked status."""
+    mock_conn.fetchrow.return_value = {
+        "alias_id": ALIAS_ID,
+        "status": "anonymised",
+        "study_instance_uid": STUDY_UID,
+    }
+
+    token = _make_token(role="admin")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        resp = await ac.patch(
+            f"/studies/{ALIAS_ID}/unblock",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert resp.status_code == 409
+    assert resp.json()["error"]["code"] == "not_blocked"
+
+
+async def test_unblock_409_concurrent_race(app, mock_conn):
+    """PATCH /studies/{id}/unblock → 409 when UPDATE 0 (concurrent unblock race)."""
+    mock_conn.fetchrow.return_value = _blocked_row()
+    mock_conn.execute.return_value = "UPDATE 0"
+
+    token = _make_token(role="admin")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        resp = await ac.patch(
+            f"/studies/{ALIAS_ID}/unblock",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert resp.status_code == 409
+
+
+async def test_unblock_rollback_on_rpush_failure(app, mock_conn, mock_redis):
+    """PATCH unblock rolls back status to blocked when rpush raises."""
+    mock_conn.fetchrow.return_value = _blocked_row()
+    mock_conn.execute.return_value = "UPDATE 1"
+    mock_redis.rpush.side_effect = Exception("Redis connection refused")
+
+    token = _make_token(role="admin")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        resp = await ac.patch(
+            f"/studies/{ALIAS_ID}/unblock",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert resp.status_code == 500
+    assert resp.json()["error"]["code"] == "queue_error"
+    # Rollback UPDATE must have been called: first UPDATE sets received, second rolls back
+    assert mock_conn.execute.call_count == 2

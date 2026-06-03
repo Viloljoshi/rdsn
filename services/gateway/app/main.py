@@ -12,8 +12,10 @@ context manager so it fires per-worker after fork.
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from shared.logging import configure_logging
 from shared.metrics import make_instrumentator
@@ -21,10 +23,16 @@ from shared.middleware import RequestContextMiddleware
 
 from . import auto_send_config, db, minio_client, redis_client, webhook_config
 from .config import GatewaySettings
+from .routers.admin import router as admin_router
 from .routers.audit import router as audit_router
 from .routers.auth_proxy import router as auth_proxy_router
 from .routers.config import router as config_router
+from .routers.destinations import router as destinations_router
 from .routers.health import health_router
+from .routers.profiles import router as profiles_router
+from .routers.results import router as results_router
+from .routers.review import router as review_router
+from .routers.routing_rules import router as routing_rules_router
 from .routers.studies import router as studies_router
 
 settings = GatewaySettings()
@@ -69,6 +77,24 @@ def create_app() -> FastAPI:
         openapi_url="/openapi.json",
     )
 
+    # Normalise auth and validation error responses to the canonical error envelope.
+    @app.exception_handler(HTTPException)
+    async def _http_exception_handler(request: Request, exc: HTTPException) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"error": {"code": "http_error", "message": exc.detail}},
+            headers=getattr(exc, "headers", None) or {},
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation_exception_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+        first = exc.errors()[0] if exc.errors() else {}
+        msg = first.get("msg", "Validation error")
+        return JSONResponse(
+            status_code=422,
+            content={"error": {"code": "validation_error", "message": msg}},
+        )
+
     # instrument() registers metrics collectors; expose() adds the /metrics route.
     # Both called eagerly in create_app() for testability — ASGITransport in tests
     # does not trigger ASGI lifespan events, so lifespan-based expose() would 404.
@@ -83,7 +109,7 @@ def create_app() -> FastAPI:
         CORSMiddleware,
         allow_origins=origins,
         allow_credentials=True,
-        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type"],
     )
     app.add_middleware(RequestContextMiddleware)
@@ -96,6 +122,15 @@ def create_app() -> FastAPI:
     app.include_router(studies_router)
     app.include_router(audit_router)
     app.include_router(config_router)
+    app.include_router(destinations_router)
+    app.include_router(routing_rules_router)
+    app.include_router(profiles_router)
+    # Webhook endpoint — no JWT auth, uses its own HMAC/bearer per-destination auth
+    app.include_router(results_router)
+    # Review workflow — approve/reject PHI-flagged studies (admin only for mutations)
+    app.include_router(review_router)
+    # Demo tooling — 404s unless DEMO_MODE=true
+    app.include_router(admin_router)
 
     return app
 

@@ -23,7 +23,7 @@ from collections.abc import Callable
 from collections import defaultdict
 
 from shared.event_publisher import publish_study_status
-from shared.queue_names import ANON_JOBS
+from shared.queue_names import ANON_JOBS, RESULT_INGEST_JOBS
 from shared.study_status import StudyStatus
 
 logger = logging.getLogger(__name__)
@@ -37,6 +37,128 @@ _DICOM_UID_RE = re.compile(r"^[0-9.]{1,64}$")
 STATUS_SUCCESS = 0x0000
 STATUS_OUT_OF_RESOURCES = 0xA700  # MinIO failure or oversized file
 STATUS_CANNOT_UNDERSTAND = 0xC000  # Dataset decode failure
+
+# AI result SOP class UIDs (PS3.6 — preserved in result files per R10)
+_AI_RESULT_SOP_EXACT = frozenset({
+    "1.2.840.10008.5.1.4.1.1.11.1",  # Grayscale Softcopy Presentation State (GSPS)
+    "1.2.840.10008.5.1.4.1.1.66.4",  # Segmentation Storage (SEG)
+})
+_AI_RESULT_SR_PREFIX = "1.2.840.10008.5.1.4.1.1.88."  # All SR variants
+
+
+def _is_ai_result_sop(sop_class_uid: str) -> bool:
+    return sop_class_uid in _AI_RESULT_SOP_EXACT or sop_class_uid.startswith(_AI_RESULT_SR_PREFIX)
+
+
+def _handle_result_store(event, raw_bytes, study_uid, sop_class_uid, sop_uid,
+                          db_factory, minio_client, redis_client, settings, logger):
+    """Handle an inbound AI result SOP (SR/GSPS/SEG).
+
+    Always returns STATUS_SUCCESS — we must not fail the vendor's C-STORE
+    even if we cannot match or store the result.
+    """
+    sending_ae = getattr(event.assoc.requestor, 'ae_title', '').strip()
+
+    # 1. Lookup study by study_instance_uid OR alias_study_uid.
+    # AI vendors return SRs carrying the anonymised alias UID (alias_study_uid),
+    # not the original UID — so we must check both columns.
+    conn = db_factory()
+    try:
+        with conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT id, alias_id, org_id, source_ae_title, source_host, source_port
+                    FROM studies
+                    WHERE study_instance_uid = %s OR alias_study_uid = %s
+                    LIMIT 1
+                    """,
+                    (study_uid, study_uid),
+                )
+                row = cur.fetchone()
+    finally:
+        conn.close()
+
+    if row is None:
+        logger.warning(
+            "result_unmatched: no study found for study_uid=%s sop_class=%s sending_ae=%s",
+            study_uid, sop_class_uid, sending_ae,
+        )
+        # Accept C-STORE but don't store (R9)
+        return STATUS_SUCCESS
+
+    study_id, alias_id, org_id, source_ae_title, source_host, source_port = row
+    alias_id_str = str(alias_id)
+
+    # 2. Check if sending AE is a known vendor (soft check — proceed regardless)
+    conn2 = db_factory()
+    try:
+        with conn2:
+            with conn2.cursor() as cur:
+                cur.execute(
+                    "SELECT 1 FROM ai_destinations WHERE org_id = %s AND ae_title = %s LIMIT 1",
+                    (org_id, sending_ae),
+                )
+                known_vendor = cur.fetchone() is not None
+    finally:
+        conn2.close()
+
+    if not known_vendor and sending_ae:
+        logger.warning(
+            "unknown_vendor: AE title %r not in ai_destinations for org=%s",
+            sending_ae, org_id,
+        )
+
+    # 3. Store raw bytes to MinIO (preserve private tags — no anonymisation, R10)
+    minio_key = f"{org_id}/{alias_id_str}/results/{sop_uid}.dcm"
+    try:
+        minio_client.put_object(
+            "anonymised",
+            minio_key,
+            io.BytesIO(raw_bytes),
+            length=len(raw_bytes),
+            content_type="application/dicom",
+        )
+    except Exception as exc:
+        logger.error("Failed to store result SOP to MinIO: %s", exc, exc_info=exc)
+        return STATUS_SUCCESS  # Accept anyway — don't fail vendor's C-STORE
+
+    # 4. Update study status to ai_result_received
+    conn3 = db_factory()
+    try:
+        with conn3:
+            with conn3.cursor() as cur:
+                cur.execute(
+                    "UPDATE studies SET status = %s WHERE id = %s",
+                    ("ai_result_received", study_id),
+                )
+    except Exception as exc:
+        logger.error("Failed to update study status for result: %s", exc, exc_info=exc)
+    finally:
+        conn3.close()
+
+    # 5. Enqueue result ingest job
+    job = {
+        "study_id": study_id,
+        "alias_id": alias_id_str,
+        "org_id": str(org_id),
+        "sop_uid": sop_uid,
+        "sop_class_uid": sop_class_uid,
+        "minio_key": minio_key,
+        "source_ae_title": source_ae_title,
+        "source_host": source_host,
+        "source_port": source_port,
+    }
+    try:
+        redis_client.lpush(RESULT_INGEST_JOBS, json.dumps(job))
+    except Exception as exc:
+        logger.error("Failed to enqueue result ingest job: %s", exc, exc_info=exc)
+
+    logger.info(
+        "ai_result_received: alias_id=%s sop_class=%s minio_key=%s",
+        alias_id_str, sop_class_uid, minio_key,
+    )
+    return STATUS_SUCCESS
 
 
 def make_store_handler(
@@ -132,6 +254,19 @@ def make_store_handler(
                     raw_sop[:80],
                 )
 
+        # ── 4b. Extract SOPClassUID for result detection ─────────────────────
+        try:
+            sop_class_uid = str(event.dataset.SOPClassUID)
+        except AttributeError:
+            sop_class_uid = ""
+
+        # ── 4c. Branch into result ingest path for AI result SOPs ────────────
+        if _is_ai_result_sop(sop_class_uid):
+            return _handle_result_store(
+                event, raw_bytes, study_uid, sop_class_uid, sop_instance_uid,
+                db_factory, minio_client, redis_client, settings, logger,
+            )
+
         # ── 5. Write raw bytes to MinIO originals/ ───────────────────────────
         # Key format: originals/{org_id}/{study_uid}/{sop_instance_uid}.dcm
         s3_key = f"{settings.org_id}/{study_uid}/{sop_instance_uid}.dcm"
@@ -166,12 +301,28 @@ def make_store_handler(
             source_host = None
             source_port = None
 
+        # ── 6b. Extract DICOM routing tags for rule evaluation ───────────────
+        # Tags are stored on first file only (first-file-wins via DO NOTHING on conflict).
+        # Values are truncated to 200 chars to guard against pathological inputs.
+        def _get_tag(keyword: str) -> str | None:
+            try:
+                val = str(getattr(event.dataset, keyword, None) or "").strip()
+                return val[:200] if val else None
+            except Exception:
+                return None
+
+        dicom_modality = _get_tag("Modality")
+        dicom_body_part = _get_tag("BodyPartExamined")
+        dicom_study_desc = _get_tag("StudyDescription")
+        dicom_referring_physician = _get_tag("ReferringPhysicianName")
+        dicom_institution = _get_tag("InstitutionName")
+
         # ── 7. Atomic upsert — increment files_received ──────────────────────
         # INSERT on first file; ON CONFLICT increments counter and timestamp.
         # Never a read-modify-write — the increment expression is evaluated by
         # PostgreSQL under row-level lock, so concurrent handlers are safe.
-        # Source PACS columns are set on INSERT only — not overwritten on conflict,
-        # so the first file's connection info is authoritative.
+        # Source PACS and routing tag columns are set on INSERT only — not
+        # overwritten on conflict, so the first file's values are authoritative.
         try:
             with contextlib.closing(db_factory()) as conn:
                 with conn:
@@ -181,8 +332,11 @@ def make_store_handler(
                             INSERT INTO studies
                                 (org_id, study_instance_uid, status,
                                  files_received, last_file_received_at,
-                                 source_ae_title, source_host, source_port)
-                            VALUES (%s, %s, %s, 1, now(), %s, %s, %s)
+                                 source_ae_title, source_host, source_port,
+                                 modality, body_part_examined, study_description,
+                                 referring_physician, institution_name)
+                            VALUES (%s, %s, %s, 1, now(), %s, %s, %s,
+                                    %s, %s, %s, %s, %s)
                             ON CONFLICT (org_id, study_instance_uid)
                             DO UPDATE SET
                                 files_received = studies.files_received + 1,
@@ -192,6 +346,8 @@ def make_store_handler(
                             (
                                 settings.org_id, study_uid, StudyStatus.receiving,
                                 source_ae_title, source_host, source_port,
+                                dicom_modality, dicom_body_part, dicom_study_desc,
+                                dicom_referring_physician, dicom_institution,
                             ),
                         )
                         upsert_row = cur.fetchone()

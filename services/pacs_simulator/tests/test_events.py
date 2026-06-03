@@ -10,7 +10,6 @@ behaviour of POST /api/webhook.
 import json
 import os
 import queue
-import threading
 
 import pytest
 
