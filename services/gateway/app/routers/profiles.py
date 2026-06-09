@@ -13,10 +13,12 @@ Admins can clone a preset to create an editable org-scoped copy.
 
 import json
 import logging
+import re
 
 import asyncpg
+import yaml
 from fastapi import APIRouter, Depends
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from .. import db
@@ -35,6 +37,29 @@ _VALID_ACTIONS = frozenset({"keep", "remove", "replace", "offset"})
 
 def _err(code: str, message: str) -> dict:
     return {"error": {"code": code, "message": message}}
+
+
+def _safe_filename(name: str) -> str:
+    """Slugify a profile name for use in a Content-Disposition filename.
+
+    Falls back to 'profile' if the name has no filename-safe characters.
+    """
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-").lower()
+    return slug or "profile"
+
+
+def _profile_to_export(row: dict) -> dict:
+    """Build the portable, downloadable profile definition from a DB row.
+
+    Excludes DB-internal columns (id, org_id, timestamps, is_preset) — the
+    export is the rule definition itself, not the stored record.
+    """
+    return {
+        "name": row["name"],
+        "description": row["description"],
+        "base_profile": row["base_profile"],
+        "tag_actions": row["tag_actions"] or {},
+    }
 
 
 def _row_to_profile(row: dict) -> dict:
@@ -113,6 +138,47 @@ async def list_profiles(
         )
 
     return {"profiles": [_row_to_profile(dict(r)) for r in rows]}
+
+
+@router.get("/{profile_id}/export")
+async def export_profile(
+    profile_id: int,
+    user: dict = Depends(get_current_user),
+    pool: asyncpg.Pool = Depends(db.get_pool),
+) -> Response:
+    """Download a profile as a YAML anonymisation configuration file.
+
+    Both presets and org-scoped profiles are exportable. The returned document
+    is the portable profile definition (name, description, base_profile,
+    tag_actions) — DB-internal fields are omitted.
+    """
+    org_id = user["org_id"]
+
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            SELECT name, description, base_profile, tag_actions
+            FROM anon_profiles
+            WHERE id = $1 AND (org_id = $2 OR org_id IS NULL)
+            """,
+            profile_id, org_id,
+        )
+
+    if row is None:
+        return JSONResponse(status_code=404, content=_err("not_found", "Profile not found"))
+
+    body = yaml.safe_dump(
+        _profile_to_export(dict(row)),
+        sort_keys=False,
+        default_flow_style=False,
+        allow_unicode=True,
+    )
+    filename = f"{_safe_filename(row['name'])}.yaml"
+    return Response(
+        content=body,
+        media_type="application/yaml",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.get("/{profile_id}")

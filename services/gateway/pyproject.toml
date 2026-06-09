@@ -13,6 +13,7 @@ dependencies = [
     "minio>=7.2",
     "python-multipart>=0.0.9",
     "stream-zip>=0.0.71",
+    "PyYAML>=6.0",
 ]
 
 [tool.uv.sources]
