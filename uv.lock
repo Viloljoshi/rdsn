@@ -482,7 +482,7 @@ requires-dist = [
 [[package]]
 name = "edge-agent"
 version = "0.1.0"
-source = { virtual = "services/edge_agent" }
+source = { editable = "services/edge_agent" }
 dependencies = [
     { name = "cryptography" },
     { name = "prometheus-client" },
