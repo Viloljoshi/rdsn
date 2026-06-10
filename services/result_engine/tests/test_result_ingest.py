@@ -237,6 +237,50 @@ class TestProcessResultIngestHappyPath:
         # Job NOT re-enqueued
         rdb.lpush.assert_not_called()
 
+    def test_dicomweb_override_delivered_via_stow(self):
+        """A dicomweb result-return override delivers via STOW-RS, not C-STORE."""
+        dicom_bytes = _make_dicom_bytes()
+
+        minio = MagicMock()
+        minio.get_object.return_value = _make_minio_response(dicom_bytes)
+
+        override = {"protocol": "dicomweb", "endpoint_url": "https://pacs.example.com/dicomweb"}
+        rule_cursor = _make_cursor(fetchone_value=(True, override))
+        rule_conn = _make_conn(rule_cursor)
+        status_cursor = _make_cursor()
+        status_conn = _make_conn(status_cursor)
+
+        call_count = [0]
+
+        def db_factory():
+            call_count[0] += 1
+            return rule_conn if call_count[0] == 1 else status_conn
+
+        ledger = MagicMock()
+        ledger.lookup.return_value = {"PatientName": "Smith^John", "PatientID": "MRN-1"}
+        audit = MagicMock()
+        rdb = MagicMock()
+
+        with patch("result_engine.result_ingest.send_dicomweb") as mock_stow, \
+             patch("result_engine.result_ingest._cstore_result") as mock_cstore:
+            process_result_ingest_job(
+                _make_job(),
+                db_factory=db_factory,
+                minio_client=minio,
+                redis_client=rdb,
+                settings=_make_settings(),
+                ledger_client=ledger,
+                audit_client=audit,
+            )
+
+        mock_cstore.assert_not_called()
+        mock_stow.assert_called_once()
+        args, _ = mock_stow.call_args
+        assert args[1] == "https://pacs.example.com/dicomweb"
+        assert args[2] is None
+        assert "ai_result_delivered" in str(status_cursor.execute.call_args)
+        rdb.lpush.assert_not_called()
+
 
 class TestProcessResultIngestDeliveryDisabled:
     """result_return_enabled=False → MinIO only, no C-STORE → ai_result_available."""
@@ -391,35 +435,52 @@ class TestGetDeliveryTarget:
         conn, _ = self._make_rule_conn(None)
         job = _make_job()
 
-        enabled, ae, host, port = _get_delivery_target(job, lambda: conn)
+        enabled, protocol, ae, host, port, url = _get_delivery_target(job, lambda: conn)
 
         assert enabled is True
+        assert protocol == "cstore"
         assert ae == "HOSPITALAE"
         assert host == "10.0.0.1"
         assert port == 11112
+        assert url is None
 
     def test_rule_disabled_returns_false(self):
         conn, _ = self._make_rule_conn((False, None))
         job = _make_job()
 
-        enabled, ae, host, port = _get_delivery_target(job, lambda: conn)
+        enabled, protocol, ae, host, port, url = _get_delivery_target(job, lambda: conn)
 
         assert enabled is False
         assert ae is None
         assert host is None
         assert port is None
+        assert url is None
 
     def test_rule_with_override_ae(self):
         override = {"ae_title": "OVERRIDEAE", "host": "192.168.1.1", "port": 11113}
         conn, _ = self._make_rule_conn((True, override))
         job = _make_job()
 
-        enabled, ae, host, port = _get_delivery_target(job, lambda: conn)
+        enabled, protocol, ae, host, port, url = _get_delivery_target(job, lambda: conn)
 
         assert enabled is True
+        assert protocol == "cstore"
         assert ae == "OVERRIDEAE"
         assert host == "192.168.1.1"
         assert port == 11113
+        assert url is None
+
+    def test_rule_with_dicomweb_override(self):
+        override = {"protocol": "dicomweb", "endpoint_url": "https://pacs.example.com/dicomweb"}
+        conn, _ = self._make_rule_conn((True, override))
+        job = _make_job()
+
+        enabled, protocol, ae, host, port, url = _get_delivery_target(job, lambda: conn)
+
+        assert enabled is True
+        assert protocol == "dicomweb"
+        assert url == "https://pacs.example.com/dicomweb"
+        assert ae is None and host is None and port is None
 
     def test_db_failure_falls_back_to_source_ae(self):
         """If DB query raises, defaults to source AE from job (enabled=True)."""
@@ -432,7 +493,8 @@ class TestGetDeliveryTarget:
             return conn
 
         job = _make_job()
-        enabled, ae, host, port = _get_delivery_target(job, bad_db_factory)
+        enabled, protocol, ae, host, port, url = _get_delivery_target(job, bad_db_factory)
 
         assert enabled is True
+        assert protocol == "cstore"
         assert ae == "HOSPITALAE"

@@ -21,12 +21,15 @@ interface WebhookUrlResponse {
 }
 
 type AutoSendMode = 'off' | 'same_pacs' | 'custom_pacs';
+type AutoSendProtocol = 'cstore' | 'dicomweb';
 
 interface AutoSendConfigResponse {
   mode: AutoSendMode;
+  protocol: AutoSendProtocol;
   destination_ae: string;
   destination_host: string;
   destination_port: string;
+  destination_url: string;
 }
 
 export default function SettingsPage() {
@@ -98,9 +101,11 @@ export default function SettingsPage() {
 
   const defaultAutoSend: AutoSendConfigResponse = {
     mode: 'off',
+    protocol: 'cstore',
     destination_ae: '',
     destination_host: '',
     destination_port: '',
+    destination_url: '',
   };
 
   const loadedAutoSend = autoSendData ?? defaultAutoSend;
@@ -116,9 +121,11 @@ export default function SettingsPage() {
     if (!autoSendEdit) return false;
     return (
       autoSendEdit.mode !== loadedAutoSend.mode ||
+      autoSendEdit.protocol !== loadedAutoSend.protocol ||
       autoSendEdit.destination_ae !== loadedAutoSend.destination_ae ||
       autoSendEdit.destination_host !== loadedAutoSend.destination_host ||
-      autoSendEdit.destination_port !== loadedAutoSend.destination_port
+      autoSendEdit.destination_port !== loadedAutoSend.destination_port ||
+      autoSendEdit.destination_url !== loadedAutoSend.destination_url
     );
   }
 
@@ -253,13 +260,13 @@ export default function SettingsPage() {
           </div>
           <div>
             <h2 className="text-[14px] font-semibold text-white">Auto-Send After Anonymisation</h2>
-            <p className="text-[11px] text-slate-500">Automatic DICOM C-STORE delivery configuration</p>
+            <p className="text-[11px] text-slate-500">Automatic delivery configuration (C-STORE or STOW-RS)</p>
           </div>
         </div>
 
         <p className="text-[13px] text-slate-400 mb-5 leading-relaxed">
-          When enabled, anonymised studies are automatically delivered via DICOM C-STORE
-          after the anonymisation step completes. Choose the delivery target below.
+          When enabled, anonymised studies are automatically delivered after the
+          anonymisation step completes. Choose the delivery target and protocol below.
         </p>
 
         {/* Toasts */}
@@ -327,50 +334,98 @@ export default function SettingsPage() {
           <div className="mb-5 ml-4 pl-5 border-l-2 border-indigo-500/20">
             <p className="section-label mb-3">Custom PACS Destination</p>
             <div className="flex flex-col gap-4">
+              {/* Protocol selector */}
               <div>
                 <label className="block text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500 mb-1.5">
-                  AE Title
+                  Protocol
                 </label>
-                <input
-                  type="text"
-                  className="w-full rounded-lg bg-white/[0.04] border border-white/[0.08] px-4 py-2.5 text-[13px] font-mono text-slate-200 placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500/30 disabled:opacity-40 transition-all"
-                  placeholder="DEST_AE"
-                  value={autoSendCurrent.destination_ae}
-                  onChange={(e) => updateAutoSendField('destination_ae', e.target.value)}
+                <select
+                  data-testid="auto-send-protocol"
+                  className="w-full rounded-lg bg-white/[0.04] border border-white/[0.08] px-4 py-2.5 text-[13px] text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500/30 disabled:opacity-40 transition-all"
+                  value={autoSendCurrent.protocol}
+                  onChange={(e) => updateAutoSendField('protocol', e.target.value as AutoSendProtocol)}
                   disabled={autoSendLoading || autoSendSaving}
-                />
-                <p className="field-hint">The Application Entity title of the destination PACS node.</p>
+                >
+                  <option value="cstore">DICOM C-STORE</option>
+                  <option value="dicomweb">DICOMweb (STOW-RS)</option>
+                </select>
+                <p className="field-hint">How anonymised studies are pushed to the destination.</p>
               </div>
-              <div className="grid grid-cols-2 gap-4">
+
+              {/* C-STORE fields */}
+              {autoSendCurrent.protocol === 'cstore' && (
+                <>
+                  <div>
+                    <label className="block text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500 mb-1.5">
+                      AE Title
+                    </label>
+                    <input
+                      type="text"
+                      data-testid="auto-send-ae"
+                      className="w-full rounded-lg bg-white/[0.04] border border-white/[0.08] px-4 py-2.5 text-[13px] font-mono text-slate-200 placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500/30 disabled:opacity-40 transition-all"
+                      placeholder="DEST_AE"
+                      value={autoSendCurrent.destination_ae}
+                      onChange={(e) => updateAutoSendField('destination_ae', e.target.value)}
+                      disabled={autoSendLoading || autoSendSaving}
+                    />
+                    <p className="field-hint">The Application Entity title of the destination PACS node.</p>
+                  </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500 mb-1.5">
+                        Host Address
+                      </label>
+                      <input
+                        type="text"
+                        data-testid="auto-send-host"
+                        className="w-full rounded-lg bg-white/[0.04] border border-white/[0.08] px-4 py-2.5 text-[13px] font-mono text-slate-200 placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500/30 disabled:opacity-40 transition-all"
+                        placeholder="192.168.1.100"
+                        value={autoSendCurrent.destination_host}
+                        onChange={(e) => updateAutoSendField('destination_host', e.target.value)}
+                        disabled={autoSendLoading || autoSendSaving}
+                      />
+                      <p className="field-hint">IP address or hostname of the PACS server.</p>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500 mb-1.5">
+                        Port Number
+                      </label>
+                      <input
+                        type="number"
+                        data-testid="auto-send-port"
+                        className="w-full rounded-lg bg-white/[0.04] border border-white/[0.08] px-4 py-2.5 text-[13px] font-mono text-slate-200 placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500/30 disabled:opacity-40 transition-all"
+                        placeholder="11112"
+                        value={autoSendCurrent.destination_port}
+                        onChange={(e) => updateAutoSendField('destination_port', e.target.value)}
+                        disabled={autoSendLoading || autoSendSaving}
+                      />
+                      <p className="field-hint">DICOM port (default: 11112).</p>
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {/* DICOMweb STOW-RS field */}
+              {autoSendCurrent.protocol === 'dicomweb' && (
                 <div>
                   <label className="block text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500 mb-1.5">
-                    Host Address
+                    STOW-RS Base URL
                   </label>
                   <input
-                    type="text"
+                    type="url"
+                    data-testid="auto-send-url"
                     className="w-full rounded-lg bg-white/[0.04] border border-white/[0.08] px-4 py-2.5 text-[13px] font-mono text-slate-200 placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500/30 disabled:opacity-40 transition-all"
-                    placeholder="192.168.1.100"
-                    value={autoSendCurrent.destination_host}
-                    onChange={(e) => updateAutoSendField('destination_host', e.target.value)}
+                    placeholder="https://pacs.example.com/dicomweb"
+                    value={autoSendCurrent.destination_url}
+                    onChange={(e) => updateAutoSendField('destination_url', e.target.value)}
                     disabled={autoSendLoading || autoSendSaving}
                   />
-                  <p className="field-hint">IP address or hostname of the PACS server.</p>
+                  <p className="field-hint">
+                    HTTPS base URL of the DICOMweb endpoint. Studies are POSTed to
+                    <span className="font-mono"> {'{url}'}/studies</span> (STOW-RS).
+                  </p>
                 </div>
-                <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500 mb-1.5">
-                    Port Number
-                  </label>
-                  <input
-                    type="number"
-                    className="w-full rounded-lg bg-white/[0.04] border border-white/[0.08] px-4 py-2.5 text-[13px] font-mono text-slate-200 placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500/30 disabled:opacity-40 transition-all"
-                    placeholder="11112"
-                    value={autoSendCurrent.destination_port}
-                    onChange={(e) => updateAutoSendField('destination_port', e.target.value)}
-                    disabled={autoSendLoading || autoSendSaving}
-                  />
-                  <p className="field-hint">DICOM port (default: 11112).</p>
-                </div>
-              </div>
+              )}
             </div>
           </div>
         )}
@@ -409,7 +464,7 @@ export default function SettingsPage() {
           </div>
           <div className="flex justify-between">
             <span className="text-slate-500">DICOM Protocol</span>
-            <span className="font-mono text-slate-300">C-STORE SCU/SCP</span>
+            <span className="font-mono text-slate-300">C-STORE + STOW-RS</span>
           </div>
           <div className="flex justify-between">
             <span className="text-slate-500">Encryption</span>

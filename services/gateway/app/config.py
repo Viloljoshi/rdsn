@@ -41,10 +41,13 @@ class GatewaySettings(BaseAppSettings):
     # Auto-send configuration — seeds platform_settings on first start.
     # mode: "off" | "same_pacs" | "custom_pacs"
     # destination_port stored as string in platform_settings; convert to int when needed.
+    # protocol: "cstore" | "dicomweb" (STOW-RS). custom_pacs only; same_pacs is cstore.
     auto_send_mode: str = "off"
+    auto_send_protocol: str = "cstore"
     auto_send_ae: str = ""
     auto_send_host: str = ""
     auto_send_port: str = "0"
+    auto_send_url: str = ""
 
     # AES-256-GCM key for encrypting AI destination credentials at rest.
     # Must be a base64-encoded 32-byte secret.

@@ -15,7 +15,6 @@ import logging
 
 import asyncpg
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from .. import auto_send_config, db, webhook_config
@@ -32,9 +31,11 @@ class WebhookUrlBody(BaseModel):
 
 class AutoSendBody(BaseModel):
     mode: str
+    protocol: str = "cstore"
     destination_ae: str = ""
     destination_host: str = ""
     destination_port: int = 0
+    destination_url: str = ""
 
 
 @router.get("/webhook-url", dependencies=[Depends(get_current_user)])
@@ -81,25 +82,43 @@ async def patch_auto_send(
             status_code=422,
             detail=f"Invalid mode {body.mode!r}. Must be one of: {', '.join(auto_send_config.VALID_MODES)}",
         )
+    if body.protocol not in auto_send_config.VALID_PROTOCOLS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Invalid protocol {body.protocol!r}. Must be one of: {', '.join(auto_send_config.VALID_PROTOCOLS)}",
+        )
+    # Format-only validation. The auto-send target is a trusted/on-prem hospital
+    # PACS (often a private IP), so no SSRF host blocking here.
     if body.mode == "custom_pacs":
-        if not body.destination_host:
-            raise HTTPException(status_code=422, detail="destination_host is required for custom_pacs mode")
-        if not 1 <= body.destination_port <= 65535:
-            raise HTTPException(status_code=422, detail="destination_port must be between 1 and 65535")
-        if len(body.destination_ae) > 16:
-            raise HTTPException(status_code=422, detail="destination_ae must be at most 16 characters (DICOM AE title limit)")
+        if body.protocol == "dicomweb":
+            if not body.destination_url or not body.destination_url.lower().startswith("https://"):
+                raise HTTPException(
+                    status_code=422,
+                    detail="destination_url is required and must use HTTPS for dicomweb protocol",
+                )
+        else:  # cstore
+            if not body.destination_host:
+                raise HTTPException(status_code=422, detail="destination_host is required for custom_pacs cstore mode")
+            if not 1 <= body.destination_port <= 65535:
+                raise HTTPException(status_code=422, detail="destination_port must be between 1 and 65535")
+            if len(body.destination_ae) > 16:
+                raise HTTPException(status_code=422, detail="destination_ae must be at most 16 characters (DICOM AE title limit)")
     await auto_send_config.update(
         pool,
         body.mode,
+        body.protocol,
         body.destination_ae,
         body.destination_host,
         str(body.destination_port),
+        body.destination_url,
     )
     logger.info(
-        "auto_send config updated: mode=%r ae=%r host=%r port=%r",
+        "auto_send config updated: mode=%r protocol=%r ae=%r host=%r port=%r url=%r",
         body.mode,
+        body.protocol,
         body.destination_ae,
         body.destination_host,
         body.destination_port,
+        body.destination_url,
     )
     return auto_send_config.get()

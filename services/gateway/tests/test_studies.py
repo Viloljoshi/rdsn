@@ -436,7 +436,45 @@ async def test_deliver_study_returns_202_when_anonymised(app, mock_conn, mock_re
     assert job["destination_ae"] == "REMOTE_PACS"
     assert job["destination_host"] == "192.168.1.100"
     assert job["destination_port"] == 11112
+    assert job["protocol"] == "cstore"
     assert "actor" in job
+
+
+async def test_deliver_study_dicomweb_returns_202(app, mock_conn, mock_redis):
+    """POST /deliver with protocol=dicomweb + HTTPS URL returns 202 and enqueues a STOW job."""
+    mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID, "status": "anonymised", "study_instance_uid": STUDY_UID}
+    token = _make_token()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post(
+            f"/studies/{ALIAS_ID}/deliver",
+            headers={"Authorization": f"Bearer {token}"},
+            json={
+                "protocol": "dicomweb",
+                "destination_url": "https://pacs.example.com/dicomweb",
+            },
+        )
+
+    assert resp.status_code == 202
+    job = json.loads(mock_redis.rpush.call_args.args[1])
+    assert job["protocol"] == "dicomweb"
+    assert job["destination_url"] == "https://pacs.example.com/dicomweb"
+
+
+async def test_deliver_study_dicomweb_rejects_non_https(app, mock_conn, mock_redis):
+    """POST /deliver with protocol=dicomweb and a non-HTTPS URL is rejected 422."""
+    mock_conn.fetchrow.return_value = {"alias_id": ALIAS_ID, "status": "anonymised", "study_instance_uid": STUDY_UID}
+    token = _make_token()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post(
+            f"/studies/{ALIAS_ID}/deliver",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"protocol": "dicomweb", "destination_url": "http://pacs.example.com/dicomweb"},
+        )
+
+    assert resp.status_code == 422
+    mock_redis.rpush.assert_not_called()
 
 
 async def test_deliver_study_returns_202_when_already_delivered(app, mock_conn, mock_redis):

@@ -571,6 +571,70 @@ async def test_create_rule_with_valid_result_ae_override(app):
 
 
 @pytest.mark.asyncio
+async def test_create_rule_with_dicomweb_result_ae_override(app):
+    """POST with a dicomweb result_return_ae_override (STOW-RS URL) persists."""
+    dest_row = {"id": 1}
+    override = {"protocol": "dicomweb", "endpoint_url": "https://pacs.example.com/dicomweb"}
+    rule_row = _make_rule_row(result_return_ae_override=override)
+
+    pool, conn = _make_pool()
+
+    async def mock_fetchrow(query, *args, **kwargs):
+        if "ai_destinations" in query:
+            return dest_row
+        return rule_row
+
+    conn.fetchrow.side_effect = mock_fetchrow
+
+    from app import db
+    app.dependency_overrides[db.get_pool] = lambda: pool
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        resp = await ac.post(
+            "/routing-rules",
+            json={
+                "name": "STOW Rule",
+                "priority": 11,
+                "destination_id": 1,
+                "conditions": [],
+                "result_return_ae_override": override,
+            },
+            headers={"Authorization": f"Bearer {_make_token()}"},
+        )
+
+    assert resp.status_code == 201
+    assert resp.json()["result_return_ae_override"] == override
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_create_rule_rejects_dicomweb_override_without_https(app):
+    """A dicomweb result override with a non-HTTPS endpoint_url is rejected 422."""
+    pool, _ = _make_pool()
+    from app import db
+    app.dependency_overrides[db.get_pool] = lambda: pool
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        resp = await ac.post(
+            "/routing-rules",
+            json={
+                "name": "Bad STOW Rule",
+                "priority": 12,
+                "destination_id": 1,
+                "conditions": [],
+                "result_return_ae_override": {
+                    "protocol": "dicomweb",
+                    "endpoint_url": "http://pacs.example.com/dicomweb",
+                },
+            },
+            headers={"Authorization": f"Bearer {_make_token()}"},
+        )
+
+    assert resp.status_code == 422
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
 async def test_patch_rule_toggles_result_return_enabled(app):
     """PATCH with result_return_enabled=False toggles that field."""
     existing_row = {"id": 1}

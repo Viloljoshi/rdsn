@@ -26,6 +26,8 @@ import logging
 import pydicom
 from pynetdicom import AE
 
+from shared.egress import send_dicomweb
+
 from .reidentify import reidentify_dicom
 
 # Treat malformed private tags (odd byte length) as Unknown VR instead of raising
@@ -96,16 +98,23 @@ def _cstore_result(sop_bytes: bytes, ae_title: str, host: str, port: int) -> Non
 
 
 def _get_delivery_target(job: dict, db_factory):
-    """Return (result_return_enabled, ae_title, host, port) for delivery.
+    """Return (enabled, protocol, ae_title, host, port, endpoint_url) for delivery.
 
     Checks the routing_rules table for result_return_ae_override; falls back
     to the source AE details stored in the job dict.
 
+    The override may select the delivery protocol:
+        cstore (default) — uses ae_title / host / port
+        dicomweb         — uses endpoint_url (STOW-RS base URL)
+    The source-AE fallback is always C-STORE (the study arrived over C-STORE and
+    no DICOMweb URL is known for the originating node).
+
     Returns:
-        Tuple of (result_return_enabled: bool, ae_title: str|None, host: str|None, port: int|None).
+        Tuple of (enabled: bool, protocol: str, ae_title: str|None,
+                  host: str|None, port: int|None, endpoint_url: str|None).
     """
     study_id = job["study_id"]
-    # Defaults from job payload
+    # Defaults from job payload (source AE — always C-STORE)
     source_ae = job.get("source_ae_title")
     source_host = job.get("source_host")
     source_port = job.get("source_port")
@@ -132,23 +141,28 @@ def _get_delivery_target(job: dict, db_factory):
         conn.close()
 
     if rule_row is None:
-        # No routing rule found — default to enabled, use source AE from job.
-        return True, source_ae, source_host, source_port
+        # No routing rule found — default to enabled, use source AE (C-STORE).
+        return True, "cstore", source_ae, source_host, source_port, None
 
     result_return_enabled, override = rule_row
 
     if not result_return_enabled:
-        return False, None, None, None
+        return False, "cstore", None, None, None, None
 
     if override:
+        protocol = override.get("protocol", "cstore")
+        if protocol == "dicomweb":
+            return True, "dicomweb", None, None, None, override.get("endpoint_url")
         return (
             True,
+            "cstore",
             override.get("ae_title"),
             override.get("host"),
             override.get("port"),
+            None,
         )
 
-    return True, source_ae, source_host, source_port
+    return True, "cstore", source_ae, source_host, source_port, None
 
 
 # ── Status helpers ────────────────────────────────────────────────────────────
@@ -258,7 +272,9 @@ def process_result_ingest_job(
         return
 
     # 4. Check routing rule for delivery configuration.
-    result_return_enabled, ae_title, host, port = _get_delivery_target(job, db_factory)
+    result_return_enabled, protocol, ae_title, host, port, endpoint_url = _get_delivery_target(
+        job, db_factory
+    )
 
     if not result_return_enabled:
         # result_return_enabled = false: file is available in MinIO; no PACS delivery.
@@ -274,10 +290,15 @@ def process_result_ingest_job(
         logger.info("ai_result_available (delivery disabled): alias_id=%s", alias_id)
         return
 
-    # 5. Validate delivery target.
-    if not ae_title or not host or not port:
+    # 5. Validate delivery target (protocol-specific required fields).
+    if protocol == "dicomweb":
+        target_ok = bool(endpoint_url)
+    else:
+        target_ok = bool(ae_title and host and port)
+    if not target_ok:
         logger.warning(
-            "No delivery target resolved for alias_id=%s — marking ai_result_available", alias_id
+            "No %s delivery target resolved for alias_id=%s — marking ai_result_available",
+            protocol, alias_id,
         )
         _update_status(study_id, "ai_result_available", db_factory)
         audit_client.record(
@@ -299,9 +320,22 @@ def process_result_ingest_job(
         _mark_failed(study_id, db_factory, "max retries exceeded")
         return
 
-    # 7. C-STORE result to hospital PACS.
+    # 7. Deliver result to hospital PACS via the configured protocol.
     try:
-        _cstore_result(reid_bytes, ae_title, host, int(port))
+        if protocol == "dicomweb":
+            send_dicomweb([reid_bytes], endpoint_url, None)
+            delivery_meta = {"processed_key": processed_key, "protocol": "dicomweb", "endpoint_url": endpoint_url}
+            target_desc = f"STOW-RS {endpoint_url}"
+        else:
+            _cstore_result(reid_bytes, ae_title, host, int(port))
+            delivery_meta = {
+                "processed_key": processed_key,
+                "protocol": "cstore",
+                "ae_title": ae_title,
+                "host": host,
+                "port": port,
+            }
+            target_desc = f"{ae_title}@{host}:{port}"
         _update_status(study_id, "ai_result_delivered", db_factory)
         audit_client.record(
             event_type="study_ai_result_delivered",
@@ -309,15 +343,10 @@ def process_result_ingest_job(
             alias_id=alias_id,
             actor="result-engine",
             outcome="success",
-            metadata={
-                "processed_key": processed_key,
-                "ae_title": ae_title,
-                "host": host,
-                "port": port,
-            },
+            metadata=delivery_meta,
         )
         logger.info(
-            "ai_result_delivered: alias_id=%s → %s@%s:%s", alias_id, ae_title, host, port
+            "ai_result_delivered: alias_id=%s via %s → %s", alias_id, protocol, target_desc
         )
     except Exception as exc:
         logger.error(

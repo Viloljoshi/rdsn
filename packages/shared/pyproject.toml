@@ -11,4 +11,6 @@ dependencies = [
     "pydantic-settings>=2",
     "cryptography>=42",
     "pydicom>=2.3",
+    "pynetdicom>=2.1",
+    "requests>=2.32",
 ]

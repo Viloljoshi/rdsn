@@ -241,4 +241,91 @@ describe('RuleBuilder', () => {
     render(<RuleBuilder destinations={DESTINATIONS} profiles={PROFILES} onSubmit={noop} onCancel={onCancel} submitLabel="Update Rule" />);
     expect(screen.getByText('Update Rule')).toBeInTheDocument();
   });
+
+  // ── Result-return protocol selection (C-STORE vs DICOMweb STOW-RS) ──────────
+
+  it('result-return defaults to C-STORE and shows AE/host/port fields', () => {
+    render(<RuleBuilder destinations={DESTINATIONS} profiles={PROFILES} onSubmit={noop} onCancel={onCancel} />);
+    expect(screen.getByTestId('result-protocol')).toHaveValue('cstore');
+    expect(screen.getByTestId('result-ae-title')).toBeInTheDocument();
+    expect(screen.getByTestId('result-host')).toBeInTheDocument();
+    expect(screen.getByTestId('result-port')).toBeInTheDocument();
+    expect(screen.queryByTestId('result-endpoint-url')).not.toBeInTheDocument();
+  });
+
+  it('switching result-return protocol to dicomweb swaps to the STOW-RS URL field', () => {
+    render(<RuleBuilder destinations={DESTINATIONS} profiles={PROFILES} onSubmit={noop} onCancel={onCancel} />);
+    fireEvent.change(screen.getByTestId('result-protocol'), { target: { value: 'dicomweb' } });
+    expect(screen.getByTestId('result-endpoint-url')).toBeInTheDocument();
+    expect(screen.queryByTestId('result-ae-title')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('result-host')).not.toBeInTheDocument();
+  });
+
+  it('submits a cstore result_return_ae_override with protocol', async () => {
+    const onSubmit = jest.fn().mockResolvedValue(undefined);
+    render(<RuleBuilder destinations={DESTINATIONS} profiles={PROFILES} onSubmit={onSubmit} onCancel={onCancel} />);
+    fireEvent.change(screen.getByTestId('rule-name'), { target: { value: 'R' } });
+    fireEvent.change(screen.getByTestId('rule-destination'), { target: { value: '1' } });
+    fireEvent.change(screen.getByTestId('result-ae-title'), { target: { value: 'MYPACS' } });
+    fireEvent.change(screen.getByTestId('result-host'), { target: { value: 'pacs.example.com' } });
+    fireEvent.submit(screen.getByTestId('rule-builder'));
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          result_return_ae_override: {
+            protocol: 'cstore',
+            ae_title: 'MYPACS',
+            host: 'pacs.example.com',
+            port: 11112,
+          },
+        }),
+      );
+    });
+  });
+
+  it('submits a dicomweb result_return_ae_override with endpoint_url', async () => {
+    const onSubmit = jest.fn().mockResolvedValue(undefined);
+    render(<RuleBuilder destinations={DESTINATIONS} profiles={PROFILES} onSubmit={onSubmit} onCancel={onCancel} />);
+    fireEvent.change(screen.getByTestId('rule-name'), { target: { value: 'R' } });
+    fireEvent.change(screen.getByTestId('rule-destination'), { target: { value: '1' } });
+    fireEvent.change(screen.getByTestId('result-protocol'), { target: { value: 'dicomweb' } });
+    fireEvent.change(screen.getByTestId('result-endpoint-url'), {
+      target: { value: 'https://pacs.example.com/dicomweb' },
+    });
+    fireEvent.submit(screen.getByTestId('rule-builder'));
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          result_return_ae_override: {
+            protocol: 'dicomweb',
+            endpoint_url: 'https://pacs.example.com/dicomweb',
+          },
+        }),
+      );
+    });
+  });
+
+  it('pre-populates a dicomweb override from the initial prop', () => {
+    render(
+      <RuleBuilder
+        destinations={DESTINATIONS}
+        profiles={PROFILES}
+        initial={{
+          name: 'R',
+          priority: 10,
+          destination_id: 1,
+          profile_id: null,
+          conditions: [],
+          enabled: true,
+          assurance_enabled: false,
+          result_return_enabled: true,
+          result_return_ae_override: { protocol: 'dicomweb', endpoint_url: 'https://x.example.com/dicomweb' },
+        }}
+        onSubmit={noop}
+        onCancel={onCancel}
+      />,
+    );
+    expect(screen.getByTestId('result-protocol')).toHaveValue('dicomweb');
+    expect(screen.getByTestId('result-endpoint-url')).toHaveValue('https://x.example.com/dicomweb');
+  });
 });

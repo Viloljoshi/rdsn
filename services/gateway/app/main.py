@@ -56,9 +56,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await webhook_config.seed_from_env(pool, settings.pacs_webhook_url)
     await auto_send_config.seed_from_env(pool, {
         "mode": settings.auto_send_mode,
+        "protocol": settings.auto_send_protocol,
         "destination_ae": settings.auto_send_ae,
         "destination_host": settings.auto_send_host,
         "destination_port": settings.auto_send_port,
+        "destination_url": settings.auto_send_url,
     })
     yield
     await db.close_pool()

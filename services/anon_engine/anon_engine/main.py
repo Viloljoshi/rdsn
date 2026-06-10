@@ -412,7 +412,16 @@ def _maybe_enqueue_deliver(
         if not mode or mode == "off":
             return
 
+        # Protocol defaults to C-STORE; only custom_pacs may select DICOMweb STOW-RS.
+        protocol = "cstore"
+        destination_ae = ""
+        destination_host = ""
+        destination_port = 0
+        destination_url = ""
+
         if mode == "same_pacs":
+            # The study arrived over C-STORE; we only know the source AE/host/port.
+            # same_pacs is therefore always C-STORE (no DICOMweb URL is known).
             with contextlib.closing(db_factory()) as conn:
                 with conn.cursor() as cur:
                     cur.execute(
@@ -444,7 +453,13 @@ def _maybe_enqueue_deliver(
             destination_port = int(destination_port)
 
         elif mode == "custom_pacs":
-            keys = ("auto_send_ae", "auto_send_host", "auto_send_port")
+            keys = (
+                "auto_send_protocol",
+                "auto_send_ae",
+                "auto_send_host",
+                "auto_send_port",
+                "auto_send_url",
+            )
             settings_map: dict[str, str] = {}
             with contextlib.closing(db_factory()) as conn:
                 with conn.cursor() as cur:
@@ -455,17 +470,28 @@ def _maybe_enqueue_deliver(
                     for k, v in cur.fetchall():
                         settings_map[k] = v
 
-            missing = [k for k in keys if not settings_map.get(k)]
-            if missing:
-                logger.warning(
-                    "auto-send custom_pacs: missing/empty platform_settings keys %s — skipping",
-                    missing,
-                )
-                return
+            protocol = settings_map.get("auto_send_protocol") or "cstore"
 
-            destination_ae = settings_map["auto_send_ae"]
-            destination_host = settings_map["auto_send_host"]
-            destination_port = int(settings_map["auto_send_port"])
+            if protocol == "dicomweb":
+                destination_url = settings_map.get("auto_send_url") or ""
+                if not destination_url:
+                    logger.warning(
+                        "auto-send custom_pacs: protocol=dicomweb but auto_send_url is "
+                        "missing/empty — skipping",
+                    )
+                    return
+            else:
+                required = ("auto_send_ae", "auto_send_host", "auto_send_port")
+                missing = [k for k in required if not settings_map.get(k)]
+                if missing:
+                    logger.warning(
+                        "auto-send custom_pacs: missing/empty platform_settings keys %s — skipping",
+                        missing,
+                    )
+                    return
+                destination_ae = settings_map["auto_send_ae"]
+                destination_host = settings_map["auto_send_host"]
+                destination_port = int(settings_map["auto_send_port"])
 
         else:
             logger.warning("auto-send: unknown mode %r — skipping", mode)
@@ -476,16 +502,18 @@ def _maybe_enqueue_deliver(
                 "org_id": org_id,
                 "alias_id": alias_id,
                 "study_instance_uid": study_uid,
+                "protocol": protocol,
                 "destination_ae": destination_ae,
                 "destination_host": destination_host,
                 "destination_port": destination_port,
+                "destination_url": destination_url,
                 "actor": "auto-send",
             }
         )
         redis_client.rpush(DELIVER_JOBS, job_payload)
         logger.info(
-            "auto-send: enqueued deliver job for org=%s study=%s alias_id=%s mode=%s",
-            org_id, study_uid, alias_id, mode,
+            "auto-send: enqueued deliver job for org=%s study=%s alias_id=%s mode=%s protocol=%s",
+            org_id, study_uid, alias_id, mode, protocol,
         )
 
     except Exception:

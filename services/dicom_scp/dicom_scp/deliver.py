@@ -1,25 +1,31 @@
-"""Deliver SCU worker — sends anonymised DICOM files to a remote PACS via C-STORE.
+"""Deliver SCU worker — sends anonymised DICOM files to a remote PACS.
 
 Consumed queue: DELIVER_JOBS (BLMOVE loop, same pattern as anon_engine/main.py)
+
+Two delivery protocols are supported, selected per job:
+    cstore   — DICOM C-STORE SCU push to the destination PACS AE
+    dicomweb — DICOMweb STOW-RS HTTPS POST to the destination's /studies endpoint
 
 Job payload schema::
 
     {
         "org_id": "demo-org",
         "alias_id": "550e8400-e29b-41d4-a716-446655440000",
-        "destination_ae": "REMOTE_PACS",
-        "destination_host": "pacs.example.com",
-        "destination_port": 11112,
+        "protocol": "cstore",                  # "cstore" (default) | "dicomweb"
+        "destination_ae": "REMOTE_PACS",       # cstore only
+        "destination_host": "pacs.example.com",# cstore only
+        "destination_port": 11112,             # cstore only
+        "destination_url": "https://...",      # dicomweb only (STOW-RS base URL)
         "actor": "user@example.com"
     }
 
 Processing steps:
 1. Dequeue job via BLMOVE (atomic pickup).
-2. List all objects under ``anonymised/{org_id}/{alias_id}/`` in MinIO.
-3. Open one C-STORE SCU association to the destination PACS.
-4. Send each file via ``assoc.send_c_store(dataset)``.
-5. On full success: advance DB status to ``delivered``, LREM from processing queue.
-6. On any failure: log error, leave status unchanged, LREM from processing queue
+2. List all objects under ``anonymised/{org_id}/{alias_id}/`` in MinIO and load
+   their bytes.
+3. Dispatch by protocol — C-STORE SCU or DICOMweb STOW-RS (shared.egress).
+4. On full success: advance DB status to ``delivered``, LREM from processing queue.
+5. On any failure: log error, leave status unchanged, LREM from processing queue
    (job stays visible in DELIVER_JOBS_PROCESSING for operator inspection).
 
 The worker runs as a daemon thread inside the dicom_scp process and shares the
@@ -27,15 +33,11 @@ process-level Redis / MinIO / DB factory with the SCP and timer threads.
 """
 
 import contextlib
-import io
 import json
 import logging
 import threading
 
-import pydicom
-from pynetdicom import AE
-from pynetdicom.sop_class import Verification
-
+from shared.egress import send_cstore, send_dicomweb
 from shared.event_publisher import publish_study_status
 from shared.queue_names import DELIVER_JOBS, DELIVER_JOBS_PROCESSING
 from shared.study_status import StudyStatus
@@ -44,24 +46,6 @@ logger = logging.getLogger(__name__)
 
 # How long (seconds) to block on BLMOVE before looping back to check stop_event.
 _BLMOVE_TIMEOUT = 5
-
-# Network timeout (seconds) passed to ae.associate() so a dead host fails fast.
-_NETWORK_TIMEOUT = 30
-
-# Transfer syntaxes offered to the remote PACS (covers uncompressed + common
-# compressed formats).  Mirrors the set used by pacs_simulator/app/queue.py.
-_TRANSFER_SYNTAXES = [
-    "1.2.840.10008.1.2",        # Implicit VR Little Endian
-    "1.2.840.10008.1.2.1",      # Explicit VR Little Endian
-    "1.2.840.10008.1.2.2",      # Explicit VR Big Endian (retired but still seen)
-    "1.2.840.10008.1.2.4.50",   # JPEG Baseline (Process 1)
-    "1.2.840.10008.1.2.4.70",   # JPEG Lossless (Process 14)
-    "1.2.840.10008.1.2.4.80",   # JPEG-LS Lossless
-    "1.2.840.10008.1.2.4.81",   # JPEG-LS Near-Lossless
-    "1.2.840.10008.1.2.4.90",   # JPEG 2000 Lossless Only
-    "1.2.840.10008.1.2.4.91",   # JPEG 2000
-    "1.2.840.10008.1.2.5",      # RLE Lossless
-]
 
 
 def _advance_to_delivered(db_factory, org_id: str, alias_id: str) -> bool:
@@ -115,121 +99,78 @@ def _process_deliver_job(
     org_id = job["org_id"]
     alias_id = job["alias_id"]
     study_instance_uid = job.get("study_instance_uid")
-    destination_ae = job["destination_ae"]
-    destination_host = job["destination_host"]
-    destination_port = int(job["destination_port"])
+    protocol = job.get("protocol", "cstore")
+    destination_ae = job.get("destination_ae")
+    destination_host = job.get("destination_host")
+    destination_port = job.get("destination_port")
+    destination_url = job.get("destination_url")
     actor = job.get("actor", "unknown")
 
+    if protocol == "dicomweb":
+        target_desc = f"STOW-RS {destination_url}"
+    else:
+        target_desc = f"{destination_ae}@{destination_host}:{destination_port}"
     logger.info(
-        "Deliver job started: alias_id=%s org=%s → %s@%s:%d actor=%s",
-        alias_id, org_id, destination_ae, destination_host, destination_port, actor,
+        "Deliver job started: alias_id=%s org=%s protocol=%s → %s actor=%s",
+        alias_id, org_id, protocol, target_desc, actor,
     )
 
-    # ── Enumerate anonymised files ────────────────────────────────────────────
+    # ── Enumerate and load anonymised files ───────────────────────────────────
     prefix = f"{org_id}/{alias_id}/"
     objects = list(minio_client.list_objects("anonymised", prefix=prefix, recursive=True))
 
     if not objects:
         logger.warning(
-            "Deliver job: no files found under anonymised/%s — skipping C-STORE, "
+            "Deliver job: no files found under anonymised/%s — skipping delivery, "
             "leaving status unchanged",
             prefix,
         )
         redis_client.lrem(DELIVER_JOBS_PROCESSING, 1, raw_job)
         return
 
+    files: list[bytes] = []
+    for obj in objects:
+        response = minio_client.get_object("anonymised", obj.object_name)
+        try:
+            files.append(response.read())
+        finally:
+            response.close()
+            response.release_conn()
+
     logger.info(
-        "Deliver job: found %d file(s) under anonymised/%s to send to %s",
-        len(objects), prefix, destination_ae,
+        "Deliver job: loaded %d file(s) under anonymised/%s to send via %s",
+        len(files), prefix, protocol,
     )
 
-    # ── Build SCU AE — fresh instance, separate from the SCP AE ─────────────
-    ae = AE(ae_title=settings.dicom_ae_title)
-    ae.add_requested_context(Verification)
-
-    # Collect all unique SOP Class UIDs from the objects' DICOM datasets so we
-    # can offer the correct presentation contexts to the remote PACS.  We lazily
-    # add contexts after downloading each dataset; the AE is shared for all
-    # files in the one association.  Pre-add a broad set here as fallback.
-    # The association is opened once for the whole study (one association per job).
-
-    # ── Open association ──────────────────────────────────────────────────────
-    assoc = ae.associate(
-        destination_host,
-        destination_port,
-        ae_title=destination_ae,
-        network_timeout=_NETWORK_TIMEOUT,
-    )
-
-    if not assoc.is_established:
-        logger.error(
-            "Deliver job: could not establish association to %s@%s:%d — "
-            "leaving status unchanged",
-            destination_ae, destination_host, destination_port,
-        )
-        redis_client.lrem(DELIVER_JOBS_PROCESSING, 1, raw_job)
-        return
-
+    # ── Dispatch by protocol (shared egress implementation) ────────────────────
     success = True
     try:
-        for idx, obj in enumerate(objects):
-            object_name = obj.object_name
-            logger.debug("Sending file %d/%d: %s", idx + 1, len(objects), object_name)
-
-            # Download from MinIO
-            response = minio_client.get_object("anonymised", object_name)
-            try:
-                raw_bytes = response.read()
-            finally:
-                response.close()
-                response.release_conn()
-
-            # Parse DICOM
-            try:
-                dataset = pydicom.dcmread(io.BytesIO(raw_bytes))
-            except Exception:
-                logger.exception(
-                    "Deliver job: cannot parse DICOM for %s — aborting delivery",
-                    object_name,
+        if protocol == "dicomweb":
+            if not destination_url:
+                raise RuntimeError(
+                    "deliver job: protocol=dicomweb but destination_url is empty"
                 )
-                success = False
-                break
-
-            # C-STORE
-            status = assoc.send_c_store(dataset)
-            if status is None:
-                # Connection lost mid-batch
-                logger.error(
-                    "Deliver job: send_c_store returned None (connection lost) "
-                    "for %s — aborting delivery, leaving status unchanged",
-                    object_name,
+            send_dicomweb(files, destination_url, None)
+        elif protocol == "cstore":
+            if not (destination_ae and destination_host and destination_port):
+                raise RuntimeError(
+                    "deliver job: protocol=cstore requires destination_ae/host/port"
                 )
-                success = False
-                break
-
-            status_code = getattr(status, "Status", None)
-            if status_code != 0x0000:
-                logger.warning(
-                    "Deliver job: C-STORE non-success for %s: status=0x%04X",
-                    object_name,
-                    status_code if isinstance(status_code, int) else 0,
-                )
-                # Non-fatal for individual files in demo scope — continue sending
-                # remaining files but do not mark overall delivery as successful.
-                # For strictness, treat any non-success as a failure.
-                success = False
-                break
-
-            logger.debug("C-STORE success: %s", object_name)
-
-    finally:
-        try:
-            assoc.release()
-        except Exception:
-            logger.exception(
-                "Deliver job: assoc.release() raised — "
-                "continuing with status update and LREM"
+            send_cstore(
+                files,
+                destination_ae,
+                destination_host,
+                int(destination_port),
+                calling_ae_title=settings.dicom_ae_title,
             )
+        else:
+            raise RuntimeError(f"deliver job: unknown protocol {protocol!r}")
+    except Exception:
+        logger.exception(
+            "Deliver job: %s delivery failed for alias_id=%s — leaving status unchanged",
+            protocol, alias_id,
+        )
+        success = False
 
     # ── Advance status or log failure ─────────────────────────────────────────
     if success:

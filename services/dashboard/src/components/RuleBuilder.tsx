@@ -26,7 +26,13 @@ export interface RulePayload {
   assurance_enabled: boolean;
   assurance_alert_webhook?: string | null;
   result_return_enabled: boolean;
-  result_return_ae_override: { ae_title: string; host: string; port: number } | null;
+  result_return_ae_override: {
+    protocol?: 'cstore' | 'dicomweb';
+    ae_title?: string;
+    host?: string;
+    port?: number;
+    endpoint_url?: string;
+  } | null;
 }
 
 interface Destination {
@@ -82,11 +88,30 @@ export function RuleBuilder({
   const [assuranceWebhook, setAssuranceWebhook] = useState(initial?.assurance_alert_webhook ?? '');
   const [resultReturnEnabled, setResultReturnEnabled] = useState(initial?.result_return_enabled ?? true);
   const [showResultOverride, setShowResultOverride] = useState(false);
+  const [resultProtocol, setResultProtocol] = useState<'cstore' | 'dicomweb'>(
+    initial?.result_return_ae_override?.protocol ?? 'cstore',
+  );
   const [resultAeTitle, setResultAeTitle] = useState(initial?.result_return_ae_override?.ae_title ?? '');
   const [resultHost, setResultHost] = useState(initial?.result_return_ae_override?.host ?? '');
   const [resultPort, setResultPort] = useState(initial?.result_return_ae_override?.port ?? 11112);
+  const [resultEndpointUrl, setResultEndpointUrl] = useState(
+    initial?.result_return_ae_override?.endpoint_url ?? '',
+  );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  function buildResultOverride(): RulePayload['result_return_ae_override'] {
+    if (!resultReturnEnabled) return null;
+    if (resultProtocol === 'dicomweb') {
+      return resultEndpointUrl
+        ? { protocol: 'dicomweb', endpoint_url: resultEndpointUrl }
+        : null;
+    }
+    // cstore
+    return resultAeTitle && resultHost
+      ? { protocol: 'cstore', ae_title: resultAeTitle, host: resultHost, port: resultPort }
+      : null;
+  }
 
   function addCondition() {
     setConditions((prev) => [...prev, { tag: 'Modality', value: [] }]);
@@ -150,9 +175,7 @@ export function RuleBuilder({
         assurance_enabled: assuranceEnabled,
         assurance_alert_webhook: assuranceEnabled && assuranceWebhook.trim() ? assuranceWebhook.trim() : null,
         result_return_enabled: resultReturnEnabled,
-        result_return_ae_override: resultReturnEnabled && resultAeTitle && resultHost
-          ? { ae_title: resultAeTitle, host: resultHost, port: resultPort }
-          : null,
+        result_return_ae_override: buildResultOverride(),
       });
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to save rule');
@@ -385,37 +408,65 @@ export function RuleBuilder({
             </summary>
             <div className="mt-3 space-y-3 pl-1">
               <div>
-                <label className={labelCls}>AE Title</label>
-                <input
+                <label className={labelCls}>Protocol</label>
+                <select
                   className={inputCls}
-                  placeholder="e.g. MYPACS"
-                  value={resultAeTitle}
-                  onChange={(e) => setResultAeTitle(e.target.value)}
-                  data-testid="result-ae-title"
-                />
+                  value={resultProtocol}
+                  onChange={(e) => setResultProtocol(e.target.value as 'cstore' | 'dicomweb')}
+                  data-testid="result-protocol"
+                >
+                  <option value="cstore">DICOM C-STORE</option>
+                  <option value="dicomweb">DICOMweb (STOW-RS)</option>
+                </select>
               </div>
-              <div>
-                <label className={labelCls}>Host</label>
-                <input
-                  className={inputCls}
-                  placeholder="e.g. pacs.example.com"
-                  value={resultHost}
-                  onChange={(e) => setResultHost(e.target.value)}
-                  data-testid="result-host"
-                />
-              </div>
-              <div>
-                <label className={labelCls}>Port</label>
-                <input
-                  type="number"
-                  min={1}
-                  max={65535}
-                  className={inputCls}
-                  value={resultPort}
-                  onChange={(e) => setResultPort(Number(e.target.value))}
-                  data-testid="result-port"
-                />
-              </div>
+
+              {resultProtocol === 'cstore' ? (
+                <>
+                  <div>
+                    <label className={labelCls}>AE Title</label>
+                    <input
+                      className={inputCls}
+                      placeholder="e.g. MYPACS"
+                      value={resultAeTitle}
+                      onChange={(e) => setResultAeTitle(e.target.value)}
+                      data-testid="result-ae-title"
+                    />
+                  </div>
+                  <div>
+                    <label className={labelCls}>Host</label>
+                    <input
+                      className={inputCls}
+                      placeholder="e.g. pacs.example.com"
+                      value={resultHost}
+                      onChange={(e) => setResultHost(e.target.value)}
+                      data-testid="result-host"
+                    />
+                  </div>
+                  <div>
+                    <label className={labelCls}>Port</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={65535}
+                      className={inputCls}
+                      value={resultPort}
+                      onChange={(e) => setResultPort(Number(e.target.value))}
+                      data-testid="result-port"
+                    />
+                  </div>
+                </>
+              ) : (
+                <div>
+                  <label className={labelCls}>STOW-RS Base URL</label>
+                  <input
+                    className={inputCls}
+                    placeholder="https://pacs.example.com/dicomweb"
+                    value={resultEndpointUrl}
+                    onChange={(e) => setResultEndpointUrl(e.target.value)}
+                    data-testid="result-endpoint-url"
+                  />
+                </div>
+              )}
             </div>
           </details>
         ) : (

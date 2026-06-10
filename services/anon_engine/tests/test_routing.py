@@ -10,7 +10,7 @@ Tests:
 """
 
 import json
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -18,9 +18,122 @@ from anon_engine.main import (
     _PHI_FLAGGED_MODALITIES,
     _dispatch_after_anonymised,
     _evaluate_routing_rules,
+    _maybe_enqueue_deliver,
     _rule_matches,
 )
-from shared.study_status import StudyStatus
+from shared.queue_names import DELIVER_JOBS
+
+
+# ── _maybe_enqueue_deliver: protocol selection ─────────────────────────────────
+
+
+def _make_autosend_db(mode, settings_map=None, study_row=None):
+    """Build a db_factory whose cursor answers the auto-send config queries.
+
+    - SELECT value ... key = 'auto_send_mode'  → fetchone returns (mode,)
+    - SELECT source_ae_title ... FROM studies   → fetchone returns study_row
+    - SELECT key, value ... key = ANY(...)       → fetchall returns settings_map items
+    """
+    cur = MagicMock()
+    cur.__enter__.return_value = cur
+    cur.__exit__.return_value = False
+    state = {"last": ""}
+
+    def _execute(sql, params=None):
+        state["last"] = sql
+
+    def _fetchone():
+        sql = state["last"]
+        # mode query: SELECT value FROM platform_settings WHERE key = %s
+        if "SELECT value FROM platform_settings" in sql:
+            return (mode,) if mode is not None else None
+        if "source_ae_title" in sql:
+            return study_row
+        return None
+
+    def _fetchall():
+        return list((settings_map or {}).items())
+
+    cur.execute.side_effect = _execute
+    cur.fetchone.side_effect = _fetchone
+    cur.fetchall.side_effect = _fetchall
+
+    conn = MagicMock()
+    conn.cursor.return_value = cur
+    conn.close = MagicMock()
+
+    def db_factory():
+        return conn
+
+    return db_factory
+
+
+def test_auto_send_custom_pacs_dicomweb_enqueues_stow_job():
+    redis = MagicMock()
+    db = _make_autosend_db(
+        "custom_pacs",
+        settings_map={
+            "auto_send_protocol": "dicomweb",
+            "auto_send_url": "https://pacs.example.com/dicomweb",
+            "auto_send_ae": "",
+            "auto_send_host": "",
+            "auto_send_port": "0",
+        },
+    )
+    _maybe_enqueue_deliver("demo-org", "1.2.3", "alias-1", redis, db)
+
+    redis.rpush.assert_called_once()
+    queue, payload = redis.rpush.call_args.args
+    assert queue == DELIVER_JOBS
+    job = json.loads(payload)
+    assert job["protocol"] == "dicomweb"
+    assert job["destination_url"] == "https://pacs.example.com/dicomweb"
+
+
+def test_auto_send_custom_pacs_dicomweb_missing_url_skips():
+    redis = MagicMock()
+    db = _make_autosend_db(
+        "custom_pacs",
+        settings_map={"auto_send_protocol": "dicomweb", "auto_send_url": ""},
+    )
+    _maybe_enqueue_deliver("demo-org", "1.2.3", "alias-1", redis, db)
+    redis.rpush.assert_not_called()
+
+
+def test_auto_send_custom_pacs_cstore_enqueues_cstore_job():
+    redis = MagicMock()
+    db = _make_autosend_db(
+        "custom_pacs",
+        settings_map={
+            "auto_send_protocol": "cstore",
+            "auto_send_ae": "REMOTE_PACS",
+            "auto_send_host": "pacs.example.com",
+            "auto_send_port": "11112",
+        },
+    )
+    _maybe_enqueue_deliver("demo-org", "1.2.3", "alias-1", redis, db)
+
+    redis.rpush.assert_called_once()
+    job = json.loads(redis.rpush.call_args.args[1])
+    assert job["protocol"] == "cstore"
+    assert job["destination_ae"] == "REMOTE_PACS"
+    assert job["destination_host"] == "pacs.example.com"
+    assert job["destination_port"] == 11112
+
+
+def test_auto_send_same_pacs_is_always_cstore():
+    redis = MagicMock()
+    db = _make_autosend_db(
+        "same_pacs",
+        study_row=("SRC_PACS", "src.example.com", 104),
+    )
+    _maybe_enqueue_deliver("demo-org", "1.2.3", "alias-1", redis, db)
+
+    redis.rpush.assert_called_once()
+    job = json.loads(redis.rpush.call_args.args[1])
+    assert job["protocol"] == "cstore"
+    assert job["destination_ae"] == "SRC_PACS"
+    assert job["destination_url"] == ""
 
 
 # ── _rule_matches ─────────────────────────────────────────────────────────────
@@ -436,8 +549,7 @@ def _make_verify_db_factory(rowcount=1):
 def _make_clean_dicom_bytes() -> bytes:
     """Build DICOM bytes with only dummy/empty PHI values (assess_phi_tags → 0 violations)."""
     import io as _io
-    import pydicom
-    from pydicom.dataset import Dataset, FileDataset, FileMetaDataset
+    from pydicom.dataset import FileDataset, FileMetaDataset
     from pydicom.uid import ExplicitVRLittleEndian, generate_uid
 
     file_meta = FileMetaDataset()
@@ -555,7 +667,7 @@ def test_run_verify_mode_clean_study_enqueues_forward_job():
 def test_run_verify_mode_phi_study_blocks_and_does_not_forward():
     """Study with real PHI: status → blocked, no forward_job enqueued."""
     from anon_engine.main import _run_verify_mode
-    from shared.queue_names import ANON_JOBS_PROCESSING, FORWARD_JOBS
+    from shared.queue_names import ANON_JOBS_PROCESSING
 
     org_id = "demo-org"
     study_uid = "1.2.888"
@@ -589,7 +701,7 @@ def test_run_verify_mode_phi_study_blocks_and_does_not_forward():
 
 def test_run_verify_mode_phi_study_fires_alert_webhook():
     """Study with PHI fires the assurance_alert_webhook when configured."""
-    from anon_engine.main import _run_verify_mode, _fire_assurance_alert
+    from anon_engine.main import _run_verify_mode
 
     org_id = "demo-org"
     study_uid = "1.2.777"

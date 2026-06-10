@@ -1403,6 +1403,8 @@ dependencies = [
     { name = "prometheus-fastapi-instrumentator" },
     { name = "pydantic-settings" },
     { name = "pydicom" },
+    { name = "pynetdicom" },
+    { name = "requests" },
     { name = "structlog" },
 ]
 
@@ -1414,6 +1416,8 @@ requires-dist = [
     { name = "prometheus-fastapi-instrumentator", specifier = ">=7.1" },
     { name = "pydantic-settings", specifier = ">=2" },
     { name = "pydicom", specifier = ">=2.3" },
+    { name = "pynetdicom", specifier = ">=2.1" },
+    { name = "requests", specifier = ">=2.32" },
     { name = "structlog", specifier = ">=24" },
 ]
 

@@ -22,7 +22,13 @@ interface RoutingRule {
   assurance_enabled: boolean;
   assurance_alert_webhook: string | null;
   result_return_enabled: boolean;
-  result_return_ae_override: { ae_title: string; host: string; port: number } | null;
+  result_return_ae_override: {
+    protocol?: 'cstore' | 'dicomweb';
+    ae_title?: string;
+    host?: string;
+    port?: number;
+    endpoint_url?: string;
+  } | null;
   created_at: string;
 }
 

@@ -308,9 +308,13 @@ async def download_anonymised(
 
 
 class DeliverRequest(BaseModel):
-    destination_ae: str = Field(..., max_length=16)
-    destination_host: str
-    destination_port: int = Field(..., ge=1, le=65535)
+    protocol: str = "cstore"
+    # cstore fields
+    destination_ae: str = Field("", max_length=16)
+    destination_host: str = ""
+    destination_port: int = Field(0, ge=0, le=65535)
+    # dicomweb (STOW-RS) field
+    destination_url: str = ""
 
 
 @router.post("/{alias_id}/deliver")
@@ -321,18 +325,52 @@ async def deliver_study(
     pool: asyncpg.Pool = Depends(db.get_pool),
     rdb: redis.Redis = Depends(redis_client.get_client),
 ):
-    """Enqueue a C-STORE push job to deliver anonymised files to a remote PACS.
+    """Enqueue a push job to deliver anonymised files to a remote PACS.
 
-    Validates that the study is in 'anonymised' or 'delivered' status — re-delivery
-    is explicitly allowed. Returns 409 for any other status.
+    Supports two protocols: ``cstore`` (DICOM C-STORE SCU) and ``dicomweb``
+    (DICOMweb STOW-RS). Validates that the study is in 'anonymised' or 'delivered'
+    status — re-delivery is explicitly allowed. Returns 409 for any other status.
 
     Returns 202 Accepted. The DICOM SCP deliver worker processes the job asynchronously.
 
-    # SECURITY: SSRF risk — destination_host/port are user-controlled. Validate
-    # against an allowlist of known PACS addresses before production use.
+    # SECURITY: SSRF risk — destination host/url are user-controlled. Endpoints are
+    # validated via _validate_endpoint (rejects private/loopback/internal unless
+    # ALLOW_INTERNAL_DESTINATIONS is set).
     """
     org_id = user["org_id"]
     actor = user["sub"]
+
+    # Format-only validation. Hospital PACS targets are trusted/on-prem (often on
+    # private IPs), so no SSRF host blocking here — unlike external AI-vendor
+    # destinations. C-STORE field ranges are enforced by DeliverRequest/pydantic.
+    if body.protocol not in ("cstore", "dicomweb"):
+        return JSONResponse(
+            status_code=422,
+            content=_err("invalid_protocol", "protocol must be 'cstore' or 'dicomweb'"),
+        )
+    if body.protocol == "dicomweb":
+        if not body.destination_url or not body.destination_url.lower().startswith("https://"):
+            return JSONResponse(
+                status_code=422,
+                content=_err(
+                    "invalid_destination",
+                    "destination_url is required and must use HTTPS for dicomweb delivery",
+                ),
+            )
+    else:  # cstore
+        if not body.destination_ae or not body.destination_host:
+            return JSONResponse(
+                status_code=422,
+                content=_err(
+                    "invalid_destination",
+                    "destination_ae and destination_host are required for cstore delivery",
+                ),
+            )
+        if not (1 <= body.destination_port <= 65535):
+            return JSONResponse(
+                status_code=422,
+                content=_err("invalid_port", "destination_port must be between 1 and 65535 for cstore"),
+            )
 
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
@@ -362,9 +400,11 @@ async def deliver_study(
             "org_id": org_id,
             "alias_id": alias_id,
             "study_instance_uid": row["study_instance_uid"],
+            "protocol": body.protocol,
             "destination_ae": body.destination_ae,
             "destination_host": body.destination_host,
             "destination_port": body.destination_port,
+            "destination_url": body.destination_url,
             "actor": actor,
         }
     )

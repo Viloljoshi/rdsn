@@ -100,9 +100,31 @@ def _row_to_rule(row: dict) -> dict:
 def _validate_result_ae_override(
     override: dict | None, *, allow_internal: bool = False
 ) -> str | None:
-    """Return an error message if result_return_ae_override is invalid, else None."""
+    """Return an error message if result_return_ae_override is invalid, else None.
+
+    The override selects how re-identified AI results are delivered back to the
+    hospital. Two protocols are supported:
+        cstore (default) — requires ae_title / host / port
+        dicomweb         — requires endpoint_url (STOW-RS base URL, HTTPS)
+    """
     if override is None:
         return None
+    protocol = override.get("protocol", "cstore")
+    if protocol not in ("cstore", "dicomweb"):
+        return "result_return_ae_override.protocol must be 'cstore' or 'dicomweb'"
+
+    if protocol == "dicomweb":
+        url = override.get("endpoint_url", "")
+        if not url:
+            return "result_return_ae_override.endpoint_url is required for dicomweb protocol"
+        if not url.lower().startswith("https://"):
+            return "result_return_ae_override.endpoint_url must use HTTPS for dicomweb protocol"
+        parsed = urllib.parse.urlparse(url)
+        if not allow_internal and _is_ssrf_host(parsed.hostname or ""):
+            return "result_return_ae_override.endpoint_url must not target a private, loopback, or internal address"
+        return None
+
+    # cstore
     ae_title = override.get("ae_title", "")
     if not ae_title or not (1 <= len(ae_title) <= 16) or " " in ae_title:
         return "result_return_ae_override.ae_title must be 1–16 characters with no spaces"
