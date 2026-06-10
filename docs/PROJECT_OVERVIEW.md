@@ -59,6 +59,7 @@ lifecycle is observable in a **Next.js dashboard**.
 | **dashboard** | Next.js 15 | 3001 | Operator & admin SPA. |
 | **pacs-simulator** | Flask/Gunicorn | 3002 (opt-in) | Hospital-side demo client: upload studies, watch the pipeline, receive results via inbound SCP. |
 | **ai-vendor-simulator** | pynetdicom + Flask | 3003 + SCP 11115 | Demo AI vendor: accepts anonymised DICOM, returns a mock Structured Report. |
+| **edge_agent** | Python daemon + CLI (client-installed) | outbound-only (Unix control socket) | Runs inside the **client's** secure network: bulk folder ingest, **local** anonymise + PHI vault, forwards only de-identified studies to central, polls for AI results, re-identifies locally, delivers to local PACS. Installed via `scripts/install-edge.sh`. See `docs/edge/README.md`. |
 
 Supporting infra: **MinIO** (S3, buckets `originals/` `anonymised/` `processed/`/`results/`),
 **Valkey 8** (job queues + pub/sub), **PostgreSQL 17 ×2** (`alias_ledger`, `audit_log`),
