@@ -475,3 +475,13 @@ CREATE TABLE IF NOT EXISTS edge_revocations (
     reason     TEXT,
     revoked_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+
+-- ── Edge-origin flag on studies (migration 009) ─────────────────────────────
+-- Marks studies anonymised+vaulted by an edge node (study_instance_uid = alias UID,
+-- no alias_mappings row). The result pipeline branches on edge_id so central never
+-- attempts re-identification for these studies.
+ALTER TABLE studies
+    ADD COLUMN IF NOT EXISTS edge_id TEXT;
+CREATE INDEX IF NOT EXISTS idx_studies_edge_id
+    ON studies (edge_id) WHERE edge_id IS NOT NULL;

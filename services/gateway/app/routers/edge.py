@@ -19,16 +19,49 @@ from datetime import datetime, timedelta, timezone
 
 import asyncpg
 import jwt
-from fastapi import APIRouter, Depends, HTTPException, status
+import redis
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from minio import Minio
 from pydantic import BaseModel
 
-from .. import db
+from shared.queue_names import FORWARD_JOBS
+from shared.study_status import StudyStatus
+
+from .. import db, minio_client, redis_client
 from ..config import GatewaySettings
 from ..dependencies import EDGE_AUDIENCE, _get_settings, require_edge
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/edge", tags=["edge"])
+
+# Modalities held for human review before AI forwarding (mirrors anon_engine).
+_PHI_FLAGGED_MODALITIES = frozenset({"US", "SC", "NM"})
+# DICOM keyword → studies routing column (mirrors anon_engine).
+_ANONYMISED_BUCKET = "anonymised"
+
+
+def _rule_matches(conditions: list, study_tags: dict) -> bool:
+    """AND-logic rule matching (case-insensitive); list values use OR.
+
+    Pure port of anon_engine._rule_matches so the gateway can route edge studies
+    on surviving non-PHI tags (Option 1).
+    """
+    for condition in conditions or []:
+        tag = condition.get("tag")
+        expected = condition.get("value")
+        if not tag or expected is None:
+            continue
+        actual = study_tags.get(tag)
+        if actual is None:
+            return False
+        if isinstance(expected, list):
+            candidates = {str(v).upper() for v in expected if isinstance(v, str)}
+            if str(actual).upper() not in candidates:
+                return False
+        elif str(actual).upper() != str(expected).upper():
+            return False
+    return True
 
 
 class EnrollRequest(BaseModel):
@@ -113,3 +146,132 @@ async def get_config(
         for r in rows
     ]
     return {"org_id": org_id, "profiles": profiles}
+
+
+@router.post("/studies", status_code=status.HTTP_202_ACCEPTED)
+async def ingest_study(
+    alias_id: str = Form(...),
+    alias_study_uid: str = Form(...),
+    modality: str = Form(""),
+    body_part_examined: str = Form(""),
+    study_description: str = Form(""),
+    files: list[UploadFile] = File(...),
+    edge: dict = Depends(require_edge),
+    pool: asyncpg.Pool = Depends(db.get_pool),
+    minio: Minio = Depends(minio_client.get_client),
+    rdb: redis.Redis = Depends(redis_client.get_client),
+) -> dict:
+    """Ingest an ALREADY de-identified study from an enrolled edge node.
+
+    Central never anonymises or stores PHI for edge studies: it writes the
+    de-identified bytes, inserts a studies row at status='anonymised' with
+    study_instance_uid = alias_study_uid (real UID never received) and edge_id set,
+    writes NO alias_mappings row, then routes on surviving non-PHI tags and enqueues
+    FORWARD_JOBS directly (no central anonymise step, no _dispatch_after_anonymised).
+
+    Idempotent: a re-POST of the same alias is a no-op via the
+    studies(org_id, study_instance_uid) unique constraint.
+    """
+    if not files:
+        raise HTTPException(status_code=422, detail="at least one DICOM file is required")
+
+    org_id = edge["org_id"]
+    edge_id = edge["edge_id"]
+
+    # ── Write de-identified bytes to MinIO first (orphan self-heals on retry) ──
+    for i, upload in enumerate(files):
+        raw_name = (upload.filename or "").split("/")[-1].split("\\")[-1]
+        object_name = f"{org_id}/{alias_id}/{raw_name or f'{i}.dcm'}"
+        # Size via sync seek (do NOT await file.seek with a whence arg).
+        upload.file.seek(0, 2)
+        size = upload.file.tell()
+        upload.file.seek(0)
+        minio.put_object(
+            _ANONYMISED_BUCKET, object_name, upload.file, length=size,
+            content_type="application/dicom",
+        )
+
+    # ── Insert the studies row (idempotent) ───────────────────────────────────
+    async with pool.acquire() as conn:
+        inserted = await conn.fetchrow(
+            """
+            INSERT INTO studies (
+                org_id, study_instance_uid, alias_id, alias_study_uid, status,
+                files_received, modality, body_part_examined, study_description, edge_id
+            )
+            VALUES ($1, $2, $3::uuid, $4, $5, $6, $7, $8, $9, $10)
+            ON CONFLICT (org_id, study_instance_uid) DO NOTHING
+            RETURNING id
+            """,
+            org_id, alias_study_uid, alias_id, alias_study_uid, StudyStatus.anonymised,
+            len(files), modality or None, body_part_examined or None,
+            study_description or None, edge_id,
+        )
+
+    if inserted is None:
+        logger.info("edge ingest: alias_id=%s already ingested (idempotent no-op)", alias_id)
+        return {"alias_id": alias_id, "status": "already_ingested"}
+
+    # ── Route on surviving (non-PHI) tags and dispatch ────────────────────────
+    study_tags = {
+        "Modality": modality or None,
+        "BodyPartExamined": body_part_examined or None,
+        "StudyDescription": study_description or None,
+        # Stripped at the edge — rules on these cannot match (Option 1 limitation).
+        "ReferringPhysicianName": None,
+        "InstitutionName": None,
+    }
+
+    async with pool.acquire() as conn:
+        rules = await conn.fetch(
+            """
+            SELECT id, destination_id, conditions
+            FROM routing_rules
+            WHERE org_id = $1 AND enabled = TRUE
+            ORDER BY priority ASC
+            """,
+            org_id,
+        )
+
+    matched_rule_id = matched_destination_id = None
+    for rule in rules:
+        if _rule_matches(rule["conditions"] or [], study_tags):
+            matched_rule_id = rule["id"]
+            matched_destination_id = rule["destination_id"]
+            break
+
+    new_status = StudyStatus.anonymised
+    if matched_rule_id is not None and matched_destination_id is not None:
+        if modality and modality.upper() in _PHI_FLAGGED_MODALITIES:
+            new_status = StudyStatus.pending_review
+        else:
+            new_status = StudyStatus.forwarding
+        async with pool.acquire() as conn:
+            await conn.execute(
+                """
+                UPDATE studies
+                SET status = $1, matched_rule_id = $2, matched_destination_id = $3,
+                    updated_at = now()
+                WHERE org_id = $4 AND study_instance_uid = $5 AND status = $6
+                """,
+                new_status, matched_rule_id, matched_destination_id,
+                org_id, alias_study_uid, StudyStatus.anonymised,
+            )
+        if new_status == StudyStatus.forwarding:
+            rdb.rpush(FORWARD_JOBS, _forward_payload(org_id, alias_id, matched_destination_id))
+
+    logger.info(
+        "edge ingest: alias_id=%s org=%s edge=%s status=%s rule=%s dest=%s files=%d",
+        alias_id, org_id, edge_id, new_status, matched_rule_id, matched_destination_id, len(files),
+    )
+    return {
+        "alias_id": alias_id,
+        "status": new_status,
+        "matched_rule_id": matched_rule_id,
+        "matched_destination_id": matched_destination_id,
+    }
+
+
+def _forward_payload(org_id: str, alias_id: str, destination_id: int) -> str:
+    import json
+    return json.dumps({"org_id": org_id, "alias_id": alias_id, "destination_id": destination_id})

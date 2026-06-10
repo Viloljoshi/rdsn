@@ -168,3 +168,114 @@ async def test_edge_token_rejected_on_admin_route(app):
         resp = await ac.get("/config/auto-send", headers={"Authorization": f"Bearer {_edge_token()}"})
     assert resp.status_code == 401
     app.dependency_overrides.clear()
+
+
+# ── POST /edge/studies (pre-anonymised ingest) ────────────────────────────────
+
+
+def _make_ingest_pool(*, insert_result, rules):
+    """Pool whose conn answers: revocation (None) → INSERT RETURNING → rules fetch."""
+    conn = AsyncMock()
+    conn.fetchrow.side_effect = [None, insert_result]  # revocation check, then INSERT
+    conn.fetch.return_value = rules
+    conn.execute.return_value = "UPDATE 1"
+    pool = MagicMock()
+
+    @asynccontextmanager
+    async def _acquire():
+        yield conn
+
+    pool.acquire = _acquire
+    return pool, conn
+
+
+def _wire_ingest(app, pool):
+    from app import db, minio_client, redis_client
+    from app.dependencies import _get_settings
+    minio = MagicMock()
+    rdb = MagicMock()
+    app.dependency_overrides[_get_settings] = lambda: _make_settings()
+    app.dependency_overrides[db.get_pool] = lambda: pool
+    app.dependency_overrides[minio_client.get_client] = lambda: minio
+    app.dependency_overrides[redis_client.get_client] = lambda: rdb
+    return minio, rdb
+
+
+_ALIAS = "550e8400-e29b-41d4-a716-446655440000"
+
+
+@pytest.mark.asyncio
+async def test_ingest_matching_rule_forwards(app):
+    rules = [{"id": 5, "destination_id": 9, "conditions": [{"tag": "Modality", "value": "MR"}]}]
+    pool, conn = _make_ingest_pool(insert_result={"id": 1}, rules=rules)
+    minio, rdb = _wire_ingest(app, pool)
+    async with await _client(app) as ac:
+        resp = await ac.post(
+            "/edge/studies",
+            headers={"Authorization": f"Bearer {_edge_token()}"},
+            data={"alias_id": _ALIAS, "alias_study_uid": "1.2.3.4", "modality": "MR"},
+            files=[("files", ("a.dcm", b"DICOMBYTESA", "application/dicom"))],
+        )
+    assert resp.status_code == 202
+    body = resp.json()
+    assert body["status"] == "forwarding"
+    assert body["matched_destination_id"] == 9
+    minio.put_object.assert_called_once()
+    rdb.rpush.assert_called_once()
+    # forward payload carries the matched destination
+    queue, payload = rdb.rpush.call_args.args
+    assert queue == "forward_jobs"
+    import json
+    assert json.loads(payload)["destination_id"] == 9
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_ingest_no_matching_rule_holds_at_anonymised(app):
+    rules = [{"id": 5, "destination_id": 9, "conditions": [{"tag": "Modality", "value": "CT"}]}]
+    pool, conn = _make_ingest_pool(insert_result={"id": 1}, rules=rules)
+    minio, rdb = _wire_ingest(app, pool)
+    async with await _client(app) as ac:
+        resp = await ac.post(
+            "/edge/studies",
+            headers={"Authorization": f"Bearer {_edge_token()}"},
+            data={"alias_id": _ALIAS, "alias_study_uid": "1.2.3.4", "modality": "MR"},
+            files=[("files", ("a.dcm", b"DICOMBYTESA", "application/dicom"))],
+        )
+    assert resp.status_code == 202
+    assert resp.json()["status"] == "anonymised"
+    rdb.rpush.assert_not_called()
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_ingest_idempotent_on_conflict(app):
+    # INSERT ... ON CONFLICT DO NOTHING RETURNING id → None means already ingested
+    pool, conn = _make_ingest_pool(insert_result=None, rules=[])
+    minio, rdb = _wire_ingest(app, pool)
+    async with await _client(app) as ac:
+        resp = await ac.post(
+            "/edge/studies",
+            headers={"Authorization": f"Bearer {_edge_token()}"},
+            data={"alias_id": _ALIAS, "alias_study_uid": "1.2.3.4", "modality": "MR"},
+            files=[("files", ("a.dcm", b"DICOMBYTESA", "application/dicom"))],
+        )
+    assert resp.status_code == 202
+    assert resp.json()["status"] == "already_ingested"
+    rdb.rpush.assert_not_called()  # no double-forward on re-POST
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_ingest_rejects_admin_token(app):
+    pool, conn = _make_ingest_pool(insert_result={"id": 1}, rules=[])
+    _wire_ingest(app, pool)
+    async with await _client(app) as ac:
+        resp = await ac.post(
+            "/edge/studies",
+            headers={"Authorization": f"Bearer {_admin_token()}"},
+            data={"alias_id": _ALIAS, "alias_study_uid": "1.2.3.4"},
+            files=[("files", ("a.dcm", b"DICOMBYTESA", "application/dicom"))],
+        )
+    assert resp.status_code == 401
+    app.dependency_overrides.clear()
