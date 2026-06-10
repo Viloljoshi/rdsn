@@ -622,3 +622,13 @@ def test_unknown_profile_action_falls_back_to_remove():
 
     ds = pydicom.dcmread(io.BytesIO(result_bytes))
     assert Tag(0x0010, 0x0010) not in ds
+
+
+def test_anonymise_reexported_from_shared():
+    """anon_engine.anonymise re-exports the shared implementation (same objects)."""
+    import anon_engine.anonymise as shim
+    import shared.anonymise as canonical
+
+    assert shim.anonymise is canonical.anonymise
+    assert shim.extract_phi is canonical.extract_phi
+    assert shim._PHI_TAGS is canonical._PHI_TAGS

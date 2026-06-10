@@ -116,3 +116,11 @@ class TestReidentifyDicom:
         ds = pydicom.dcmread(io.BytesIO(result))
         # SOPInstanceUID was not in phi_tags — must be preserved
         assert ds.SOPInstanceUID == "9.8.7.6.5"
+
+
+def test_reidentify_reexported_from_shared():
+    """result_engine.reidentify re-exports the shared implementation (same object)."""
+    import result_engine.reidentify as shim
+    import shared.reidentify as canonical
+
+    assert shim.reidentify_dicom is canonical.reidentify_dicom
