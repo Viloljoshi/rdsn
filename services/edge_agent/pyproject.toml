@@ -1,0 +1,21 @@
+[project]
+name = "edge_agent"
+version = "0.1.0"
+description = "RadiantShield — Edge Node + CLI (local bulk anonymisation in the client's secure network)"
+requires-python = ">=3.12"
+dependencies = [
+    "shared",
+    "pydicom>=3.0.2",
+    "pynetdicom>=2.1",
+    "requests>=2.32",
+    "cryptography>=42",
+    "typer>=0.12",
+    "prometheus-client>=0.20",
+]
+
+[project.scripts]
+radiantshield = "edge_agent.cli:app"
+radiantshield-agent = "edge_agent.main:run"
+
+[tool.uv.sources]
+shared = { workspace = true }
