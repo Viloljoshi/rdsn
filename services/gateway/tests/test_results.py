@@ -80,11 +80,12 @@ def app(monkeypatch, mock_conn, mock_minio, mock_redis):
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 
-def _study_row(status: str = "forwarded") -> dict:
+def _study_row(status: str = "forwarded", edge_id=None) -> dict:
     return {
         "org_id": ORG_ID,
         "status": status,
         "matched_destination_id": DEST_ID,
+        "edge_id": edge_id,
     }
 
 
@@ -365,3 +366,32 @@ async def test_webhook_enqueues_reidentify_job_with_correct_fields(app, mock_con
     assert job["alias_id"] == ALIAS_ID
     assert "result_key" in job
     assert isinstance(job["is_dicom"], bool)
+
+
+@pytest.mark.asyncio
+async def test_webhook_edge_origin_holds_for_poll_no_enqueue(app, mock_conn, mock_minio, mock_redis):
+    """An edge-origin study (edge_id set) is held at ai_result_available, NOT re-identified.
+
+    Central has no PHI vault entry for it — enqueuing reidentify would 404 and lose
+    the patient's result. The edge polls and re-identifies locally instead.
+    """
+    payload = b"RESULT"
+    mock_conn.fetchrow.side_effect = [_study_row(edge_id="edge-xyz"), _dest_row()]
+    mock_conn.execute = AsyncMock()
+
+    with patch("app.routers.results._gateway_settings") as mock_settings:
+        mock_settings.return_value.credentials_encryption_key = _TEST_ENC_KEY_B64
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.post(
+                f"/results/{ALIAS_ID}",
+                content=payload,
+                headers={"X-Signature-SHA256": _hmac_sig(payload)},
+            )
+
+    assert resp.status_code == 200
+    # status advanced to ai_result_available, NOT results_received
+    exec_args = mock_conn.execute.call_args.args
+    assert "ai_result_available" in str(exec_args[1])
+    # and NO reidentify job was enqueued
+    mock_redis.rpush.assert_not_called()

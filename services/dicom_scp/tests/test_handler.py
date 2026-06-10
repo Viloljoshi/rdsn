@@ -703,11 +703,11 @@ def test_is_ai_result_sop_empty_false():
 
 
 def _make_result_db_factory(alias_id=ALIAS_ID, org_id=ORG_ID, study_id=42,
-                             known_vendor=False, study_found=True):
+                             known_vendor=False, study_found=True, edge_id=None):
     """Build a db_factory mock for result ingest path.
 
-    First call (study lookup): returns (study_id, alias_id, org_id, ae, host, port)
-                               or None if study_found=False.
+    First call (study lookup): returns
+        (study_id, alias_id, org_id, ae, host, port, edge_id) or None.
     Second call (vendor check): returns (1,) if known_vendor else None.
     Third call (status update): succeeds silently (rowcount=1).
     """
@@ -719,7 +719,7 @@ def _make_result_db_factory(alias_id=ALIAS_ID, org_id=ORG_ID, study_id=42,
     cur1.__enter__ = MagicMock(return_value=cur1)
     cur1.__exit__ = MagicMock(return_value=False)
     if study_found:
-        cur1.fetchone.return_value = (study_id, alias_id, org_id, "PACS", "10.0.0.1", 11112)
+        cur1.fetchone.return_value = (study_id, alias_id, org_id, "PACS", "10.0.0.1", 11112, edge_id)
     else:
         cur1.fetchone.return_value = None
     conn1.cursor.return_value = cur1
@@ -745,6 +745,7 @@ def _make_result_db_factory(alias_id=ALIAS_ID, org_id=ORG_ID, study_id=42,
     conn3.cursor.return_value = cur3
 
     factory = MagicMock(side_effect=[conn1, conn2, conn3])
+    factory._status_cursor = cur3  # exposed so tests can inspect the status UPDATE
     return factory
 
 
@@ -795,6 +796,26 @@ def test_result_store_redis_lpush_called(settings, minio_mock, redis_mock):
     assert payload["org_id"] == ORG_ID
     assert payload["sop_class_uid"] == SR_UID
     assert "minio_key" in payload
+
+
+def test_edge_origin_result_held_for_poll_no_enqueue(settings, minio_mock, redis_mock):
+    """An edge-origin study (edge_id set) must NOT enqueue RESULT_INGEST_JOBS.
+
+    Central has no PHI vault entry for it — re-identification would 404. The result
+    is stored and held at ai_result_available for the edge to poll.
+    """
+    db_factory = _make_result_db_factory(edge_id="edge-xyz")
+    handler = _make_handler(settings, minio_mock, redis_mock, db_factory)
+    event = _make_result_event()
+
+    result = handler(event)
+
+    assert result == STATUS_SUCCESS
+    minio_mock.put_object.assert_called_once()  # result still stored
+    redis_mock.lpush.assert_not_called()        # but NOT sent for central re-id
+    # status update set ai_result_available (not ai_result_received)
+    status_calls = " ".join(str(c) for c in db_factory._status_cursor.execute.call_args_list)
+    assert "ai_result_available" in status_calls
 
 
 def test_result_store_study_not_found_returns_success_no_minio(settings, minio_mock, redis_mock):

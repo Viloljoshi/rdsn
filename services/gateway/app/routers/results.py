@@ -114,7 +114,7 @@ async def receive_result(
     async with pool.acquire() as conn:
         study_row = await conn.fetchrow(
             """
-            SELECT org_id, status, matched_destination_id
+            SELECT org_id, status, matched_destination_id, edge_id
             FROM studies
             WHERE alias_id = $1::uuid
             """,
@@ -204,7 +204,25 @@ async def receive_result(
         alias_id, result_key, is_dicom, len(body),
     )
 
-    # ── Advance status to results_received ────────────────────────────────────
+    # ── Edge-origin: central holds no PHI vault entry, so it must NOT re-identify.
+    #    Hold the de-identified result at ai_result_available for the edge to poll;
+    #    do NOT enqueue REIDENTIFY_JOBS (which would 404 on the absent ledger). ──
+    if study_row["edge_id"] is not None:
+        async with pool.acquire() as conn:
+            await conn.execute(
+                """
+                UPDATE studies
+                SET status = $1, updated_at = now()
+                WHERE alias_id = $2::uuid AND status = $3
+                """,
+                StudyStatus.ai_result_available,
+                alias_id,
+                StudyStatus.forwarded,
+            )
+        logger.info("edge result held for poll: alias_id=%s (no central re-id)", alias_id)
+        return {"status": "accepted"}
+
+    # ── Central-origin: advance to results_received and enqueue re-identification ─
     async with pool.acquire() as conn:
         await conn.execute(
             """

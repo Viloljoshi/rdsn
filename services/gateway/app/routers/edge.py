@@ -13,16 +13,20 @@ in Units 4 and 5.
 """
 
 import logging
+import os
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
+from typing import Iterator
 
 import asyncpg
 import jwt
 import redis
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi.responses import StreamingResponse
 from minio import Minio
 from pydantic import BaseModel
+from stream_zip import ZIP_64, stream_zip
 
 from shared.queue_names import FORWARD_JOBS
 from shared.study_status import StudyStatus
@@ -275,3 +279,145 @@ async def ingest_study(
 def _forward_payload(org_id: str, alias_id: str, destination_id: int) -> str:
     import json
     return json.dumps({"org_id": org_id, "alias_id": alias_id, "destination_id": destination_id})
+
+
+_RESULTS_BUCKET = "results"
+
+
+def _minio_chunks(minio: Minio, bucket: str, key: str) -> Iterator[bytes]:
+    """Lazily yield chunks from a MinIO object for stream_zip."""
+    response = minio.get_object(bucket, key)
+    try:
+        yield from response.stream(65536)
+    finally:
+        response.close()
+        response.release_conn()
+
+
+def _result_objects(minio: Minio, org_id: str, alias_id: str) -> list[tuple[str, str]]:
+    """Locate de-identified result objects for an edge study.
+
+    Results land in one of two places depending on the return path:
+      - C-STORE return (dicom_scp): bucket 'anonymised', {org}/{alias}/results/
+      - HTTP webhook return (gateway): bucket 'results', results/{org}/{alias}/
+    Returns a list of (bucket, key). All objects are returned (no truncation).
+    """
+    found: list[tuple[str, str]] = []
+    for obj in minio.list_objects(_ANONYMISED_BUCKET, prefix=f"{org_id}/{alias_id}/results/", recursive=True):
+        found.append((_ANONYMISED_BUCKET, obj.object_name))
+    if not found:
+        for obj in minio.list_objects(_RESULTS_BUCKET, prefix=f"results/{org_id}/{alias_id}/", recursive=True):
+            found.append((_RESULTS_BUCKET, obj.object_name))
+    return found
+
+
+@router.get("/results")
+async def list_results(
+    since: str | None = Query(None),
+    edge: dict = Depends(require_edge),
+    pool: asyncpg.Pool = Depends(db.get_pool),
+) -> dict:
+    """List edge-origin studies whose de-identified AI result is ready for poll.
+
+    Returns alias_ids in status ai_result_available for the edge's org. The edge
+    pulls each, re-identifies locally, delivers to its PACS, then acks.
+    """
+    org_id = edge["org_id"]
+    async with pool.acquire() as conn:
+        if since:
+            rows = await conn.fetch(
+                """
+                SELECT alias_id::text AS alias_id, updated_at
+                FROM studies
+                WHERE org_id = $1 AND edge_id IS NOT NULL AND status = $2
+                  AND updated_at > $3::timestamptz
+                ORDER BY updated_at ASC
+                """,
+                org_id, StudyStatus.ai_result_available, since,
+            )
+        else:
+            rows = await conn.fetch(
+                """
+                SELECT alias_id::text AS alias_id, updated_at
+                FROM studies
+                WHERE org_id = $1 AND edge_id IS NOT NULL AND status = $2
+                ORDER BY updated_at ASC
+                """,
+                org_id, StudyStatus.ai_result_available,
+            )
+    return {
+        "results": [
+            {"alias_id": r["alias_id"], "updated_at": r["updated_at"].isoformat()}
+            for r in rows
+        ]
+    }
+
+
+@router.get("/results/{alias_id}")
+async def download_result(
+    alias_id: str,
+    edge: dict = Depends(require_edge),
+    pool: asyncpg.Pool = Depends(db.get_pool),
+    minio: Minio = Depends(minio_client.get_client),
+) -> StreamingResponse:
+    """Stream the de-identified AI result(s) for an edge study as a ZIP.
+
+    All result objects are included (no truncation for multi-SOP results). The
+    edge unzips, re-identifies each with its local vault, and delivers to the PACS.
+    """
+    org_id = edge["org_id"]
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            SELECT 1 FROM studies
+            WHERE org_id = $1 AND alias_id = $2::uuid AND edge_id IS NOT NULL
+              AND status = $3
+            """,
+            org_id, alias_id, StudyStatus.ai_result_available,
+        )
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No result available")
+
+    objects = _result_objects(minio, org_id, alias_id)
+    if not objects:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No result objects found")
+
+    mtime = datetime.now(tz=timezone.utc)
+
+    def _members():
+        for bucket, key in objects:
+            yield (os.path.basename(key), mtime, 0o600, ZIP_64, _minio_chunks(minio, bucket, key))
+
+    return StreamingResponse(
+        stream_zip(_members()),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="result_{alias_id}.zip"',
+                 "X-Accel-Buffering": "no"},
+    )
+
+
+@router.post("/results/{alias_id}/ack")
+async def ack_result(
+    alias_id: str,
+    edge: dict = Depends(require_edge),
+    pool: asyncpg.Pool = Depends(db.get_pool),
+) -> dict:
+    """Mark an edge study's result delivered — called ONLY after local PACS delivery.
+
+    Acking on download (rather than after delivery) would lose the result if the
+    edge crashed between download and delivery. Guarded conditional UPDATE makes a
+    double-ack a no-op.
+    """
+    org_id = edge["org_id"]
+    async with pool.acquire() as conn:
+        result = await conn.execute(
+            """
+            UPDATE studies
+            SET status = $1, updated_at = now()
+            WHERE org_id = $2 AND alias_id = $3::uuid AND edge_id IS NOT NULL
+              AND status = $4
+            """,
+            StudyStatus.ai_result_delivered, org_id, alias_id, StudyStatus.ai_result_available,
+        )
+    advanced = result.endswith(" 1")
+    return {"alias_id": alias_id, "status": StudyStatus.ai_result_delivered if advanced else "noop"}

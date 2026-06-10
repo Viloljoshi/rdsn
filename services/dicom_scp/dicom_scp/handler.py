@@ -20,7 +20,6 @@ import re
 import threading
 import uuid
 from collections.abc import Callable
-from collections import defaultdict
 
 from shared.event_publisher import publish_study_status
 from shared.queue_names import ANON_JOBS, RESULT_INGEST_JOBS
@@ -68,7 +67,7 @@ def _handle_result_store(event, raw_bytes, study_uid, sop_class_uid, sop_uid,
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    SELECT id, alias_id, org_id, source_ae_title, source_host, source_port
+                    SELECT id, alias_id, org_id, source_ae_title, source_host, source_port, edge_id
                     FROM studies
                     WHERE study_instance_uid = %s OR alias_study_uid = %s
                     LIMIT 1
@@ -87,7 +86,7 @@ def _handle_result_store(event, raw_bytes, study_uid, sop_class_uid, sop_uid,
         # Accept C-STORE but don't store (R9)
         return STATUS_SUCCESS
 
-    study_id, alias_id, org_id, source_ae_title, source_host, source_port = row
+    study_id, alias_id, org_id, source_ae_title, source_host, source_port, edge_id = row
     alias_id_str = str(alias_id)
 
     # 2. Check if sending AE is a known vendor (soft check — proceed regardless)
@@ -123,7 +122,30 @@ def _handle_result_store(event, raw_bytes, study_uid, sop_class_uid, sop_uid,
         logger.error("Failed to store result SOP to MinIO: %s", exc, exc_info=exc)
         return STATUS_SUCCESS  # Accept anyway — don't fail vendor's C-STORE
 
-    # 4. Update study status to ai_result_received
+    # 4. Edge-origin studies have NO central PHI vault entry — central must NOT
+    #    re-identify them (the ledger lookup would 404 and the result would be lost).
+    #    Hold the de-identified result at ai_result_available for the edge to poll,
+    #    and do NOT enqueue RESULT_INGEST_JOBS.
+    if edge_id is not None:
+        conn3 = db_factory()
+        try:
+            with conn3:
+                with conn3.cursor() as cur:
+                    cur.execute(
+                        "UPDATE studies SET status = %s WHERE id = %s",
+                        ("ai_result_available", study_id),
+                    )
+        except Exception as exc:
+            logger.error("Failed to set ai_result_available for edge result: %s", exc, exc_info=exc)
+        finally:
+            conn3.close()
+        logger.info(
+            "edge result held for poll: alias_id=%s sop_class=%s minio_key=%s (no central re-id)",
+            alias_id_str, sop_class_uid, minio_key,
+        )
+        return STATUS_SUCCESS
+
+    # 4b. Central-origin study: update status to ai_result_received
     conn3 = db_factory()
     try:
         with conn3:
@@ -137,7 +159,7 @@ def _handle_result_store(event, raw_bytes, study_uid, sop_class_uid, sop_uid,
     finally:
         conn3.close()
 
-    # 5. Enqueue result ingest job
+    # 5. Enqueue result ingest job (central re-identification path)
     job = {
         "study_id": study_id,
         "alias_id": alias_id_str,

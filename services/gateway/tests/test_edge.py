@@ -279,3 +279,69 @@ async def test_ingest_rejects_admin_token(app):
         )
     assert resp.status_code == 401
     app.dependency_overrides.clear()
+
+
+# ── Result polling + ack ──────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_list_results_returns_available(app):
+    from datetime import datetime, timezone
+    conn = AsyncMock()
+    conn.fetchrow.return_value = None  # require_edge revocation check
+    conn.fetch.return_value = [
+        {"alias_id": _ALIAS, "updated_at": datetime(2026, 6, 10, tzinfo=timezone.utc)}
+    ]
+    pool = MagicMock()
+
+    @asynccontextmanager
+    async def _acquire():
+        yield conn
+
+    pool.acquire = _acquire
+    _wire(app, _make_settings(), pool)
+    async with await _client(app) as ac:
+        resp = await ac.get("/edge/results", headers={"Authorization": f"Bearer {_edge_token()}"})
+    assert resp.status_code == 200
+    assert resp.json()["results"][0]["alias_id"] == _ALIAS
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_ack_advances_only_from_available(app):
+    conn = AsyncMock()
+    conn.fetchrow.return_value = None       # revocation check
+    conn.execute.return_value = "UPDATE 1"  # advanced
+    pool = MagicMock()
+
+    @asynccontextmanager
+    async def _acquire():
+        yield conn
+
+    pool.acquire = _acquire
+    _wire(app, _make_settings(), pool)
+    async with await _client(app) as ac:
+        resp = await ac.post(f"/edge/results/{_ALIAS}/ack", headers={"Authorization": f"Bearer {_edge_token()}"})
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "ai_result_delivered"
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_ack_noop_when_not_available(app):
+    conn = AsyncMock()
+    conn.fetchrow.return_value = None       # revocation check
+    conn.execute.return_value = "UPDATE 0"  # nothing matched (already delivered / wrong state)
+    pool = MagicMock()
+
+    @asynccontextmanager
+    async def _acquire():
+        yield conn
+
+    pool.acquire = _acquire
+    _wire(app, _make_settings(), pool)
+    async with await _client(app) as ac:
+        resp = await ac.post(f"/edge/results/{_ALIAS}/ack", headers={"Authorization": f"Bearer {_edge_token()}"})
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "noop"
+    app.dependency_overrides.clear()
