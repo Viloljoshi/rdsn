@@ -28,6 +28,7 @@ from .routers.audit import router as audit_router
 from .routers.auth_proxy import router as auth_proxy_router
 from .routers.config import router as config_router
 from .routers.destinations import router as destinations_router
+from .routers.edge import router as edge_router
 from .routers.health import health_router
 from .routers.profiles import router as profiles_router
 from .routers.results import router as results_router
@@ -129,6 +130,9 @@ def create_app() -> FastAPI:
     app.include_router(profiles_router)
     # Webhook endpoint — no JWT auth, uses its own HMAC/bearer per-destination auth
     app.include_router(results_router)
+    # Edge node control plane — /edge/enroll is secret-gated; /edge/* data routes
+    # authenticate with edge JWTs (aud="edge") via require_edge.
+    app.include_router(edge_router)
     # Review workflow — approve/reject PHI-flagged studies (admin only for mutations)
     app.include_router(review_router)
     # Demo tooling — 404s unless DEMO_MODE=true

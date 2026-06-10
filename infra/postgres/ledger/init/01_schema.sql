@@ -464,3 +464,14 @@ SELECT NULL,
 WHERE NOT EXISTS (
   SELECT 1 FROM anon_profiles WHERE name = 'Research' AND is_preset = TRUE
 );
+
+
+-- ── Edge enrollment: revocation list (migration 008) ────────────────────────
+-- Enrolled edge nodes authenticate with a long-lived edge JWT (aud="edge").
+-- require_edge checks this table to cut off a decommissioned/compromised edge.
+CREATE TABLE IF NOT EXISTS edge_revocations (
+    edge_id    TEXT        PRIMARY KEY,
+    org_id     TEXT        NOT NULL,
+    reason     TEXT,
+    revoked_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

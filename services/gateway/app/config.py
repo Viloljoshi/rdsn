@@ -18,6 +18,14 @@ class GatewaySettings(BaseAppSettings):
     # No default — gateway refuses to start if JWT_SECRET is not set.
     jwt_secret: str
 
+    # ── Edge enrollment / auth ───────────────────────────────────────────────
+    # Edge JWTs are signed with a SEPARATE key (aud="edge") so a leaked edge
+    # token — which lives on a lower-trust client host — is not a valid central
+    # admin credential. Enrollment is disabled unless both are set.
+    edge_jwt_secret: str = ""        # distinct from jwt_secret; empty disables edge auth
+    edge_enroll_secret: str = ""     # per-org, short-TTL/rotatable; empty disables enrollment
+    edge_token_expire_hours: int = 720  # bounded lifetime; edge re-enrolls to refresh
+
     # CORS — dashboard origin (comma-separated for multiple origins).
     frontend_origin: str = "http://localhost:3001"
 

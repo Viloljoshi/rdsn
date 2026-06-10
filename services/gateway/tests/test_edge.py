@@ -1,0 +1,170 @@
+"""Tests for the edge control-plane: enrollment, edge auth, audience separation, config."""
+
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock, MagicMock
+
+import jwt
+import pytest
+from httpx import ASGITransport, AsyncClient
+
+JWT_SECRET = "user_admin_secret_32_bytes_xyz!!"
+EDGE_SECRET = "edge_signing_secret_32_bytes_xy!"
+ENROLL_SECRET = "enroll-secret-rotate-me"
+ORG_ID = "demo-org"
+
+
+def _admin_token() -> str:
+    now = datetime.now(tz=timezone.utc)
+    # No `aud` claim — a normal user/admin token.
+    return jwt.encode(
+        {"sub": "admin", "org_id": ORG_ID, "role": "admin", "iat": now,
+         "exp": now + timedelta(hours=1)},
+        JWT_SECRET, algorithm="HS256",
+    )
+
+
+def _edge_token(edge_id="edge-1", org=ORG_ID, secret=EDGE_SECRET, aud="edge", role="edge", expired=False) -> str:
+    now = datetime.now(tz=timezone.utc)
+    exp = now - timedelta(hours=1) if expired else now + timedelta(hours=1)
+    payload = {"sub": edge_id, "edge_id": edge_id, "org_id": org, "role": role,
+               "jti": "j1", "iat": now, "exp": exp}
+    if aud is not None:
+        payload["aud"] = aud
+    return jwt.encode(payload, secret, algorithm="HS256")
+
+
+def _make_pool(*, revoked=False, profiles=None):
+    conn = AsyncMock()
+    conn.fetchrow.return_value = {"x": 1} if revoked else None      # require_edge revocation check
+    conn.fetch.return_value = profiles if profiles is not None else []  # config profiles
+    pool = MagicMock()
+
+    @asynccontextmanager
+    async def _acquire():
+        yield conn
+
+    pool.acquire = _acquire
+    return pool
+
+
+def _make_settings(**overrides):
+    from app.config import GatewaySettings
+    base = dict(
+        jwt_secret=JWT_SECRET,
+        edge_jwt_secret=EDGE_SECRET,
+        edge_enroll_secret=ENROLL_SECRET,
+        edge_token_expire_hours=720,
+    )
+    base.update(overrides)
+    return GatewaySettings(**base)
+
+
+@pytest.fixture
+def app(monkeypatch):
+    monkeypatch.setenv("JWT_SECRET", JWT_SECRET)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://x:x@localhost/x")
+    monkeypatch.setenv("CREDENTIALS_ENCRYPTION_KEY", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+    from app.main import create_app
+    return create_app()
+
+
+def _wire(app, settings, pool):
+    from app import db
+    from app.dependencies import _get_settings
+    app.dependency_overrides[_get_settings] = lambda: settings
+    app.dependency_overrides[db.get_pool] = lambda: pool
+
+
+async def _client(app):
+    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+
+
+# ── Enrollment ──────────────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_enroll_valid_secret_issues_edge_token(app):
+    _wire(app, _make_settings(), _make_pool())
+    async with await _client(app) as ac:
+        resp = await ac.post("/edge/enroll", json={"org_id": ORG_ID, "enroll_secret": ENROLL_SECRET})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["org_id"] == ORG_ID and body["edge_id"]
+    # Token is a valid edge token (aud=edge, role=edge), signed with the EDGE secret.
+    decoded = jwt.decode(body["edge_token"], EDGE_SECRET, algorithms=["HS256"], audience="edge")
+    assert decoded["role"] == "edge" and decoded["edge_id"] == body["edge_id"]
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_enroll_bad_secret_rejected(app):
+    _wire(app, _make_settings(), _make_pool())
+    async with await _client(app) as ac:
+        resp = await ac.post("/edge/enroll", json={"org_id": ORG_ID, "enroll_secret": "wrong"})
+    assert resp.status_code == 401
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_enroll_404_when_not_configured(app):
+    _wire(app, _make_settings(edge_jwt_secret="", edge_enroll_secret=""), _make_pool())
+    async with await _client(app) as ac:
+        resp = await ac.post("/edge/enroll", json={"org_id": ORG_ID, "enroll_secret": ENROLL_SECRET})
+    assert resp.status_code == 404
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_edge_token_not_signed_by_user_secret(app):
+    """An issued edge token must NOT validate against the user/admin jwt_secret."""
+    _wire(app, _make_settings(), _make_pool())
+    async with await _client(app) as ac:
+        resp = await ac.post("/edge/enroll", json={"org_id": ORG_ID, "enroll_secret": ENROLL_SECRET})
+    token = resp.json()["edge_token"]
+    with pytest.raises(jwt.InvalidTokenError):
+        jwt.decode(token, JWT_SECRET, algorithms=["HS256"], audience="edge")
+    app.dependency_overrides.clear()
+
+
+# ── /edge/config + audience separation ────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_config_with_edge_token(app):
+    profiles = [{"id": 1, "name": "Strict", "base_profile": "strict", "tag_actions": {}}]
+    _wire(app, _make_settings(), _make_pool(profiles=profiles))
+    async with await _client(app) as ac:
+        resp = await ac.get("/edge/config", headers={"Authorization": f"Bearer {_edge_token()}"})
+    assert resp.status_code == 200
+    assert resp.json()["profiles"][0]["name"] == "Strict"
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_config_rejects_admin_token(app):
+    """An admin token (no aud, signed with jwt_secret) must not pass require_edge."""
+    _wire(app, _make_settings(), _make_pool())
+    async with await _client(app) as ac:
+        resp = await ac.get("/edge/config", headers={"Authorization": f"Bearer {_admin_token()}"})
+    assert resp.status_code == 401
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_config_rejects_revoked_edge(app):
+    _wire(app, _make_settings(), _make_pool(revoked=True))
+    async with await _client(app) as ac:
+        resp = await ac.get("/edge/config", headers={"Authorization": f"Bearer {_edge_token()}"})
+    assert resp.status_code == 401
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_edge_token_rejected_on_admin_route(app):
+    """An edge token (aud=edge) must be rejected by get_current_user on a normal route."""
+    _wire(app, _make_settings(), _make_pool())
+    async with await _client(app) as ac:
+        resp = await ac.get("/config/auto-send", headers={"Authorization": f"Bearer {_edge_token()}"})
+    assert resp.status_code == 401
+    app.dependency_overrides.clear()
