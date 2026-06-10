@@ -47,7 +47,7 @@ def env(tmp_path):
 
 
 def _forwarded_study(state):
-    row = state.register_study("sk-1", ORG, modality="MR")
+    state.register_study("sk-1", ORG, modality="MR")
     for frm, to in [
         (EdgeStatus.PENDING, EdgeStatus.ANONYMISING),
         (EdgeStatus.ANONYMISING, EdgeStatus.ANONYMISED),

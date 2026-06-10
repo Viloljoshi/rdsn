@@ -1,6 +1,5 @@
 """Tests for edge_agent.ingest — recursive folder anonymise → vault → staging."""
 
-import io
 import os
 
 import pydicom

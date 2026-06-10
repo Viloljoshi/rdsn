@@ -1,6 +1,5 @@
 """Tests for edge_agent.forward — outbound forward with retry-on-failure."""
 
-import os
 from unittest.mock import MagicMock
 
 import pytest
@@ -25,7 +24,7 @@ def state(tmp_path):
 
 
 def _ready_study(state, study_key="sk-1", modality="MR"):
-    row = state.register_study(study_key, ORG, modality=modality)
+    state.register_study(study_key, ORG, modality=modality)
     # walk pending → anonymising → anonymised
     state.transition(study_key, EdgeStatus.PENDING, EdgeStatus.ANONYMISING)
     state.transition(study_key, EdgeStatus.ANONYMISING, EdgeStatus.ANONYMISED)
@@ -84,7 +83,8 @@ def test_only_anonymised_studies_are_forwarded(state, tmp_path):
     state.register_study("sk-pending", ORG)
     row = _ready_study(state, study_key="sk-ready")
     staging = _staged(tmp_path, row["alias_id"])
-    resp = MagicMock(); resp.raise_for_status = MagicMock()
+    resp = MagicMock()
+    resp.raise_for_status = MagicMock()
     post = MagicMock(return_value=resp)
     fwd = Forwarder(state=state, staging_dir=staging, central_url="https://c.example.com",
                     edge_token="tok", post_fn=post)

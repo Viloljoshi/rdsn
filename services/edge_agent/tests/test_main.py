@@ -2,12 +2,10 @@
 
 import json
 import os
-import socket
 import threading
 import time
 from unittest.mock import MagicMock
 
-import pydicom
 import pytest
 from pydicom.dataset import FileDataset, FileMetaDataset
 from pydicom.uid import ExplicitVRLittleEndian, generate_uid

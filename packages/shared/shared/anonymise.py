@@ -38,12 +38,12 @@ import pydicom
 # private elements (e.g. GE tag 0009,109D) that pydicom cannot parse strictly.
 pydicom.config.convert_wrong_length_to_UN = True
 
-from pydicom.dataset import Dataset
-from pydicom.sequence import Sequence
-from pydicom.tag import Tag
-from pydicom.uid import generate_uid
+from pydicom.dataset import Dataset  # noqa: E402
+from pydicom.sequence import Sequence  # noqa: E402
+from pydicom.tag import Tag  # noqa: E402
+from pydicom.uid import generate_uid  # noqa: E402
 
-from shared.validation import _VR_DUMMY_VALUES  # single source of truth for dummy values
+from shared.validation import _VR_DUMMY_VALUES  # noqa: E402  single source of truth for dummy values
 
 logger = logging.getLogger(__name__)
 
