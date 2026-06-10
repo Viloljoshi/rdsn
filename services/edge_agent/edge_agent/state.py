@@ -177,6 +177,13 @@ class EdgeState:
             ).fetchone()
         return dict(row) if row is not None else None
 
+    def get_by_alias_id(self, alias_id: str) -> dict | None:
+        with closing(self._connect()) as conn:
+            row = conn.execute(
+                "SELECT * FROM edge_studies WHERE alias_id = ?", (alias_id,)
+            ).fetchone()
+        return dict(row) if row is not None else None
+
     def list_by_status(self, status: str) -> list[dict]:
         with closing(self._connect()) as conn:
             rows = conn.execute(
