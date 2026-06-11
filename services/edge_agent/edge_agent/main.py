@@ -15,6 +15,7 @@ free of socket/thread plumbing so they can be unit-tested directly.
 import json
 import logging
 import os
+import signal
 import socket
 import threading
 from dataclasses import dataclass
@@ -27,6 +28,7 @@ from . import keymgr, profiles
 from .forward import Forwarder
 from .ingest import Ingestor
 from .results import ResultPoller
+from .scp import EdgeStoreSCP
 from .settings import EdgeSettings
 from .state import EdgeState, EdgeStatus
 from .vault import EdgeVault
@@ -100,6 +102,7 @@ class Components:
     ingestor: Ingestor
     forwarder: Forwarder
     poller: ResultPoller
+    scp: EdgeStoreSCP | None = None  # inbound C-STORE SCP, only when scp_enabled
 
 
 def build_components(settings: EdgeSettings) -> Components:
@@ -135,7 +138,10 @@ def build_components(settings: EdgeSettings) -> Components:
         state=state, vault=vault, org_id=org_id, central_url=settings.central_url,
         edge_token=edge_token, deliver_fn=_deliver,
     )
-    return Components(settings, state, vault, ingestor, forwarder, poller)
+    scp = None
+    if settings.scp_enabled:
+        scp = EdgeStoreSCP(settings=settings, ingestor=ingestor, state=state)
+    return Components(settings, state, vault, ingestor, forwarder, poller, scp)
 
 
 # ── Control protocol (testable, transport-free) ─────────────────────────────────
@@ -163,7 +169,15 @@ class ControlHandler:
                     EdgeStatus.DELIVERED, EdgeStatus.FAILED,
                 )
             }
-            return {"ok": True, "counts": counts}
+            resp = {"ok": True, "counts": counts}
+            if self._c.scp is not None:
+                # Surface SCP receive state + the rejected-AE / late / backpressure
+                # counters so the operator can diagnose ingress (R6).
+                resp["scp"] = {
+                    "receiving": self._c.state.scp_pending_count(),
+                    **self._c.scp.stats(),
+                }
+            return resp
         return {"ok": False, "error": f"unknown command {name!r}"}
 
 
@@ -228,10 +242,25 @@ def run() -> None:
         threading.Thread(target=_loop, args=(components.poller.poll_once,
                          settings.poll_interval_seconds, stop, "poll"), daemon=True),
     ]
+
+    # Inbound C-STORE SCP (optional): start the listener + its quiescence sweep.
+    if components.scp is not None:
+        components.scp.start()  # logs the unencrypted-bind warning + allowlist
+        threads.append(threading.Thread(
+            target=_loop, args=(components.scp.sweep,
+                                settings.scp_timer_interval_seconds, stop, "scp-sweep"),
+            daemon=True,
+        ))
+
     for t in threads:
         t.start()
+    # SIGTERM (systemd stop / docker stop) → clean shutdown, same as Ctrl-C.
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
     logger.info("edge daemon started")
     try:
         stop.wait()
     except KeyboardInterrupt:
         stop.set()
+    finally:
+        if components.scp is not None:
+            components.scp.shutdown()

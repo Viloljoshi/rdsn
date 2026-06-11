@@ -2,10 +2,12 @@
 
 import json
 import os
+import socket
 import threading
 import time
 from unittest.mock import MagicMock
 
+import pydicom
 import pytest
 from pydicom.dataset import FileDataset, FileMetaDataset
 from pydicom.uid import ExplicitVRLittleEndian, generate_uid
@@ -13,6 +15,14 @@ from pydicom.uid import ExplicitVRLittleEndian, generate_uid
 from edge_agent import keymgr, main
 from edge_agent.settings import EdgeSettings
 from edge_agent.state import EdgeStatus
+
+
+def _free_port() -> int:
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
 
 
 def _settings(tmp_path, **over):
@@ -140,3 +150,75 @@ def test_build_components_requires_enrollment(tmp_path):
     settings = _settings(tmp_path)
     with pytest.raises(RuntimeError, match="not enrolled"):
         main.build_components(settings)
+
+
+# ── Inbound C-STORE SCP wiring (Unit 4) ──────────────────────────────────────
+
+def _scp_settings(tmp_path, **over):
+    base = dict(
+        scp_enabled=True, scp_bind_host="127.0.0.1",
+        allowed_calling_aes=["TESTSCU"], scp_incoming_dir=str(tmp_path / "incoming"),
+        scp_idle_threshold_seconds=0,
+    )
+    base.update(over)
+    return _settings(tmp_path, **base)
+
+
+def test_build_components_wires_scp_when_enabled(tmp_path):
+    settings = _scp_settings(tmp_path)
+    _enroll_locally(settings)
+    assert main.build_components(settings).scp is not None
+
+
+def test_build_components_no_scp_when_disabled(tmp_path):
+    settings = _settings(tmp_path)
+    _enroll_locally(settings)
+    assert main.build_components(settings).scp is None
+
+
+def test_status_includes_scp_stats_when_enabled(tmp_path):
+    settings = _scp_settings(tmp_path)
+    _enroll_locally(settings)
+    handler = main.ControlHandler(main.build_components(settings))
+    resp = handler.handle({"cmd": "status"})
+    assert resp["ok"] and resp["scp"]["receiving"] == 0
+    assert resp["scp"]["late_after_flush"] == 0
+
+
+def test_scp_end_to_end_cstore(tmp_path):
+    """Bind a real port, C-STORE one study from an allowlisted AE, reach ANONYMISED.
+
+    Skipped if the test host can't bind a DICOM listener (e.g. restricted CI).
+    """
+    from pynetdicom import AE as _AE
+
+    port = _free_port()
+    settings = _scp_settings(tmp_path, scp_port=port)
+    _enroll_locally(settings)
+    components = main.build_components(settings)
+    try:
+        components.scp.start()
+    except OSError as exc:
+        pytest.skip(f"cannot bind SCP port in this environment: {exc}")
+
+    try:
+        study_uid = generate_uid()
+        send_path = tmp_path / "send.dcm"
+        _write_dicom(str(send_path), study_uid)
+        ds = pydicom.dcmread(str(send_path))
+
+        ae = _AE(ae_title="TESTSCU")
+        ae.add_requested_context(ds.SOPClassUID, ds.file_meta.TransferSyntaxUID)
+        assoc = ae.associate("127.0.0.1", port)
+        assert assoc.is_established
+        status = assoc.send_c_store(ds)
+        assert status and status.Status == 0x0000
+        assoc.release()
+
+        components.scp.sweep()  # idle threshold 0 → immediately claimable
+        master = components.ingestor._master
+        study_key = keymgr.hmac_study_key(master, study_uid)
+        row = components.state.get(study_key)
+        assert row is not None and row["status"] == EdgeStatus.ANONYMISED
+    finally:
+        components.scp.shutdown()

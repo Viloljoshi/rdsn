@@ -124,8 +124,38 @@ class Ingestor:
         return _StudyMeta()
 
     def _process_study(self, study_uid: str, paths: list[str], summary: IngestSummary) -> None:
-        study_key = hmac_study_key(self._master, study_uid)
+        """Folder-ingest adapter: read each path → bytes, then share the core."""
         meta = self._meta(paths)
+        blobs: list[bytes] = []
+        for path in paths:
+            try:
+                with open(path, "rb") as fh:
+                    blobs.append(fh.read())
+            except Exception:
+                logger.exception("ingest: failed to read %s — skipping file", path)
+                summary.files_skipped += 1
+        if not blobs:
+            # Nothing readable — register + fail so the study is visible, not silent.
+            self.ingest_study_bytes(study_uid, [], meta, summary)
+            return
+        self.ingest_study_bytes(study_uid, blobs, meta, summary)
+
+    def ingest_study_bytes(
+        self,
+        study_uid: str,
+        blobs: list[bytes],
+        meta: _StudyMeta,
+        summary: IngestSummary | None = None,
+    ) -> IngestSummary:
+        """Anonymise + vault + gate + stage one study from in-memory byte blobs.
+
+        The single per-study core shared by folder ingest and the C-STORE SCP
+        receiver. Idempotent via register_study (alias allocated once) + the
+        CAS claim: a study already past PENDING is skipped, so a re-pushed or
+        re-ingested study is never double-processed.
+        """
+        summary = summary if summary is not None else IngestSummary()
+        study_key = hmac_study_key(self._master, study_uid)
         # study_description deliberately NOT captured/forwarded (PHI risk).
         row = self._state.register_study(
             study_key, self._org_id, modality=meta.modality, body_part=meta.body_part,
@@ -133,30 +163,30 @@ class Ingestor:
 
         if row["status"] in _DONE_OR_BEYOND:
             summary.studies_skipped += 1
-            return
+            return summary
 
         # Claim pending → anonymising (CAS). If we don't win, another run handled it.
         if not self._state.transition(study_key, EdgeStatus.PENDING, EdgeStatus.ANONYMISING):
             summary.studies_skipped += 1
-            return
+            return summary
 
         alias_id = row["alias_id"]
         alias_study_uid = row["alias_study_uid"]
-        self._state.set_file_count(study_key, len(paths))
+        self._state.set_file_count(study_key, len(blobs))
         out_dir = self.staging_path(alias_id)
         os.makedirs(out_dir, exist_ok=True)
 
         phi_stored = False
-        for i, path in enumerate(paths):
+        for i, raw in enumerate(blobs):
             try:
-                with open(path, "rb") as fh:
-                    raw = fh.read()
                 anon_bytes, phi = anonymise(
                     raw, alias_id, alias_study_uid,
                     self._profile_config, self._base_profile, self._date_offset,
                 )
             except Exception:
-                logger.exception("ingest: failed to anonymise %s — skipping file", path)
+                logger.exception(
+                    "ingest: failed to anonymise instance %d of alias=%s — skipping", i, alias_id,
+                )
                 summary.files_skipped += 1
                 continue
 
@@ -176,7 +206,7 @@ class Ingestor:
                 )
                 self._state.mark_failed(study_key, f"residual PHI: {assessment.violations}")
                 summary.studies_failed += 1
-                return
+                return summary
 
             with open(os.path.join(out_dir, f"{i}.dcm"), "wb") as out:
                 out.write(anon_bytes)
@@ -187,8 +217,9 @@ class Ingestor:
             # No file was anonymisable — fail the study rather than forward nothing.
             self._state.mark_failed(study_key, "no anonymisable files")
             summary.studies_failed += 1
-            return
+            return summary
 
         self._state.transition(study_key, EdgeStatus.ANONYMISING, EdgeStatus.ANONYMISED)
         summary.studies_ingested += 1
-        logger.info("ingest: study alias=%s anonymised (%d files)", alias_id, len(paths))
+        logger.info("ingest: study alias=%s anonymised (%d files)", alias_id, len(blobs))
+        return summary

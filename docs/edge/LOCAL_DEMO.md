@@ -1,6 +1,7 @@
 # Edge CLI — Run It Locally (upload → anonymise → get AI result)
 
 A step-by-step walkthrough for **your machine**: run the central platform in Docker,
+
 run the **edge node + CLI on the host**, then bulk-upload a folder of DICOM, anonymise
 it **locally**, forward only de-identified data to central, and get the re-identified
 AI result delivered back to a local PACS — all driven from the CLI.
@@ -55,6 +56,7 @@ make demo-reset        # FORCE destroy (wipes volumes) + rebuild + up
 
 > Prefer to keep existing data? Instead run `docker compose up -d --build gateway dicom-scp`
 > and apply the two migrations to the live DB:
+>
 > ```bash
 > docker compose exec -T db-ledger psql -U ledger_user alias_ledger \
 >   < infra/postgres/ledger/migrations/008_edge_revocation.sql
@@ -89,8 +91,8 @@ destination** and **one routing rule**. Easiest in the dashboard at
 
 1. **AI Routing → Destinations → New**
    - Protocol: **DICOM C-STORE**
-   - AE Title: `AI_VENDOR`  ·  Host: `ai-vendor-simulator`  ·  Port: `11115`
-   - Enable it. *(Docker-internal host works because `ALLOW_INTERNAL_DESTINATIONS=true`.)*
+   - AE Title: `AI_VENDOR` · Host: `ai-vendor-simulator` · Port: `11115`
+   - Enable it. _(Docker-internal host works because `ALLOW_INTERNAL_DESTINATIONS=true`.)_
 2. **AI Routing → Routing Rules → New**
    - Condition: **Modality is** `MR` (match whatever modality your test files are)
    - Destination: the one you just created
@@ -186,6 +188,16 @@ each locally**, **vaults the PHI locally** (encrypted), runs a strict PHI gate, 
 the de-identified files. The forward loop then POSTs them to central and the study moves
 `anonymised → forwarding → forwarded`.
 
+> **No local files — PACS push instead?** If the admin is connected to a hospital PACS and
+> has no folder to point at, enable the inbound **C-STORE SCP** so the PACS auto-forwards
+> studies to the edge (they then flow through this same pipeline, no `ingest` command
+> needed). On the host: `export SCP_ENABLED=true SCP_BIND_HOST=127.0.0.1 SCP_PORT=11116
+> ALLOWED_CALLING_AES=PACS_SIM`, restart `radiantshield-agent`, then C-STORE a study to
+> `127.0.0.1:11116` (e.g. via `storescu` or the pacs_simulator). Use a port **other than**
+> 11115 locally — the AI-vendor sim already binds 11115. `radiantshield status` then shows
+> an `scp` block. See `docs/edge/README.md` → *PACS push ingest* for the mandatory
+> firewall ACL and security notes.
+
 ---
 
 ## Part 5 — Watch the AI round-trip + get the result
@@ -217,15 +229,15 @@ The edge polls, re-identifies locally, and delivers to the PACS simulator.
 
 ## Troubleshooting
 
-| Symptom | Fix |
-|---|---|
-| `enroll` → 404 | `EDGE_JWT_SECRET`/`EDGE_ENROLL_SECRET` not set on the gateway → add to `.env`, rebuild gateway. |
-| `enroll` → 401 | `ENROLL_SECRET` (edge) ≠ `EDGE_ENROLL_SECRET` (gateway). |
+| Symptom                                    | Fix                                                                                                         |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| `enroll` → 404                             | `EDGE_JWT_SECRET`/`EDGE_ENROLL_SECRET` not set on the gateway → add to `.env`, rebuild gateway.             |
+| `enroll` → 401                             | `ENROLL_SECRET` (edge) ≠ `EDGE_ENROLL_SECRET` (gateway).                                                    |
 | `ingest`/`status` → "daemon not reachable" | The `radiantshield-agent` daemon isn't running, or `CONTROL_SOCKET_PATH` differs between the two terminals. |
-| Study stuck at `anonymised` | No matching routing rule on central (Part 2), or central was rebuilt without the edge code. |
-| Study stuck at `forwarded` | AI vendor sim not running (`--profile pacs_simulator up`), or the destination host/port is wrong. |
-| Result never `delivered` | Local PACS unreachable — check `LOCAL_PACS_*` and that the PACS sim is up on 11113. |
-| `column edge_id does not exist` | Migration 009 not applied → run it (Part 1b) or `make demo-reset`. |
+| Study stuck at `anonymised`                | No matching routing rule on central (Part 2), or central was rebuilt without the edge code.                 |
+| Study stuck at `forwarded`                 | AI vendor sim not running (`--profile pacs_simulator up`), or the destination host/port is wrong.           |
+| Result never `delivered`                   | Local PACS unreachable — check `LOCAL_PACS_*` and that the PACS sim is up on 11113.                         |
+| `column edge_id does not exist`            | Migration 009 not applied → run it (Part 1b) or `make demo-reset`.                                          |
 
 ---
 
@@ -249,4 +261,7 @@ uv run radiantshield status
 > `scripts/install-edge.sh` (native `uv` install + systemd service) and edit
 > `/var/lib/radiantshield-edge/edge.env`. See `docs/edge/README.md`. This file is the
 > local single-machine demo where central runs in Docker and the edge runs on the host.
+
+```
+
 ```

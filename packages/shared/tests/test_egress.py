@@ -132,12 +132,14 @@ def test_send_cstore_associates_to_configured_host():
     with patch("shared.egress.AE", return_value=mock_ae):
         send_cstore([dcm], "AI_VENDOR_AE", "ai-pacs.example.com", 11112)
 
+    # network_timeout is set on the AE instance, NOT passed to associate()
+    # (pynetdicom's AE.associate() rejects an unexpected network_timeout kwarg).
     mock_ae.associate.assert_called_once_with(
         "ai-pacs.example.com",
         11112,
         ae_title="AI_VENDOR_AE",
-        network_timeout=30,
     )
+    assert mock_ae.network_timeout == 30
 
 
 def test_send_cstore_sends_all_datasets():

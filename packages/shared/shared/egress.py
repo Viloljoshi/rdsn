@@ -147,7 +147,9 @@ def send_cstore(
     if not datasets:
         raise RuntimeError("C-STORE egress: no valid DICOM datasets to send")
 
-    assoc = ae.associate(host, port, ae_title=ae_title, network_timeout=_DICOM_NETWORK_TIMEOUT)
+    # network_timeout is an AE attribute (set above), NOT an associate() kwarg —
+    # pynetdicom's AE.associate() rejects it with a TypeError.
+    assoc = ae.associate(host, port, ae_title=ae_title)
     if not assoc.is_established:
         raise RuntimeError(
             f"C-STORE egress: could not establish association to {ae_title}@{host}:{port}"
