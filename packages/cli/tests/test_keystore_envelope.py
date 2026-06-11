@@ -59,12 +59,32 @@ def test_no_passphrase_mode_skips_wrapping(tmp_path, monkeypatch):
     assert not cfg.ledger_keywrap_path.is_file()
 
 
-def test_short_passphrase_rejected_on_create(tmp_path, monkeypatch):
-    # An interactive create enforces a minimum length; the env path is trusted as-is,
-    # so we exercise the validation via a too-short confirmed passphrase.
+def test_short_pin_rejected_on_create(tmp_path, monkeypatch):
+    # Interactive create enforces a numeric PIN of at least _MIN_PIN_LEN digits;
+    # a 3-digit PIN is too short.
     monkeypatch.delenv("RS_LEDGER_PASSPHRASE", raising=False)
     monkeypatch.setattr("sys.stdin.isatty", lambda: True)
-    monkeypatch.setattr(keystore.getpass, "getpass", lambda *a, **k: "short")
+    monkeypatch.setattr(keystore.getpass, "getpass", lambda *a, **k: "123")
     cfg = _cfg(tmp_path)
     with pytest.raises(keystore.PassphraseError):
         keystore.load_or_create_key(cfg)
+
+
+def test_non_numeric_pin_rejected_on_create(tmp_path, monkeypatch):
+    # The PIN must be digits only — a long alphabetic passphrase is rejected.
+    monkeypatch.delenv("RS_LEDGER_PASSPHRASE", raising=False)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr(keystore.getpass, "getpass", lambda *a, **k: "letters")
+    cfg = _cfg(tmp_path)
+    with pytest.raises(keystore.PassphraseError):
+        keystore.load_or_create_key(cfg)
+
+
+def test_numeric_pin_accepted_on_create(tmp_path, monkeypatch):
+    # A 4-digit numeric PIN is accepted; both create prompts return the same value.
+    monkeypatch.delenv("RS_LEDGER_PASSPHRASE", raising=False)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr(keystore.getpass, "getpass", lambda *a, **k: "4271")
+    cfg = _cfg(tmp_path)
+    key = keystore.load_or_create_key(cfg)
+    assert len(key) == 32 and cfg.ledger_keywrap_path.is_file()

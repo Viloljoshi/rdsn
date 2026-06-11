@@ -169,10 +169,11 @@ def _readme(req: PackageRequest, org_id: str, has_binary: bool) -> str:
         "never leaves it. Patient data is anonymised locally; the platform only\n"
         "ever receives anonymised studies + status.\n"
         + (
-            "\nLEDGER PASSPHRASE: this edge requires an operator passphrase to open\n"
-            "the PHI ledger. On first run you'll be asked to SET it (remember it —\n"
-            "it cannot be recovered). The agent and `rshield ledger` will prompt for\n"
-            "it; for an unattended service set RS_LEDGER_PASSPHRASE in the environment.\n"
+            "\nLEDGER PIN: this edge requires an operator PIN to open the PHI\n"
+            "ledger. On first run you'll be asked to SET it — a numeric PIN of at\n"
+            "least 4 digits (remember it — it cannot be recovered). The agent and\n"
+            "`rshield ledger` will prompt for it; for an unattended service set\n"
+            "RS_LEDGER_PASSPHRASE in the environment.\n"
             if req.ledger_passphrase_required
             else ""
         )

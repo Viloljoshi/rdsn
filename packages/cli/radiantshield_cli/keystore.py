@@ -57,7 +57,16 @@ class PassphraseError(KeyError_):
 _SCRYPT_N = 2 ** 15  # ~32 MB, tens of ms — tuned for an interactive unlock
 _SCRYPT_R = 8
 _SCRYPT_P = 1
-_MIN_PASSPHRASE_LEN = 8
+# The ledger passphrase is a numeric PIN: digits only, at least this many.
+_MIN_PIN_LEN = 4
+
+
+def _validate_pin(pin: str) -> None:
+    """The ledger PIN must be digits only and at least _MIN_PIN_LEN long."""
+    if not pin.isdigit():
+        raise PassphraseError("ledger PIN must be numbers only")
+    if len(pin) < _MIN_PIN_LEN:
+        raise PassphraseError(f"ledger PIN must be at least {_MIN_PIN_LEN} digits")
 
 
 def _derive_kek(passphrase: str, salt: bytes) -> bytes:
@@ -70,15 +79,15 @@ def _derive_kek(passphrase: str, salt: bytes) -> bytes:
 _CREATE_BANNER = (
     "\n"
     "──────────────────────────────────────────────────────────────────────\n"
-    "  Set a passphrase for the LOCAL PHI LEDGER\n"
+    "  Set a PIN for the LOCAL PHI LEDGER\n"
     "──────────────────────────────────────────────────────────────────────\n"
-    "  This edge requires a passphrase to open its PHI ledger — the\n"
+    "  This edge requires a PIN to open its PHI ledger — the\n"
     "  original ↔ alias re-identification history used to view & recover\n"
     "  patient identities.\n\n"
     "  • You are SETTING it now, on this box. It never leaves here and is\n"
     "    NOT recoverable — if you lose it, the ledger can't be opened.\n"
     "  • The agent and `rshield ledger` will ask for it from now on.\n"
-    f"  • Minimum {_MIN_PASSPHRASE_LEN} characters.\n"
+    f"  • Numbers only — a PIN of at least {_MIN_PIN_LEN} digits.\n"
     "──────────────────────────────────────────────────────────────────────\n"
 )
 
@@ -100,15 +109,14 @@ def _resolve_passphrase(*, confirm: bool) -> str:
 
     if confirm:
         print(_CREATE_BANNER, file=sys.stderr)
-        pw = getpass.getpass("Create ledger passphrase: ")
-        if len(pw) < _MIN_PASSPHRASE_LEN:
-            raise PassphraseError(f"passphrase must be at least {_MIN_PASSPHRASE_LEN} characters")
-        if pw != getpass.getpass("Confirm ledger passphrase: "):
-            raise PassphraseError("passphrases do not match")
-        print("✓ Ledger passphrase set — keep it safe; it cannot be recovered.\n", file=sys.stderr)
+        pw = getpass.getpass(f"Create ledger PIN (numbers only, min {_MIN_PIN_LEN} digits): ")
+        _validate_pin(pw)
+        if pw != getpass.getpass("Confirm ledger PIN: "):
+            raise PassphraseError("PINs do not match")
+        print("✓ Ledger PIN set — keep it safe; it cannot be recovered.\n", file=sys.stderr)
         return pw
 
-    return getpass.getpass("Ledger passphrase (to open the PHI ledger): ")
+    return getpass.getpass("Ledger PIN (to open the PHI ledger): ")
 
 
 def _wrap_dek(cfg: Config, dek: bytes, passphrase: str) -> None:

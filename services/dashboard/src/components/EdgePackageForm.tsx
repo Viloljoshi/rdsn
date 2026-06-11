@@ -220,10 +220,10 @@ export function EdgePackageForm() {
             <input type="checkbox" className="mt-0.5" checked={ledgerPassphraseRequired}
               onChange={(e) => setLedgerPassphraseRequired(e.target.checked)} />
             <span>
-              Require an operator passphrase to open the local PHI ledger
+              Require an operator PIN to open the local PHI ledger
               <span className="block text-[11px] text-slate-600">
-                Envelope-encrypts the ledger key with a passphrase set at the edge on first run.
-                The agent &amp; <code>rshield ledger</code> then require it. The passphrase is never in this package.
+                Envelope-encrypts the ledger key with a numeric PIN (min 4 digits) set at the edge on
+                first run. The agent &amp; <code>rshield ledger</code> then require it. The PIN is never in this package.
               </span>
               <span className="block text-[11px] text-amber-500/80 mt-1">
                 Leave on for attended edges. Turn off only for fully-unattended servers — where you’d
