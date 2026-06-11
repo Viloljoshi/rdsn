@@ -59,6 +59,10 @@ jobs:
     name: bake binaries into the gateway image
     needs: build-binaries
     runs-on: ubuntu-latest
+    # `contents: write` lets the release-attach step create/update the GitHub
+    # Release for tag pushes; without it that step 403s.
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
