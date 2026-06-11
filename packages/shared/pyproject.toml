@@ -11,4 +11,8 @@ dependencies = [
     "pydantic-settings>=2",
     "cryptography>=42",
     "pydicom>=2.3",
+    "radiantshield_anonymiser",
 ]
+
+[tool.uv.sources]
+radiantshield_anonymiser = { workspace = true }

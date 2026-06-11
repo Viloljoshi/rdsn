@@ -2,7 +2,8 @@ SHELL := /bin/bash
 COMPOSE_PROJECT_NAME ?= dicom-platform
 export COMPOSE_PROJECT_NAME
 
-.PHONY: help up down destroy demo-reset logs test migrate lint
+.PHONY: help up down destroy demo-reset logs test migrate lint \
+        cli-install cli-wheel cli-image cli-binary cli-test cli-dist-linux cli-dist-mac
 
 # Default target
 .DEFAULT_GOAL := help
@@ -60,3 +61,59 @@ migrate:
 lint:
 	uv run ruff check .
 	uv run mypy packages/ services/
+
+# ── Edge CLI distribution artifacts ──────────────────────────────────────────
+# The CLI ships to hospital edge boxes. Each target produces one distribution
+# form; pick the one that matches the deployment environment (see
+# docs/edge-cli-guide.md → "Distribution & deployment"). Self-contained forms
+# (image, binary) work air-gapped; the wheel fetches deps at install time.
+
+## cli-test: Run the edge CLI test suite
+cli-test:
+	uv run --package radiantshield_cli pytest packages/cli -v
+
+## cli-install: Install the CLI locally with pipx (dev/test convenience)
+cli-install:
+	pipx install --force ./packages/cli
+
+## cli-wheel: Build the wheel + sdist into packages/cli/dist/ (deps fetched at install)
+cli-wheel:
+	uv build packages/cli --out-dir packages/cli/dist
+	@echo "Built → packages/cli/dist/  (install: pipx install <the>.whl)"
+
+## cli-image: Build the self-contained Docker image (all deps baked in)
+cli-image:
+	docker build -f packages/cli/Dockerfile -t radiantshield-cli:latest .
+	@echo "Built image radiantshield-cli:latest  (run: docker run --rm radiantshield-cli doctor)"
+
+## cli-dist-linux: Build the Linux x86_64 edge binary into services/gateway/cli-dist/ (baked into the gateway image)
+# --platform=linux/amd64 pins x86_64 so the binary runs on typical cloud servers
+# even when this build host is Apple Silicon (qemu-emulated; slower but portable).
+cli-dist-linux:
+	docker run --rm --platform=linux/amd64 -v "$$PWD":/app -w /app ghcr.io/astral-sh/uv:python3.12-bookworm-slim bash -lc '\
+		apt-get update >/dev/null && apt-get install -y binutils >/dev/null && \
+		uv sync --package radiantshield_cli >/dev/null 2>&1 && \
+		uv run --package radiantshield_cli --with pyinstaller pyinstaller --onefile --clean \
+			--name rshield-linux --collect-all pydicom --collect-all pynetdicom --collect-all keyring --collect-all textual --collect-all shellingham \
+			--distpath services/gateway/cli-dist --workpath /tmp/b --specpath /tmp/b \
+			packages/cli/packaging/rshield_launcher.py'
+	@echo "Built services/gateway/cli-dist/rshield-linux — rebuild the gateway image to bake it in."
+
+## cli-dist-mac: Build the macOS edge binary NATIVELY (run on a Mac) into services/gateway/cli-dist/
+cli-dist-mac:
+	uv run --package radiantshield_cli --with pyinstaller pyinstaller --onefile --clean \
+		--name rshield-mac --collect-all pydicom --collect-all pynetdicom --collect-all keyring --collect-all textual --collect-all shellingham \
+		--distpath services/gateway/cli-dist --workpath /tmp/rs-build --specpath /tmp/rs-build \
+		packages/cli/packaging/rshield_launcher.py
+	@echo "Built services/gateway/cli-dist/rshield-mac — rebuild the gateway image to bake it in."
+
+## cli-binary: Build a self-contained single-file 'rshield' binary for THIS OS via PyInstaller
+cli-binary:
+	uv run --package radiantshield_cli --with pyinstaller pyinstaller \
+		--onefile --clean --name rshield \
+		--collect-all pydicom --collect-all pynetdicom \
+		--distpath packages/cli/dist --workpath packages/cli/build \
+		--specpath packages/cli/build \
+		packages/cli/packaging/rshield_launcher.py
+	@echo "Built → packages/cli/dist/rshield  (a single-file binary; no Python needed on the target)"
+	@echo "NOTE: PyInstaller does not cross-compile — build on the same OS/arch as the target box."

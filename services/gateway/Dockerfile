@@ -39,6 +39,11 @@ COPY --from=builder --chown=appuser:appgroup /app/.venv /app/.venv
 # Copy application source (only the gateway app directory)
 COPY --chown=appuser:appgroup services/gateway/app /app/app
 
+# Bake prebuilt edge CLI binaries so /cli/package can bundle the matching one.
+# `make cli-dist-linux` produces rshield-linux; the CI release matrix adds
+# rshield-mac / rshield-windows.exe. Missing OSes degrade to a config-only zip.
+COPY --chown=appuser:appgroup services/gateway/cli-dist /app/cli-dist
+
 # Put the venv's bin/ first on PATH
 ENV PATH=/app/.venv/bin:$PATH
 

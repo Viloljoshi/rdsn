@@ -1,0 +1,85 @@
+name: cli-release
+
+# Builds the self-contained `rshield` edge binary for each OS on its OWN runner
+# (PyInstaller cannot cross-compile), then bakes all three into the gateway image
+# so the dashboard's Edge Package builder can bundle the matching one per OS.
+#
+# Trigger on a version tag, or manually.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch: {}
+
+jobs:
+  build-binaries:
+    name: build ${{ matrix.artifact }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux: build on the OLDEST supported runner for broad glibc compat.
+          - os: ubuntu-22.04
+            artifact: rshield-linux
+          # macOS (Apple Silicon). Add a macos-13 entry for an Intel build if needed.
+          - os: macos-latest
+            artifact: rshield-mac
+          - os: windows-latest
+            artifact: rshield-windows
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv (+ Python 3.12)
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install binutils (Linux only)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y binutils
+
+      - name: Build the single-file binary
+        shell: bash
+        run: |
+          uv sync --package radiantshield_cli
+          uv run --package radiantshield_cli --with pyinstaller pyinstaller \
+            --onefile --clean --name "${{ matrix.artifact }}" \
+            --collect-all pydicom --collect-all pynetdicom --collect-all keyring --collect-all textual --collect-all shellingham \
+            --distpath dist \
+            packages/cli/packaging/rshield_launcher.py
+
+      - name: Upload binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          # PyInstaller appends .exe on Windows automatically.
+          path: dist/${{ matrix.artifact }}*
+
+  bake-gateway-image:
+    name: bake binaries into the gateway image
+    needs: build-binaries
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Collect all OS binaries into services/gateway/cli-dist/
+        uses: actions/download-artifact@v4
+        with:
+          path: services/gateway/cli-dist
+          merge-multiple: true
+
+      - name: Build the gateway image (binaries baked in)
+        run: docker build -f services/gateway/Dockerfile -t radiantshield-gateway:${{ github.ref_name }} .
+
+      # To publish, configure a registry and uncomment (set REGISTRY_* secrets):
+      # - name: Push to registry
+      #   run: |
+      #     echo "${{ secrets.REGISTRY_TOKEN }}" | docker login "$REGISTRY" -u "$REGISTRY_USER" --password-stdin
+      #     docker tag radiantshield-gateway:${{ github.ref_name }} "$REGISTRY/radiantshield-gateway:${{ github.ref_name }}"
+      #     docker push "$REGISTRY/radiantshield-gateway:${{ github.ref_name }}"
+
+      - name: Attach binaries to the GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: services/gateway/cli-dist/rshield-*

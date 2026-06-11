@@ -11,6 +11,7 @@ import {
   ArrowLeft, Download, Loader2, Upload, Clock, Hash, Calendar,
   ShieldCheck, ShieldX, FlaskConical,
   Shield, FileCheck, AlertTriangle, CheckCircle2, Copy, Info, Activity,
+  Server, Layers, Terminal,
 } from 'lucide-react';
 import Link from 'next/link';
 import { authToken } from '@/lib/auth-token';
@@ -23,10 +24,24 @@ interface StudyDetail {
   sha256_restored: string | null;
   created_at: string | null;
   updated_at: string | null;
+  // Non-PHI provenance/audit reported by the edge.
+  files_received?: number | null;
+  modality?: string | null;
+  source_ae?: string | null;
+  anon_profile?: string | null;
+  compliance_codes?: string[] | null;
   // AI routing fields (present when study matched a routing rule)
   rule_name?: string | null;
   destination_name?: string | null;
 }
+
+// PS3.15 de-identification code → short label (for the anonymisation summary).
+const COMPLIANCE_LABELS: Record<string, string> = {
+  '113100': 'Basic Profile',
+  '113106': 'Retain Modified Dates',
+  '113108': 'Retain Patient Characteristics',
+  '113111': 'Retain Safe Private',
+};
 
 interface AuditEvent {
   id: number;
@@ -276,6 +291,72 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
                   <p className="field-value">{formatDateTime(study.updated_at)}</p>
                 </div>
               </div>
+              <div className="flex items-start gap-3">
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/[0.04] ring-1 ring-inset ring-white/[0.06]">
+                  <FileCheck className="h-4 w-4 text-slate-500" />
+                </div>
+                <div>
+                  <p className="field-label">Files / Modality</p>
+                  <p className="field-value">
+                    {study.files_received ?? '—'}{study.modality ? ` · ${study.modality}` : ''}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-start gap-3">
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/[0.04] ring-1 ring-inset ring-white/[0.06]">
+                  <Server className="h-4 w-4 text-slate-500" />
+                </div>
+                <div>
+                  <p className="field-label">Source AE</p>
+                  <p className="field-value">{study.source_ae || '—'}</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* ── Anonymisation Summary (non-PHI: profile + PS3.15 codes) ── */}
+          {(study.anon_profile || (study.compliance_codes && study.compliance_codes.length > 0)) && (
+            <div className="enterprise-card p-6">
+              <div className="flex items-center gap-2 mb-3">
+                <ShieldCheck className="h-4 w-4 text-emerald-500" />
+                <h3 className="text-sm font-semibold text-slate-200">Anonymisation</h3>
+                <span className="text-[11px] text-slate-500">profile + PS3.15 de-identification options (no PHI)</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {study.anon_profile && (
+                  <span className="inline-flex items-center gap-1.5 rounded-md bg-white/[0.04] ring-1 ring-inset ring-white/[0.06] px-2.5 py-1 text-[12px] text-slate-200">
+                    <Layers className="h-3 w-3 text-slate-400" /> {study.anon_profile}
+                  </span>
+                )}
+                {(study.compliance_codes ?? []).map((code) => (
+                  <span key={code} title={code}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500/10 ring-1 ring-inset ring-emerald-500/20 px-2.5 py-1 text-[12px] text-emerald-300">
+                    {COMPLIANCE_LABELS[code] ?? code}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* ── Re-identification pointer (PHI lives only on the edge) ── */}
+          <div className="card-section">
+            <div className="flex items-center gap-2 mb-2">
+              <Terminal className="h-4 w-4 text-violet-400" />
+              <h3 className="text-sm font-semibold text-slate-200">Re-identify (edge-only)</h3>
+            </div>
+            <p className="text-[12px] text-slate-500 mb-2">
+              Original patient identity never leaves the hospital edge. To view it, run this on the edge box:
+            </p>
+            <div className="flex items-center gap-2">
+              <code className="flex-1 rounded-md bg-black/40 ring-1 ring-inset ring-white/[0.06] px-3 py-2 text-[12px] text-slate-300 break-all">
+                rshield ledger show {study.alias_id}
+              </code>
+              <button
+                onClick={() => copyToClipboard(`rshield ledger show ${study.alias_id}`)}
+                className="rounded-md bg-white/[0.04] ring-1 ring-inset ring-white/[0.06] p-2 text-slate-400 hover:text-slate-200"
+                title="Copy command">
+                <Copy className="h-3.5 w-3.5" />
+              </button>
             </div>
           </div>
 

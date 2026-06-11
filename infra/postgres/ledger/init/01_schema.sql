@@ -25,6 +25,9 @@ CREATE TABLE studies (
   sha256_original      TEXT,
   sha256_anonymised    TEXT,
   sha256_restored      TEXT,
+  -- Non-PHI anonymisation audit reported by the edge (dashboard summary).
+  anon_profile         TEXT,        -- name of the profile applied at the edge
+  compliance_codes     TEXT[],      -- PS3.15 de-id codes asserted (113100/106/108/111)
   created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
 

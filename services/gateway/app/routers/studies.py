@@ -150,7 +150,8 @@ async def get_study(
         row = await conn.fetchrow(
             """
             SELECT alias_id::text, status, files_received, sha256_anonymised, sha256_restored,
-                   created_at, updated_at
+                   created_at, updated_at, modality, source_ae_title, anon_profile,
+                   compliance_codes
             FROM studies
             WHERE org_id = $1 AND alias_id = $2::uuid
             """,
@@ -172,6 +173,11 @@ async def get_study(
         "sha256_restored": row["sha256_restored"],
         "created_at": row["created_at"].isoformat() if row["created_at"] else None,
         "updated_at": row["updated_at"].isoformat() if row["updated_at"] else None,
+        # Non-PHI provenance/audit reported by the edge.
+        "modality": row["modality"],
+        "source_ae": row["source_ae_title"],
+        "anon_profile": row["anon_profile"],
+        "compliance_codes": list(row["compliance_codes"]) if row["compliance_codes"] else [],
     }
 
 

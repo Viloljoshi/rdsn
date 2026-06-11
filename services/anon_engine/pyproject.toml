@@ -5,6 +5,7 @@ description = "RadiantShield — Anonymisation Engine Worker"
 requires-python = ">=3.12"
 dependencies = [
     "shared",
+    "radiantshield_anonymiser",
     "pydicom>=3.0.2",
     "minio>=7.2",
     "redis>=5",
@@ -15,3 +16,4 @@ dependencies = [
 
 [tool.uv.sources]
 shared = { workspace = true }
+radiantshield_anonymiser = { workspace = true }

@@ -24,7 +24,7 @@ const NAV_ITEMS = [
   {
     section: 'Administration',
     items: [
-      { href: '/settings', label: 'Configuration',     icon: Settings,   description: 'System settings & delivery' },
+      { href: '/settings', label: 'Configuration', icon: Settings, description: 'Build & download the edge CLI · system settings' },
     ],
   },
 ];
@@ -95,7 +95,12 @@ export default function ProtectedLayout({ children }: { children: React.ReactNod
     }
   }, [isAuthenticated, isReady, router]);
 
-  if (!isReady || !isAuthenticated) return null;
+  if (!isReady) return (
+    <div className="min-h-screen flex items-center justify-center bg-[#060a13]">
+      <div className="h-6 w-6 animate-spin rounded-full border-2 border-indigo-500 border-t-transparent" />
+    </div>
+  );
+  if (!isAuthenticated) return null;
 
   function handleLogout() {
     logout();

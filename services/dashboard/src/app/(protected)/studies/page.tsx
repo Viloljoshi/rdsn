@@ -84,7 +84,7 @@ export default function StudiesPage() {
     const q = searchQuery.toLowerCase();
     return studies.filter(
       (s) =>
-        s.alias_id.toLowerCase().includes(q) ||
+        (s.alias_id?.toLowerCase().includes(q) ?? false) ||
         s.status.toLowerCase().includes(q),
     );
   }, [studies, searchQuery]);
@@ -271,21 +271,25 @@ export default function StudiesPage() {
               <tbody>
                 {filteredStudies.map((study, idx) => (
                   <tr
-                    key={study.alias_id}
-                    className="cursor-pointer"
-                    onClick={() => router.push(`/studies/${study.alias_id}`)}
+                    key={study.alias_id ?? idx}
+                    className={study.alias_id ? 'cursor-pointer' : ''}
+                    onClick={() => study.alias_id && router.push(`/studies/${study.alias_id}`)}
                   >
                     <td className="text-[11px] text-slate-600 font-mono tabular-nums">
                       {idx + 1}
                     </td>
                     <td>
-                      <Link
-                        href={`/studies/${study.alias_id}`}
-                        className="font-mono text-[12px] text-indigo-300 hover:text-indigo-200 transition-colors"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        {study.alias_id.substring(0, 16)}...
-                      </Link>
+                      {study.alias_id ? (
+                        <Link
+                          href={`/studies/${study.alias_id}`}
+                          className="font-mono text-[12px] text-indigo-300 hover:text-indigo-200 transition-colors"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {study.alias_id.substring(0, 16)}...
+                        </Link>
+                      ) : (
+                        <span className="font-mono text-[12px] text-slate-600">Pending...</span>
+                      )}
                     </td>
                     <td>
                       <StatusBadge status={study.status} showSpinner />

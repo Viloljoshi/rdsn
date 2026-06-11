@@ -5,6 +5,7 @@ import useSWR from 'swr';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/contexts/auth-context';
 import { apiFetch, fetcher } from '@/lib/api-client';
+import { EdgePackageForm } from '@/components/EdgePackageForm';
 import {
   Globe,
   Radio,
@@ -12,7 +13,6 @@ import {
   AlertTriangle,
   XCircle,
   Info,
-  Server,
   Shield,
 } from 'lucide-react';
 
@@ -165,15 +165,18 @@ export default function SettingsPage() {
   ];
 
   return (
-    <div className="max-w-2xl">
+    <div className="max-w-3xl">
       {/* Page Header */}
       <div className="mb-8">
         <h1 className="text-xl font-bold text-white">Configuration</h1>
-        <p className="text-[13px] text-slate-500 mt-1 max-w-lg">
-          Manage system integrations, delivery behaviour, and DICOM routing rules.
+        <p className="text-[13px] text-slate-500 mt-1 max-w-xl">
+          Build &amp; download the edge CLI, and manage system integrations and delivery.
           Changes take effect immediately and persist across service restarts.
         </p>
       </div>
+
+      {/* ── Primary: Edge CLI Package (download with conditions) ── */}
+      <EdgePackageForm />
 
       {/* ── Section 1: Webhook Configuration ── */}
       <div className="enterprise-card bg-gradient-to-br from-slate-900/80 to-slate-800/40 p-6">
@@ -390,41 +393,6 @@ export default function SettingsPage() {
         </div>
       </div>
 
-      {/* ── System Information ── */}
-      <div className="enterprise-card p-5 mt-5">
-        <div className="flex items-center gap-3 mb-4">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-500/10 ring-1 ring-inset ring-slate-500/20">
-            <Server className="h-3.5 w-3.5 text-slate-400" />
-          </div>
-          <h2 className="text-[13px] font-semibold text-slate-300">System Information</h2>
-        </div>
-        <div className="grid grid-cols-2 gap-y-3 gap-x-8 text-[12px]">
-          <div className="flex justify-between">
-            <span className="text-slate-500">Platform Version</span>
-            <span className="font-mono text-slate-300">v2.1.0</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-slate-500">Dashboard</span>
-            <span className="font-mono text-slate-300">Next.js 15</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-slate-500">DICOM Protocol</span>
-            <span className="font-mono text-slate-300">C-STORE SCU/SCP</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-slate-500">Encryption</span>
-            <span className="font-mono text-slate-300">AES-256-GCM</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-slate-500">Audit Ledger</span>
-            <span className="font-mono text-slate-300">Append-only</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-slate-500">Compliance</span>
-            <span className="font-mono text-slate-300">HIPAA / GDPR</span>
-          </div>
-        </div>
-      </div>
     </div>
   );
 }

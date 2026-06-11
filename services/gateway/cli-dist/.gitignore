@@ -1,0 +1,5 @@
+# Prebuilt edge CLI binaries baked into the gateway image by the package builder.
+# Produced by `make cli-dist-linux` (and, for mac/windows, the CI release matrix).
+# Binaries are build artifacts — not committed.
+rshield-*
+!.gitignore

@@ -630,17 +630,25 @@ services:
       target: runtime
     ports:
       - "127.0.0.1:3003:3003"
+      # Publish the DICOM SCP so a natively-running edge agent (on the host) can
+      # C-STORE anonymised studies to it for the edge AI round-trip.
+      - "127.0.0.1:11115:11115"
     environment:
       SCP_AE_TITLE: ${AI_VENDOR_AE_TITLE:-AI_VENDOR}
       SCP_PORT: ${AI_VENDOR_SCP_PORT:-11115}
-      PLATFORM_SCP_HOST: dicom-scp
-      PLATFORM_SCP_PORT: 11112
-      PLATFORM_SCP_AE_TITLE: ${DICOM_AE_TITLE:-DICOM_SCP}
+      # Edge model: the AI vendor returns its SR result to the EDGE agent (which
+      # re-identifies via the local ledger), not to the platform. For a host-run
+      # edge in dev, host.docker.internal:11119 reaches the agent's SCP.
+      PLATFORM_SCP_HOST: ${AI_RESULT_HOST:-host.docker.internal}
+      PLATFORM_SCP_PORT: ${AI_RESULT_PORT:-11119}
+      PLATFORM_SCP_AE_TITLE: ${AI_RESULT_AE:-RS_EDGE}
       AI_PROCESSING_DELAY_SECONDS: ${AI_PROCESSING_DELAY_SECONDS:-3}
       HTTP_PORT: ${AI_VENDOR_HTTP_PORT:-3003}
+    # Lets the container resolve host.docker.internal on Linux too (auto on Mac).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     networks:
-      # frontend: receives C-STORE from forward-engine, sends SR back to dicom-scp
-      # (both are on the frontend network)
+      # frontend: receives C-STORE from the edge agent; returns the SR to the edge.
       - frontend
       - monitoring
     restart: unless-stopped

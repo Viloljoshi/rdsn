@@ -1,0 +1,36 @@
+[project]
+name = "radiantshield_cli"
+version = "0.1.0"
+description = "RadiantShield — hospital-edge bulk import/export CLI + relay agent"
+requires-python = ">=3.12"
+# Ships to hospital edge boxes. It talks to the gateway (HTTPS) and DICOM nodes
+# (C-STORE/C-ECHO), and — as the edge proxy — anonymises locally and holds the PHI
+# vault locally. It does NOT depend on the heavy `shared` package; it imports the
+# lean `radiantshield_anonymiser` for the audited anonymisation core + crypto.
+dependencies = [
+    "typer>=0.12",
+    "rich>=13.7",
+    "textual>=0.60",
+    "httpx>=0.27",
+    "pynetdicom>=2.1",
+    "pydicom>=2.4",
+    "tomli-w>=1.0",
+    "radiantshield_anonymiser",
+    "keyring>=24",
+]
+
+[project.scripts]
+# `rshield` is the primary command — short, and collision-free across macOS/BSD,
+# Linux, and Windows. `radiantshield` is a fully-spelled alias.
+rshield = "radiantshield_cli.__main__:app"
+radiantshield = "radiantshield_cli.__main__:app"
+
+[tool.uv.sources]
+radiantshield_anonymiser = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["radiantshield_cli"]
