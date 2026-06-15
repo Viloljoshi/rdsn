@@ -40,5 +40,10 @@ htmlcov/
 .coverage
 coverage.xml
 
+# PyInstaller build artifacts — CLI binaries are baked at build time, never tracked
+dist-linux/
+dist-mac/
+/rshield-*.spec
+
 # Docker
 *.log

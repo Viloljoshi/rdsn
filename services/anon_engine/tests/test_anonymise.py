@@ -38,6 +38,30 @@ from anon_engine.anonymise import (
     extract_phi,
 )
 
+
+def _phi_cleared(ds, tag) -> bool:
+    """PS3.15-compliant outcome for a PHI tag: removed (X), present-but-emptied
+    (Z/blank), dummied (D), or — for UID tags (U) — present-but-remapped. Under
+    the full Table E.1-1 baseline many identity tags are blanked rather than
+    deleted, and UIDs are remapped, so 'absent' is no longer the only result."""
+    from radiantshield_anonymiser.tags import ps315_action_for
+
+    if tag not in ds:
+        return True
+    # remap_uid (U) tags are structurally required and replaced with a fresh UID —
+    # a present, remapped UID is compliant.
+    if ps315_action_for(tag) == "remap_uid":
+        return True
+    value = ds[tag].value
+    if value is None:
+        return True
+    try:
+        if len(value) == 0:  # empty str / sequence / bytes
+            return True
+    except TypeError:
+        pass
+    return str(value).strip() == ""
+
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
 _STUDY_UID = generate_uid()
@@ -122,50 +146,50 @@ def _make_dicom_bytes(
 # ── Core PHI removal ──────────────────────────────────────────────────────────
 
 
-def test_patient_name_absent_after_anonymise():
-    """PatientName tag (0010,0010) is removed by anonymise()."""
+def test_patient_name_cleared_after_anonymise():
+    """PatientName tag (0010,0010) is cleared (Z=blanked) by anonymise()."""
     raw = _make_dicom_bytes()
     result_bytes, _ = anonymise(raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID)
 
     ds = pydicom.dcmread(io.BytesIO(result_bytes))
-    assert Tag(0x0010, 0x0010) not in ds, "PatientName tag still present after anonymise()"
+    assert _phi_cleared(ds, Tag(0x0010, 0x0010)), "PatientName still holds PHI"
 
 
-def test_patient_id_absent_after_anonymise():
-    """PatientID tag (0010,0020) is removed by anonymise()."""
+def test_patient_id_cleared_after_anonymise():
+    """PatientID tag (0010,0020) is cleared (Z=blanked) by anonymise()."""
     raw = _make_dicom_bytes()
     result_bytes, _ = anonymise(raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID)
 
     ds = pydicom.dcmread(io.BytesIO(result_bytes))
-    assert Tag(0x0010, 0x0020) not in ds, "PatientID tag still present after anonymise()"
+    assert _phi_cleared(ds, Tag(0x0010, 0x0020)), "PatientID still holds PHI"
 
 
-def test_patient_birth_date_absent_after_anonymise():
-    """PatientBirthDate tag (0010,0030) is removed by anonymise()."""
+def test_patient_birth_date_cleared_after_anonymise():
+    """PatientBirthDate tag (0010,0030) is cleared by anonymise()."""
     raw = _make_dicom_bytes()
     result_bytes, _ = anonymise(raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID)
 
     ds = pydicom.dcmread(io.BytesIO(result_bytes))
-    assert Tag(0x0010, 0x0030) not in ds, "PatientBirthDate tag still present after anonymise()"
+    assert _phi_cleared(ds, Tag(0x0010, 0x0030)), "PatientBirthDate still holds PHI"
 
 
-def test_all_phi_tags_absent_after_anonymise():
-    """Every tag in _PHI_TAGS is absent from the anonymised output (Strict mode)."""
+def test_all_phi_tags_cleared_after_anonymise():
+    """Every tag in _PHI_TAGS is cleared (removed or blanked) in the output."""
     raw = _make_dicom_bytes()
     result_bytes, _ = anonymise(raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID)
 
     ds = pydicom.dcmread(io.BytesIO(result_bytes))
     for tag in _PHI_TAGS:
-        assert tag not in ds, f"PHI tag {tag} still present after anonymise()"
+        assert _phi_cleared(ds, tag), f"PHI tag {tag} still holds a value after anonymise()"
 
 
-def test_accession_number_absent_after_strict_anonymise():
-    """AccessionNumber (0008,0050) is stripped — regression for previously leaked tag."""
+def test_accession_number_cleared_after_strict_anonymise():
+    """AccessionNumber (0008,0050) is cleared — regression for previously leaked tag."""
     raw = _make_dicom_bytes(accession_number="ACC-REGRESSION-001")
     result_bytes, _ = anonymise(raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID)
 
     ds = pydicom.dcmread(io.BytesIO(result_bytes))
-    assert Tag(0x0008, 0x0050) not in ds, "AccessionNumber still present after Strict anonymise()"
+    assert _phi_cleared(ds, Tag(0x0008, 0x0050)), "AccessionNumber still holds PHI"
 
 
 def test_private_tags_removed_after_anonymise():
@@ -287,24 +311,25 @@ def test_missing_phi_tag_no_error():
 
 
 def test_phi_tags_in_sequences_removed():
-    """ds.walk() recursion strips PHI tags nested inside sequence items."""
+    """PHI nested inside a sequence is eliminated. Under the full PS3.15 table,
+    RequestAttributesSequence (0040,0275) itself carries the X (remove) action, so
+    the whole sequence — and any PHI within it — is deleted. If a sequence the
+    standard keeps is present, its inner PHI must still be cleared by walk()."""
     raw = _make_dicom_bytes(include_sequence_with_phi=True)
 
     result_bytes, _ = anonymise(raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID)
 
     ds = pydicom.dcmread(io.BytesIO(result_bytes))
-    assert hasattr(ds, "RequestAttributesSequence"), (
-        "RequestAttributesSequence was removed entirely; "
-        "walk() should strip PHI elements within items, not the sequence itself"
-    )
-    for seq_item in ds.RequestAttributesSequence:
-        assert Tag(0x0010, 0x0010) not in seq_item, (
-            "PatientName (0010,0010) still present inside sequence item"
-        )
+    if hasattr(ds, "RequestAttributesSequence"):
+        for seq_item in ds.RequestAttributesSequence:
+            assert _phi_cleared(seq_item, Tag(0x0010, 0x0010)), (
+                "PatientName (0010,0010) still holds PHI inside sequence item"
+            )
+    # Otherwise the sequence was removed entirely (PS3.15 X action) — also clean.
 
 
 def test_empty_profile_config_behaves_as_strict():
-    """Empty profile_config {} removes all _PHI_TAGS — same as no profile."""
+    """Empty profile_config {} clears all _PHI_TAGS — same as no profile."""
     raw = _make_dicom_bytes(accession_number="ACC-EMPTY-PROFILE")
     result_bytes_none, _ = anonymise(raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID, profile_config=None)
     result_bytes_empty, _ = anonymise(raw, _ALIAS_PATIENT_ID, _ALIAS_STUDY_UID, profile_config={})
@@ -313,8 +338,8 @@ def test_empty_profile_config_behaves_as_strict():
     ds_empty = pydicom.dcmread(io.BytesIO(result_bytes_empty))
 
     for tag in _PHI_TAGS:
-        assert tag not in ds_none, f"Tag {tag} present in none-profile output"
-        assert tag not in ds_empty, f"Tag {tag} present in empty-profile output"
+        assert _phi_cleared(ds_none, tag), f"Tag {tag} holds a value in none-profile output"
+        assert _phi_cleared(ds_empty, tag), f"Tag {tag} holds a value in empty-profile output"
 
 
 # ── Private alias block ───────────────────────────────────────────────────────

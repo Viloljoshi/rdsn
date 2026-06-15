@@ -17,6 +17,12 @@ Public API:
 
 from .anonymise import anonymise, compliance_codes, compliance_meaning, extract_phi
 from .crypto import decrypt_phi, encrypt_phi
+from .detect import (
+    DatasetVerdict,
+    ValueVerdict,
+    classify_dataset,
+    score_value,
+)
 from .manifest import compute_manifest_hash
 from .reidentify import reidentify_dicom
 from .tags import _PHI_TAGS, _PS315_REMOVE_TAGS, _VR_DUMMY_VALUES
@@ -31,6 +37,10 @@ __all__ = [
     "validate_phi_removed",
     "assess_phi_tags",
     "AssessmentResult",
+    "classify_dataset",
+    "score_value",
+    "DatasetVerdict",
+    "ValueVerdict",
     "encrypt_phi",
     "decrypt_phi",
     "compute_manifest_hash",

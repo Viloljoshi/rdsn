@@ -208,19 +208,37 @@ def _persist(cfg: Config, key: bytes) -> None:
     logger.info("Ledger key stored in key file %s (mode 0600)", path)
 
 
-def load_or_create_key(cfg: Config) -> bytes:
+def load_or_create_key(cfg: Config, *, remember_ttl: int | None = None) -> bytes:
     """Return the edge's 32-byte ledger key, generating + persisting on first run.
 
     With ``ledger_passphrase_required`` (Option B) the key is wrapped by a
     passphrase-derived KEK; only the operator's passphrase can unlock it. The env
     keystore/file path is NOT consulted in this mode (it would be a bypass).
+
+    ``remember_ttl`` (seconds) caches the unwrapped key for that long so
+    subsequent ``rshield`` invocations skip the prompt (on by default — callers
+    pass ``pin_cache.ttl_seconds()``; ``RS_PIN_TTL=0`` ⇒ ``0`` disables it). A
+    falsy value reuses an existing valid cache but doesn't refresh it. See
+    :mod:`pin_cache`.
     """
     if getattr(cfg, "ledger_passphrase_required", False):
         if cfg.ledger_keywrap_path.is_file():
-            return _unwrap_dek(cfg, _resolve_passphrase(confirm=False))
+            from . import pin_cache
+
+            cached = pin_cache.load(cfg)
+            if cached is not None:
+                return cached
+            dek = _unwrap_dek(cfg, _resolve_passphrase(confirm=False))
+            if remember_ttl:
+                pin_cache.store(cfg, dek, ttl=remember_ttl)
+            return dek
         # First run on a passphrase-protected edge: mint a key + set a passphrase.
         dek = os.urandom(32)
         _wrap_dek(cfg, dek, _resolve_passphrase(confirm=True))
+        if remember_ttl:
+            from . import pin_cache
+
+            pin_cache.store(cfg, dek, ttl=remember_ttl)
         return dek
 
     key = _from_env() or _from_keyring(cfg) or _from_file(cfg)

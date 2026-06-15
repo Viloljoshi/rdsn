@@ -1,0 +1,3707 @@
+{
+"version": "2024b",
+"tags": [
+{
+"tag": "00001000",
+"keyword": "AffectedSOPInstanceUID",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00001001",
+"keyword": "RequestedSOPInstanceUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "00020003",
+"keyword": "MediaStorageSOPInstanceUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "00041511",
+"keyword": "ReferencedSOPInstanceUIDInFile",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "00080012",
+"keyword": "InstanceCreationDate",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "00080013",
+"keyword": "InstanceCreationTime",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "00080014",
+"keyword": "InstanceCreatorUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "00080015",
+"keyword": "InstanceCoercionDateTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00080017",
+"keyword": "AcquisitionUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "00080018",
+"keyword": "SOPInstanceUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "00080019",
+"keyword": "PyramidUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "00080020",
+"keyword": "StudyDate",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "00080021",
+"keyword": "SeriesDate",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "00080022",
+"keyword": "AcquisitionDate",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "00080023",
+"keyword": "ContentDate",
+"action": "blank",
+"conditional": true
+},
+{
+"tag": "00080024",
+"keyword": "OverlayDate",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00080025",
+"keyword": "CurveDate",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0008002a",
+"keyword": "AcquisitionDateTime",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "00080030",
+"keyword": "StudyTime",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "00080031",
+"keyword": "SeriesTime",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "00080032",
+"keyword": "AcquisitionTime",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "00080033",
+"keyword": "ContentTime",
+"action": "blank",
+"conditional": true
+},
+{
+"tag": "00080034",
+"keyword": "OverlayTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00080035",
+"keyword": "CurveTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00080050",
+"keyword": "AccessionNumber",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "00080054",
+"keyword": "RetrieveAETitle",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00080055",
+"keyword": "StationAETitle",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00080058",
+"keyword": "FailedSOPInstanceUIDList",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "00080080",
+"keyword": "InstitutionName",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "00080081",
+"keyword": "InstitutionAddress",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00080082",
+"keyword": "InstitutionCodeSequence",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "00080090",
+"keyword": "ReferringPhysicianName",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "00080092",
+"keyword": "ReferringPhysicianAddress",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00080094",
+"keyword": "ReferringPhysicianTelephoneNumbers",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00080096",
+"keyword": "ReferringPhysicianIdentificationSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0008009c",
+"keyword": "ConsultingPhysicianName",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "0008009d",
+"keyword": "ConsultingPhysicianIdentificationSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00080106",
+"keyword": "ContextGroupVersion",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00080107",
+"keyword": "ContextGroupLocalVersion",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00080201",
+"keyword": "TimezoneOffsetFromUTC",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00081000",
+"keyword": "NetworkID",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00081010",
+"keyword": "StationName",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "00081030",
+"keyword": "StudyDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0008103e",
+"keyword": "SeriesDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00081040",
+"keyword": "InstitutionalDepartmentName",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00081041",
+"keyword": "InstitutionalDepartmentTypeCodeSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00081048",
+"keyword": "PhysiciansOfRecord",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00081049",
+"keyword": "PhysiciansOfRecordIdentificationSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00081050",
+"keyword": "PerformingPhysicianName",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00081052",
+"keyword": "PerformingPhysicianIdentificationSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00081060",
+"keyword": "NameOfPhysiciansReadingStudy",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00081062",
+"keyword": "PhysiciansReadingStudyIdentificationSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00081070",
+"keyword": "OperatorsName",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "00081072",
+"keyword": "OperatorIdentificationSequence",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "00081080",
+"keyword": "AdmittingDiagnosesDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00081084",
+"keyword": "AdmittingDiagnosesCodeSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00081088",
+"keyword": "PyramidDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00081110",
+"keyword": "ReferencedStudySequence",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "00081111",
+"keyword": "ReferencedPerformedProcedureStepSequence",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "00081120",
+"keyword": "ReferencedPatientSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00081140",
+"keyword": "ReferencedImageSequence",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "00081155",
+"keyword": "ReferencedSOPInstanceUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "00081195",
+"keyword": "TransactionUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "00082111",
+"keyword": "DerivationDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00082112",
+"keyword": "SourceImageSequence",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "00083010",
+"keyword": "IrradiationEventUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "00084000",
+"keyword": "IdentifyingComments",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00100010",
+"keyword": "PatientName",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "00100020",
+"keyword": "PatientID",
+"action": "blank",
+"conditional": true
+},
+{
+"tag": "00100021",
+"keyword": "IssuerOfPatientID",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00100030",
+"keyword": "PatientBirthDate",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "00100032",
+"keyword": "PatientBirthTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00100040",
+"keyword": "PatientSex",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "00100050",
+"keyword": "PatientInsurancePlanCodeSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00100101",
+"keyword": "PatientPrimaryLanguageCodeSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00100102",
+"keyword": "PatientPrimaryLanguageModifierCodeSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00101000",
+"keyword": "OtherPatientIDs",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00101001",
+"keyword": "OtherPatientNames",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00101002",
+"keyword": "OtherPatientIDsSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00101005",
+"keyword": "PatientBirthName",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00101010",
+"keyword": "PatientAge",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00101020",
+"keyword": "PatientSize",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00101030",
+"keyword": "PatientWeight",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00101040",
+"keyword": "PatientAddress",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00101050",
+"keyword": "InsurancePlanIdentification",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00101060",
+"keyword": "PatientMotherBirthName",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00101080",
+"keyword": "MilitaryRank",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00101081",
+"keyword": "BranchOfService",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00101090",
+"keyword": "MedicalRecordLocator",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00101100",
+"keyword": "ReferencedPatientPhotoSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00102000",
+"keyword": "MedicalAlerts",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00102110",
+"keyword": "Allergies",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00102150",
+"keyword": "CountryOfResidence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00102152",
+"keyword": "RegionOfResidence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00102154",
+"keyword": "PatientTelephoneNumbers",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00102155",
+"keyword": "PatientTelecomInformation",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00102160",
+"keyword": "EthnicGroup",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00102180",
+"keyword": "Occupation",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "001021a0",
+"keyword": "SmokingStatus",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "001021b0",
+"keyword": "AdditionalPatientHistory",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "001021c0",
+"keyword": "PregnancyStatus",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "001021d0",
+"keyword": "LastMenstrualDate",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "001021f0",
+"keyword": "PatientReligiousPreference",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00102203",
+"keyword": "PatientSexNeutered",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "00102297",
+"keyword": "ResponsiblePerson",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00102299",
+"keyword": "ResponsibleOrganization",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00104000",
+"keyword": "PatientComments",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00120010",
+"keyword": "ClinicalTrialSponsorName",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00120020",
+"keyword": "ClinicalTrialProtocolID",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00120021",
+"keyword": "ClinicalTrialProtocolName",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "00120022",
+"keyword": "IssuerOfClinicalTrialProtocolID",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00120023",
+"keyword": "OtherClinicalTrialProtocolIDsSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00120030",
+"keyword": "ClinicalTrialSiteID",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "00120031",
+"keyword": "ClinicalTrialSiteName",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "00120032",
+"keyword": "IssuerOfClinicalTrialSiteID",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00120040",
+"keyword": "ClinicalTrialSubjectID",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00120041",
+"keyword": "IssuerOfClinicalTrialSubjectID",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00120042",
+"keyword": "ClinicalTrialSubjectReadingID",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00120043",
+"keyword": "IssuerOfClinicalTrialSubjectReadingID",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00120050",
+"keyword": "ClinicalTrialTimePointID",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "00120051",
+"keyword": "ClinicalTrialTimePointDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00120055",
+"keyword": "IssuerOfClinicalTrialTimePointID",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00120060",
+"keyword": "ClinicalTrialCoordinatingCenterName",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "00120071",
+"keyword": "ClinicalTrialSeriesID",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00120072",
+"keyword": "ClinicalTrialSeriesDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00120073",
+"keyword": "IssuerOfClinicalTrialSeriesID",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00120081",
+"keyword": "ClinicalTrialProtocolEthicsCommitteeName",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00120082",
+"keyword": "ClinicalTrialProtocolEthicsCommitteeApprovalNumber",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00120086",
+"keyword": "EthicsCommitteeApprovalEffectivenessStartDate",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00120087",
+"keyword": "EthicsCommitteeApprovalEffectivenessEndDate",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0014407c",
+"keyword": "CalibrationTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0014407e",
+"keyword": "CalibrationDate",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0016002b",
+"keyword": "MakerNote",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0016004b",
+"keyword": "DeviceSettingDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0016004d",
+"keyword": "CameraOwnerName",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0016004e",
+"keyword": "LensSpecification",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0016004f",
+"keyword": "LensMake",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00160050",
+"keyword": "LensModel",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00160051",
+"keyword": "LensSerialNumber",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00160070",
+"keyword": "GPSVersionID",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00160071",
+"keyword": "GPSLatitudeRef",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00160072",
+"keyword": "GPSLatitude",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00160073",
+"keyword": "GPSLongitudeRef",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00160074",
+"keyword": "GPSLongitude",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00160075",
+"keyword": "GPSAltitudeRef",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00160076",
+"keyword": "GPSAltitude",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00160077",
+"keyword": "GPSTimeStamp",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00160078",
+"keyword": "GPSSatellites",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00160079",
+"keyword": "GPSStatus",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0016007a",
+"keyword": "GPSMeasureMode",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0016007b",
+"keyword": "GPSDOP",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0016007c",
+"keyword": "GPSSpeedRef",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0016007d",
+"keyword": "GPSSpeed",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0016007e",
+"keyword": "GPSTrackRef",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0016007f",
+"keyword": "GPSTrack",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00160080",
+"keyword": "GPSImgDirectionRef",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00160081",
+"keyword": "GPSImgDirection",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00160082",
+"keyword": "GPSMapDatum",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00160083",
+"keyword": "GPSDestLatitudeRef",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00160084",
+"keyword": "GPSDestLatitude",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00160085",
+"keyword": "GPSDestLongitudeRef",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00160086",
+"keyword": "GPSDestLongitude",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00160087",
+"keyword": "GPSDestBearingRef",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00160088",
+"keyword": "GPSDestBearing",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00160089",
+"keyword": "GPSDestDistanceRef",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0016008a",
+"keyword": "GPSDestDistance",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0016008b",
+"keyword": "GPSProcessingMethod",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0016008c",
+"keyword": "GPSAreaInformation",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0016008d",
+"keyword": "GPSDateStamp",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0016008e",
+"keyword": "GPSDifferential",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00180010",
+"keyword": "ContrastBolusAgent",
+"action": "blank",
+"conditional": true
+},
+{
+"tag": "00180027",
+"keyword": "InterventionDrugStopTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00180035",
+"keyword": "InterventionDrugStartTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00181000",
+"keyword": "DeviceSerialNumber",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "00181002",
+"keyword": "DeviceUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "00181004",
+"keyword": "PlateID",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00181005",
+"keyword": "GeneratorID",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00181007",
+"keyword": "CassetteID",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00181008",
+"keyword": "GantryID",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00181009",
+"keyword": "UniqueDeviceIdentifier",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0018100a",
+"keyword": "UDISequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0018100b",
+"keyword": "ManufacturerDeviceClassUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "00181012",
+"keyword": "DateOfSecondaryCapture",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00181014",
+"keyword": "TimeOfSecondaryCapture",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00181030",
+"keyword": "ProtocolName",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "00181042",
+"keyword": "ContrastBolusStartTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00181043",
+"keyword": "ContrastBolusStopTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00181072",
+"keyword": "RadiopharmaceuticalStartTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00181073",
+"keyword": "RadiopharmaceuticalStopTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00181078",
+"keyword": "RadiopharmaceuticalStartDateTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00181079",
+"keyword": "RadiopharmaceuticalStopDateTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "001811bb",
+"keyword": "AcquisitionFieldOfViewLabel",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00181200",
+"keyword": "DateOfLastCalibration",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00181201",
+"keyword": "TimeOfLastCalibration",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00181202",
+"keyword": "DateTimeOfLastCalibration",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00181203",
+"keyword": "CalibrationDateTime",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "00181204",
+"keyword": "DateOfManufacture",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00181205",
+"keyword": "DateOfInstallation",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00181400",
+"keyword": "AcquisitionDeviceProcessingDescription",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "00182042",
+"keyword": "TargetUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "00184000",
+"keyword": "AcquisitionComments",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00185011",
+"keyword": "TransducerIdentificationSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0018700a",
+"keyword": "DetectorID",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "0018700c",
+"keyword": "DateOfLastDetectorCalibration",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "0018700e",
+"keyword": "TimeOfLastDetectorCalibration",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "00189074",
+"keyword": "FrameAcquisitionDateTime",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00189151",
+"keyword": "FrameReferenceDateTime",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00189185",
+"keyword": "RespiratoryMotionCompensationTechniqueDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00189367",
+"keyword": "XRaySourceID",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00189369",
+"keyword": "SourceStartDateTime",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "0018936a",
+"keyword": "SourceEndDateTime",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00189371",
+"keyword": "XRayDetectorID",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00189373",
+"keyword": "XRayDetectorLabel",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0018937b",
+"keyword": "MultienergyAcquisitionDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0018937f",
+"keyword": "DecompositionDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00189424",
+"keyword": "AcquisitionProtocolDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00189516",
+"keyword": "StartAcquisitionDateTime",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "00189517",
+"keyword": "EndAcquisitionDateTime",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "00189623",
+"keyword": "FunctionalSyncPulse",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00189701",
+"keyword": "DecayCorrectionDateTime",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00189804",
+"keyword": "ExclusionStartDateTime",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00189919",
+"keyword": "InstructionPerformedDateTime",
+"action": "blank",
+"conditional": true
+},
+{
+"tag": "00189937",
+"keyword": "RequestedSeriesDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0018a002",
+"keyword": "ContributionDateTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0018a003",
+"keyword": "ContributionDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0020000d",
+"keyword": "StudyInstanceUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "0020000e",
+"keyword": "SeriesInstanceUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "00200010",
+"keyword": "StudyID",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "00200027",
+"keyword": "PyramidLabel",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00200052",
+"keyword": "FrameOfReferenceUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "00200200",
+"keyword": "SynchronizationFrameOfReferenceUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "00203401",
+"keyword": "ModifyingDeviceID",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00203403",
+"keyword": "ModifiedImageDate",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00203405",
+"keyword": "ModifiedImageTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00203406",
+"keyword": "ModifiedImageDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00204000",
+"keyword": "ImageComments",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00209158",
+"keyword": "FrameComments",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00209161",
+"keyword": "ConcatenationUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "00209164",
+"keyword": "DimensionOrganizationUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "00281199",
+"keyword": "PaletteColorLookupTableUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "00281214",
+"keyword": "LargePaletteColorLookupTableUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "00284000",
+"keyword": "ImagePresentationComments",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00320012",
+"keyword": "StudyIDIssuer",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00320032",
+"keyword": "StudyVerifiedDate",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00320033",
+"keyword": "StudyVerifiedTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00320034",
+"keyword": "StudyReadDate",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00320035",
+"keyword": "StudyReadTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00321000",
+"keyword": "ScheduledStudyStartDate",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00321001",
+"keyword": "ScheduledStudyStartTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00321010",
+"keyword": "ScheduledStudyStopDate",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00321011",
+"keyword": "ScheduledStudyStopTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00321020",
+"keyword": "ScheduledStudyLocation",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00321021",
+"keyword": "ScheduledStudyLocationAETitle",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00321030",
+"keyword": "ReasonForStudy",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00321032",
+"keyword": "RequestingPhysician",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00321033",
+"keyword": "RequestingService",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00321040",
+"keyword": "StudyArrivalDate",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00321041",
+"keyword": "StudyArrivalTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00321050",
+"keyword": "StudyCompletionDate",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00321051",
+"keyword": "StudyCompletionTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00321060",
+"keyword": "RequestedProcedureDescription",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "00321066",
+"keyword": "ReasonForVisit",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00321067",
+"keyword": "ReasonForVisitCodeSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00321070",
+"keyword": "RequestedContrastAgent",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00324000",
+"keyword": "StudyComments",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00340001",
+"keyword": "FlowIdentifierSequence",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00340002",
+"keyword": "FlowIdentifier",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00340005",
+"keyword": "SourceIdentifier",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00340007",
+"keyword": "FrameOriginTimestamp",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00380004",
+"keyword": "ReferencedPatientAliasSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00380010",
+"keyword": "AdmissionID",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00380011",
+"keyword": "IssuerOfAdmissionID",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00380014",
+"keyword": "IssuerOfAdmissionIDSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0038001a",
+"keyword": "ScheduledAdmissionDate",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0038001b",
+"keyword": "ScheduledAdmissionTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0038001c",
+"keyword": "ScheduledDischargeDate",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0038001d",
+"keyword": "ScheduledDischargeTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0038001e",
+"keyword": "ScheduledPatientInstitutionResidence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00380020",
+"keyword": "AdmittingDate",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00380021",
+"keyword": "AdmittingTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00380030",
+"keyword": "DischargeDate",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00380032",
+"keyword": "DischargeTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00380040",
+"keyword": "DischargeDiagnosisDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00380050",
+"keyword": "SpecialNeeds",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00380060",
+"keyword": "ServiceEpisodeID",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00380061",
+"keyword": "IssuerOfServiceEpisodeID",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00380062",
+"keyword": "ServiceEpisodeDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00380064",
+"keyword": "IssuerOfServiceEpisodeIDSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00380300",
+"keyword": "CurrentPatientLocation",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00380400",
+"keyword": "PatientInstitutionResidence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00380500",
+"keyword": "PatientState",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00384000",
+"keyword": "VisitComments",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "003a0310",
+"keyword": "MultiplexGroupUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "003a0314",
+"keyword": "ImpedanceMeasurementDateTime",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "003a0329",
+"keyword": "WaveformFilterDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "003a032b",
+"keyword": "FilterLookupTableDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00400001",
+"keyword": "ScheduledStationAETitle",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00400002",
+"keyword": "ScheduledProcedureStepStartDate",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00400003",
+"keyword": "ScheduledProcedureStepStartTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00400004",
+"keyword": "ScheduledProcedureStepEndDate",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00400005",
+"keyword": "ScheduledProcedureStepEndTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00400006",
+"keyword": "ScheduledPerformingPhysicianName",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00400007",
+"keyword": "ScheduledProcedureStepDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00400009",
+"keyword": "ScheduledProcedureStepID",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0040000b",
+"keyword": "ScheduledPerformingPhysicianIdentificationSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00400010",
+"keyword": "ScheduledStationName",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00400011",
+"keyword": "ScheduledProcedureStepLocation",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00400012",
+"keyword": "PreMedication",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00400241",
+"keyword": "PerformedStationAETitle",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00400242",
+"keyword": "PerformedStationName",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00400243",
+"keyword": "PerformedLocation",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00400244",
+"keyword": "PerformedProcedureStepStartDate",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00400245",
+"keyword": "PerformedProcedureStepStartTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00400250",
+"keyword": "PerformedProcedureStepEndDate",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00400251",
+"keyword": "PerformedProcedureStepEndTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00400253",
+"keyword": "PerformedProcedureStepID",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00400254",
+"keyword": "PerformedProcedureStepDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00400275",
+"keyword": "RequestAttributesSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00400280",
+"keyword": "CommentsOnThePerformedProcedureStep",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00400310",
+"keyword": "CommentsOnRadiationDose",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0040050a",
+"keyword": "SpecimenAccessionNumber",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00400512",
+"keyword": "ContainerIdentifier",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00400513",
+"keyword": "IssuerOfTheContainerIdentifierSequence",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "0040051a",
+"keyword": "ContainerDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00400551",
+"keyword": "SpecimenIdentifier",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00400554",
+"keyword": "SpecimenUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "00400555",
+"keyword": "AcquisitionContextSequence",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "00400562",
+"keyword": "IssuerOfTheSpecimenIdentifierSequence",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "00400600",
+"keyword": "SpecimenShortDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00400602",
+"keyword": "SpecimenDetailedDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00400610",
+"keyword": "SpecimenPreparationSequence",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "004006fa",
+"keyword": "SlideIdentifier",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00401001",
+"keyword": "RequestedProcedureID",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00401002",
+"keyword": "ReasonForTheRequestedProcedure",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00401004",
+"keyword": "PatientTransportArrangements",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00401005",
+"keyword": "RequestedProcedureLocation",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0040100a",
+"keyword": "ReasonForRequestedProcedureCodeSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00401010",
+"keyword": "NamesOfIntendedRecipientsOfResults",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00401011",
+"keyword": "IntendedRecipientsOfResultsIdentificationSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00401101",
+"keyword": "PersonIdentificationCodeSequence",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00401102",
+"keyword": "PersonAddress",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00401103",
+"keyword": "PersonTelephoneNumbers",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00401104",
+"keyword": "PersonTelecomInformation",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00401400",
+"keyword": "RequestedProcedureComments",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00402001",
+"keyword": "ReasonForTheImagingServiceRequest",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00402004",
+"keyword": "IssueDateOfImagingServiceRequest",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00402005",
+"keyword": "IssueTimeOfImagingServiceRequest",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00402008",
+"keyword": "OrderEnteredBy",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00402009",
+"keyword": "OrderEntererLocation",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00402010",
+"keyword": "OrderCallbackPhoneNumber",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00402011",
+"keyword": "OrderCallbackTelecomInformation",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00402016",
+"keyword": "PlacerOrderNumberImagingServiceRequest",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "00402017",
+"keyword": "FillerOrderNumberImagingServiceRequest",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "00402400",
+"keyword": "ImagingServiceRequestComments",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00403001",
+"keyword": "ConfidentialityConstraintOnPatientDataDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00404005",
+"keyword": "ScheduledProcedureStepStartDateTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00404008",
+"keyword": "ScheduledProcedureStepExpirationDateTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00404010",
+"keyword": "ScheduledProcedureStepModificationDateTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00404011",
+"keyword": "ExpectedCompletionDateTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00404023",
+"keyword": "ReferencedGeneralPurposeScheduledProcedureStepTransactionUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "00404025",
+"keyword": "ScheduledStationNameCodeSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00404027",
+"keyword": "ScheduledStationGeographicLocationCodeSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00404028",
+"keyword": "PerformedStationNameCodeSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00404030",
+"keyword": "PerformedStationGeographicLocationCodeSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00404034",
+"keyword": "ScheduledHumanPerformersSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00404035",
+"keyword": "ActualHumanPerformersSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00404036",
+"keyword": "HumanPerformerOrganization",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00404037",
+"keyword": "HumanPerformerName",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00404050",
+"keyword": "PerformedProcedureStepStartDateTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00404051",
+"keyword": "PerformedProcedureStepEndDateTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00404052",
+"keyword": "ProcedureStepCancellationDateTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0040a023",
+"keyword": "FindingsGroupRecordingDateTrial",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0040a024",
+"keyword": "FindingsGroupRecordingTimeTrial",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0040a027",
+"keyword": "VerifyingOrganization",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "0040a030",
+"keyword": "VerificationDateTime",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "0040a032",
+"keyword": "ObservationDateTime",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "0040a033",
+"keyword": "ObservationStartDateTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0040a073",
+"keyword": "VerifyingObserverSequence",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "0040a075",
+"keyword": "VerifyingObserverName",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "0040a078",
+"keyword": "AuthorObserverSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0040a07a",
+"keyword": "ParticipantSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0040a07c",
+"keyword": "CustodialOrganizationSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0040a082",
+"keyword": "ParticipationDateTime",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "0040a088",
+"keyword": "VerifyingObserverIdentificationCodeSequence",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "0040a110",
+"keyword": "DateOfDocumentOrVerbalTransactionTrial",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0040a112",
+"keyword": "TimeOfDocumentCreationOrVerbalTransactionTrial",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0040a120",
+"keyword": "DateTime",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "0040a121",
+"keyword": "Date",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "0040a122",
+"keyword": "Time",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "0040a123",
+"keyword": "PersonName",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "0040a124",
+"keyword": "UID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "0040a13a",
+"keyword": "ReferencedDateTime",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "0040a171",
+"keyword": "ObservationUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "0040a172",
+"keyword": "ReferencedObservationUIDTrial",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "0040a192",
+"keyword": "ObservationDateTrial",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0040a193",
+"keyword": "ObservationTimeTrial",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0040a307",
+"keyword": "CurrentObserverTrial",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0040a352",
+"keyword": "VerbalSourceTrial",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0040a353",
+"keyword": "AddressTrial",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0040a354",
+"keyword": "TelephoneNumberTrial",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0040a358",
+"keyword": "VerbalSourceIdentifierCodeSequenceTrial",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0040a402",
+"keyword": "ObservationSubjectUIDTrial",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "0040a730",
+"keyword": "ContentSequence",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "0040db06",
+"keyword": "TemplateVersion",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0040db07",
+"keyword": "TemplateLocalVersion",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0040db0c",
+"keyword": "TemplateExtensionOrganizationUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "0040db0d",
+"keyword": "TemplateExtensionCreatorUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "0040e004",
+"keyword": "HL7DocumentEffectiveTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00420011",
+"keyword": "EncapsulatedDocument",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00440004",
+"keyword": "ApprovalStatusDateTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0044000b",
+"keyword": "ProductExpirationDateTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00440010",
+"keyword": "SubstanceAdministrationDateTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00440104",
+"keyword": "AssertionDateTime",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00440105",
+"keyword": "AssertionExpirationDateTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0050001b",
+"keyword": "ContainerComponentID",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00500020",
+"keyword": "DeviceDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00500021",
+"keyword": "LongDeviceDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00620021",
+"keyword": "TrackingUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "00640003",
+"keyword": "SourceFrameOfReferenceUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "00686226",
+"keyword": "EffectiveDateTime",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00686270",
+"keyword": "InformationIssueDateTime",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "006a0003",
+"keyword": "AnnotationGroupUID",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "006a0005",
+"keyword": "AnnotationGroupLabel",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "006a0006",
+"keyword": "AnnotationGroupDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00700001",
+"keyword": "GraphicAnnotationSequence",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00700082",
+"keyword": "PresentationCreationDate",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00700083",
+"keyword": "PresentationCreationTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00700084",
+"keyword": "ContentCreatorName",
+"action": "blank",
+"conditional": true
+},
+{
+"tag": "00700086",
+"keyword": "ContentCreatorIdentificationCodeSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "0070031a",
+"keyword": "FiducialUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "00701101",
+"keyword": "PresentationDisplayCollectionUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "00701102",
+"keyword": "PresentationSequenceCollectionUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "0072000a",
+"keyword": "HangingProtocolCreationDateTime",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "0072005e",
+"keyword": "SelectorAEValue",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "0072005f",
+"keyword": "SelectorASValue",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00720061",
+"keyword": "SelectorDAValue",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00720063",
+"keyword": "SelectorDTValue",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00720065",
+"keyword": "SelectorOBValue",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00720066",
+"keyword": "SelectorLOValue",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00720068",
+"keyword": "SelectorLTValue",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "0072006a",
+"keyword": "SelectorPNValue",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "0072006b",
+"keyword": "SelectorTMValue",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "0072006c",
+"keyword": "SelectorSHValue",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "0072006d",
+"keyword": "SelectorUNValue",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "0072006e",
+"keyword": "SelectorSTValue",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00720070",
+"keyword": "SelectorUTValue",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00720071",
+"keyword": "SelectorURValue",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "00741234",
+"keyword": "ReceivingAE",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00741236",
+"keyword": "RequestingAE",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00880140",
+"keyword": "StorageMediaFileSetUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "00880200",
+"keyword": "IconImageSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00880904",
+"keyword": "TopicTitle",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00880906",
+"keyword": "TopicSubject",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00880910",
+"keyword": "TopicAuthor",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "00880912",
+"keyword": "TopicKeywords",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "01000420",
+"keyword": "SOPAuthorizationDateTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "04000100",
+"keyword": "DigitalSignatureUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "04000105",
+"keyword": "DigitalSignatureDateTime",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "04000115",
+"keyword": "CertificateOfSigner",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "04000310",
+"keyword": "CertifiedTimestamp",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "04000402",
+"keyword": "ReferencedDigitalSignatureSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "04000403",
+"keyword": "ReferencedSOPInstanceMACSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "04000404",
+"keyword": "MAC",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "04000550",
+"keyword": "ModifiedAttributesSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "04000551",
+"keyword": "NonconformingModifiedAttributesSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "04000552",
+"keyword": "NonconformingDataElementValue",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "04000561",
+"keyword": "OriginalAttributesSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "04000562",
+"keyword": "AttributeModificationDateTime",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "04000563",
+"keyword": "ModifyingSystem",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "04000564",
+"keyword": "SourceOfPreviousValues",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "04000565",
+"keyword": "ReasonForTheAttributeModification",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "04000600",
+"keyword": "InstanceOriginStatus",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "20300020",
+"keyword": "TextString",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "21000040",
+"keyword": "CreationDate",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "21000050",
+"keyword": "CreationTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "21000070",
+"keyword": "Originator",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "21000140",
+"keyword": "DestinationAE",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "22000002",
+"keyword": "LabelText",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "22000005",
+"keyword": "BarcodeValue",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "30020121",
+"keyword": "PositionAcquisitionTemplateName",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "30020123",
+"keyword": "PositionAcquisitionTemplateDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "30060002",
+"keyword": "StructureSetLabel",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "30060004",
+"keyword": "StructureSetName",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "30060006",
+"keyword": "StructureSetDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "30060008",
+"keyword": "StructureSetDate",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "30060009",
+"keyword": "StructureSetTime",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "30060024",
+"keyword": "ReferencedFrameOfReferenceUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "30060026",
+"keyword": "ROIName",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "30060028",
+"keyword": "ROIDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "3006002d",
+"keyword": "ROIDateTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "3006002e",
+"keyword": "ROIObservationDateTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "30060038",
+"keyword": "ROIGenerationDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "3006004d",
+"keyword": "ROICreatorSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "3006004e",
+"keyword": "ROIInterpreterSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "30060085",
+"keyword": "ROIObservationLabel",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "30060088",
+"keyword": "ROIObservationDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "300600a6",
+"keyword": "ROIInterpreter",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "300600c2",
+"keyword": "RelatedFrameOfReferenceUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "30080024",
+"keyword": "TreatmentControlPointDate",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "30080025",
+"keyword": "TreatmentControlPointTime",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "30080054",
+"keyword": "FirstTreatmentDate",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "30080056",
+"keyword": "MostRecentTreatmentDate",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "30080105",
+"keyword": "SourceSerialNumber",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "30080162",
+"keyword": "SafePositionExitDate",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "30080164",
+"keyword": "SafePositionExitTime",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "30080166",
+"keyword": "SafePositionReturnDate",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "30080168",
+"keyword": "SafePositionReturnTime",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "30080250",
+"keyword": "TreatmentDate",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "30080251",
+"keyword": "TreatmentTime",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "300a0002",
+"keyword": "RTPlanLabel",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "300a0003",
+"keyword": "RTPlanName",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "300a0004",
+"keyword": "RTPlanDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "300a0006",
+"keyword": "RTPlanDate",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "300a0007",
+"keyword": "RTPlanTime",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "300a000b",
+"keyword": "TreatmentSites",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "300a000e",
+"keyword": "PrescriptionDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "300a0013",
+"keyword": "DoseReferenceUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "300a0016",
+"keyword": "DoseReferenceDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "300a0072",
+"keyword": "FractionGroupDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "300a0083",
+"keyword": "ReferencedDoseReferenceUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "300a00b2",
+"keyword": "TreatmentMachineName",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "300a00c3",
+"keyword": "BeamDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "300a00dd",
+"keyword": "BolusDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "300a0196",
+"keyword": "FixationDeviceDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "300a01a6",
+"keyword": "ShieldingDeviceDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "300a01b2",
+"keyword": "SetupTechniqueDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "300a0216",
+"keyword": "SourceManufacturer",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "300a022c",
+"keyword": "SourceStrengthReferenceDate",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "300a022e",
+"keyword": "SourceStrengthReferenceTime",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "300a02eb",
+"keyword": "CompensatorDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "300a0608",
+"keyword": "TreatmentPositionGroupLabel",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "300a0609",
+"keyword": "TreatmentPositionGroupUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "300a0611",
+"keyword": "RTAccessoryHolderSlotID",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "300a0615",
+"keyword": "RTAccessoryDeviceSlotID",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "300a0619",
+"keyword": "RadiationDoseIdentificationLabel",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "300a0623",
+"keyword": "RadiationDoseInVivoMeasurementLabel",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "300a062a",
+"keyword": "RTToleranceSetLabel",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "300a0650",
+"keyword": "PatientSetupUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "300a0676",
+"keyword": "EquipmentFrameOfReferenceDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "300a067c",
+"keyword": "RadiationGenerationModeLabel",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "300a067d",
+"keyword": "RadiationGenerationModeDescription",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "300a0700",
+"keyword": "TreatmentSessionUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "300a0734",
+"keyword": "TreatmentToleranceViolationDescription",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "300a0736",
+"keyword": "TreatmentToleranceViolationDateTime",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "300a073a",
+"keyword": "RecordedRTControlPointDateTime",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "300a0741",
+"keyword": "InterlockDateTime",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "300a0742",
+"keyword": "InterlockDescription",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "300a0760",
+"keyword": "OverrideDateTime",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "300a0783",
+"keyword": "InterlockOriginDescription",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "300a0785",
+"keyword": "ReferencedTreatmentPositionGroupUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "300a078e",
+"keyword": "PatientTreatmentPreparationProcedureParameterDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "300a0792",
+"keyword": "PatientTreatmentPreparationMethodDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "300a0794",
+"keyword": "PatientSetupPhotoDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "300a079a",
+"keyword": "DisplacementReferenceLabel",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "300c0113",
+"keyword": "ReasonForOmissionDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "300c0127",
+"keyword": "BeamHoldTransitionDateTime",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "300e0004",
+"keyword": "ReviewDate",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "300e0005",
+"keyword": "ReviewTime",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "300e0008",
+"keyword": "ReviewerName",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "30100006",
+"keyword": "ConceptualVolumeUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "3010000b",
+"keyword": "ReferencedConceptualVolumeUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "3010000f",
+"keyword": "ConceptualVolumeCombinationDescription",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "30100013",
+"keyword": "ConstituentConceptualVolumeUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "30100015",
+"keyword": "SourceConceptualVolumeUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "30100017",
+"keyword": "ConceptualVolumeDescription",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "3010001b",
+"keyword": "DeviceAlternateIdentifier",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "3010002d",
+"keyword": "DeviceLabel",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "30100031",
+"keyword": "ReferencedFiducialsUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "30100033",
+"keyword": "UserContentLabel",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "30100034",
+"keyword": "UserContentLongLabel",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "30100035",
+"keyword": "EntityLabel",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "30100036",
+"keyword": "EntityName",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "30100037",
+"keyword": "EntityDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "30100038",
+"keyword": "EntityLongLabel",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "3010003b",
+"keyword": "RTTreatmentPhaseUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "30100043",
+"keyword": "ManufacturerDeviceIdentifier",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "3010004c",
+"keyword": "IntendedPhaseStartDate",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "3010004d",
+"keyword": "IntendedPhaseEndDate",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "30100054",
+"keyword": "RTPrescriptionLabel",
+"action": "dummy",
+"conditional": false
+},
+{
+"tag": "30100056",
+"keyword": "RTTreatmentApproachLabel",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "3010005a",
+"keyword": "RTPhysicianIntentNarrative",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "3010005c",
+"keyword": "ReasonForSuperseding",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "30100061",
+"keyword": "PriorTreatmentDoseDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "3010006e",
+"keyword": "DosimetricObjectiveUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "3010006f",
+"keyword": "ReferencedDosimetricObjectiveUID",
+"action": "remap_uid",
+"conditional": false
+},
+{
+"tag": "30100077",
+"keyword": "TreatmentSite",
+"action": "remove",
+"conditional": true
+},
+{
+"tag": "3010007a",
+"keyword": "TreatmentTechniqueNotes",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "3010007b",
+"keyword": "PrescriptionNotes",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "3010007f",
+"keyword": "FractionationNotes",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "30100081",
+"keyword": "PrescriptionNotesSequence",
+"action": "blank",
+"conditional": false
+},
+{
+"tag": "30100085",
+"keyword": "IntendedFractionStartTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "40000010",
+"keyword": "Arbitrary",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "40004000",
+"keyword": "TextComments",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "40080040",
+"keyword": "ResultsID",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "40080042",
+"keyword": "ResultsIDIssuer",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "40080100",
+"keyword": "InterpretationRecordedDate",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "40080101",
+"keyword": "InterpretationRecordedTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "40080102",
+"keyword": "InterpretationRecorder",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "40080108",
+"keyword": "InterpretationTranscriptionDate",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "40080109",
+"keyword": "InterpretationTranscriptionTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "4008010a",
+"keyword": "InterpretationTranscriber",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "4008010b",
+"keyword": "InterpretationText",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "4008010c",
+"keyword": "InterpretationAuthor",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "40080111",
+"keyword": "InterpretationApproverSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "40080112",
+"keyword": "InterpretationApprovalDate",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "40080113",
+"keyword": "InterpretationApprovalTime",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "40080114",
+"keyword": "PhysicianApprovingInterpretation",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "40080115",
+"keyword": "InterpretationDiagnosisDescription",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "40080118",
+"keyword": "ResultsDistributionListSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "40080119",
+"keyword": "DistributionName",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "4008011a",
+"keyword": "DistributionAddress",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "40080200",
+"keyword": "InterpretationID",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "40080202",
+"keyword": "InterpretationIDIssuer",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "40080300",
+"keyword": "Impressions",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "40084000",
+"keyword": "ResultsComments",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "fffafffa",
+"keyword": "DigitalSignaturesSequence",
+"action": "remove",
+"conditional": false
+},
+{
+"tag": "fffcfffc",
+"keyword": "DataSetTrailingPadding",
+"action": "remove",
+"conditional": false
+}
+]
+}

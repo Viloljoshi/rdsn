@@ -79,6 +79,7 @@ class Agent:
         self._scp: StoreSCP | None = None
         self._stow_server: ThreadingHTTPServer | None = None
         self._stop = threading.Event()
+        self._stopped = False  # guards stop() against re-entry / double Ctrl-C
         self._delivered: set[str] = set()
         # Edge resources (opened in start()).
         self._ledger = None
@@ -262,10 +263,24 @@ class Agent:
             self.stop()
 
     def stop(self) -> None:
+        """Tear the agent down. Idempotent and interrupt-safe: a second Ctrl-C
+        arriving mid-shutdown must not crash with a traceback. Each step is
+        guarded so one failing teardown doesn't skip the rest, and a stray
+        KeyboardInterrupt during a blocking wait is swallowed."""
+        if self._stopped:
+            return
+        self._stopped = True
         self._stop.set()
-        if self._scp is not None:
-            self._scp.stop()
-        if self._stow_server is not None:
-            self._stow_server.shutdown()
-        if self._client is not None:
-            self._client.close()
+        for closer in (
+            lambda: self._scp.stop() if self._scp is not None else None,
+            lambda: self._stow_server.shutdown() if self._stow_server is not None else None,
+            lambda: self._client.close() if self._client is not None else None,
+        ):
+            try:
+                closer()
+            except KeyboardInterrupt:
+                # A second Ctrl-C landed inside a blocking shutdown/wait — ignore
+                # it; we're already tearing down.
+                pass
+            except Exception:  # noqa: BLE001 — best-effort teardown
+                logger.debug("error during agent shutdown step", exc_info=True)

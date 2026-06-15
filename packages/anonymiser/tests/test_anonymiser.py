@@ -61,17 +61,18 @@ def test_anonymise_strips_phi_and_returns_clean():
     orig = _dicom_bytes()
     anon, phi = anonymise(orig, _ALIAS_PATIENT, _ALIAS_STUDY)
     ds = pydicom.dcmread(io.BytesIO(anon))
-    # PHI removed
-    assert "PatientName" not in ds
-    assert "PatientID" not in ds
-    assert "AccessionNumber" not in ds
+    # PS3.15 Z action: PatientName/ID/AccessionNumber are blanked (present-but-empty),
+    # not deleted — downstream systems expecting the element still find it, empty.
+    assert str(ds.PatientName) == ""
+    assert str(ds.PatientID) == ""
+    assert str(ds.AccessionNumber) == ""
     # StudyInstanceUID replaced with alias (not deleted)
     assert str(ds.StudyInstanceUID) == _ALIAS_STUDY
     # SOPInstanceUID regenerated (differs from original)
     assert str(ds.SOPInstanceUID) != phi.get("SOPInstanceUID")
     # compliance tags set
     assert ds.PatientIdentityRemoved == "YES"
-    assert validate_phi_removed(anon) == []  # PS3.15 clean
+    assert validate_phi_removed(anon) == []  # PS3.15 clean (blanked == clean)
 
 
 def test_anonymise_extracts_phi_before_stripping():
@@ -98,11 +99,14 @@ def test_profile_keep_action_retains_tag():
     assert str(ds.PatientSex) == "F"  # kept
 
 
-def test_strict_default_removes_everything():
+def test_strict_default_clears_everything():
+    # No profile = strict PS3.15 baseline. PatientSex is a Z (blank) tag, so it's
+    # cleared to empty rather than deleted; either way it holds no PHI.
     orig = _dicom_bytes(patient_sex="M")
-    anon, _ = anonymise(orig, _ALIAS_PATIENT, _ALIAS_STUDY)  # no profile = strict
+    anon, _ = anonymise(orig, _ALIAS_PATIENT, _ALIAS_STUDY)
     ds = pydicom.dcmread(io.BytesIO(anon))
-    assert "PatientSex" not in ds
+    assert str(ds.PatientSex) == ""  # blanked, not the original "M"
+    assert validate_phi_removed(anon) == []  # PS3.15 clean
 
 
 # ── extract_phi ───────────────────────────────────────────────────────────────
@@ -181,4 +185,6 @@ def test_reidentify_skips_none_values():
     reid = reidentify_dicom(anon, {"PatientName": "X^Y", "PatientID": None})
     ds = pydicom.dcmread(io.BytesIO(reid))
     assert str(ds.PatientName) == "X^Y"
-    assert "PatientID" not in ds  # None skipped, not written as "None"
+    # PatientID is blanked (Z) by anonymise; a None re-id value is skipped, so it
+    # stays empty rather than being written as the literal "None".
+    assert str(ds.PatientID) == ""

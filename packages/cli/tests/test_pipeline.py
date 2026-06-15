@@ -75,10 +75,12 @@ def test_anonymise_study_strips_phi_and_ledgers(rs_home, monkeypatch):
     assert res.modality == "CT"
     assert res.sha256_anonymised  # manifest hash set
 
-    # anonymised output is PHI-free
+    # anonymised output is PHI-free: PatientName/AccessionNumber are PS3.15 Z
+    # (blank) tags — present but emptied, carrying no PHI (res.clean above is the
+    # authoritative gate that validate_phi_removed found nothing).
     for _name, anon in res.files:
         ds = pydicom.dcmread(io.BytesIO(anon))
-        assert "PatientName" not in ds and "AccessionNumber" not in ds
+        assert str(ds.PatientName) == "" and str(ds.AccessionNumber) == ""
 
     # PHI persisted locally under the alias and recoverable
     phi = led.lookup("demo-org", res.alias_id)

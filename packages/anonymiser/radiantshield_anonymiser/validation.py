@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 import pydicom
 from pydicom.tag import Tag
 
-from .tags import _PS315_REMOVE_TAGS, _is_dummy_value
+from .tags import PS315_ACTION, _is_dummy_value, _PS315_REMOVE_TAGS
 
 # Allow malformed-length tags to be read as UN rather than raising
 pydicom.config.convert_wrong_length_to_UN = True
@@ -41,12 +41,36 @@ def _has_retain_characteristics(ds) -> bool:
     return any(getattr(item, "CodeValue", None) == _CODE_113108 for item in seq)
 
 
+def _is_empty_value(value: object) -> bool:
+    """True if *value* is empty: None, an empty string, or an empty container
+    (list/tuple/bytes/pydicom Sequence). Numeric scalars are never 'empty'."""
+    if value is None:
+        return True
+    if isinstance(value, (int, float)):
+        return False
+    try:
+        return len(value) == 0  # str, bytes, list, tuple, Sequence …
+    except TypeError:
+        return str(value).strip() == ""
+
+
+def _is_value_cleared(value: object) -> bool:
+    """A PS3.15 tag is satisfied (not a violation) when its value has been cleared:
+    empty (Z/blank action) or a known dummy (D action). A real value is a violation."""
+    if _is_empty_value(value):
+        return True
+    return _is_dummy_value(value)
+
+
 def validate_phi_removed(anonymised_bytes: bytes) -> list[str]:
     """Verify PS3.15 PHI tags have been removed from anonymised DICOM bytes.
 
-    Reads the dataset (skipping pixel data) and checks each PS3.15 "remove" tag.
-    Tags permitted by an asserted compliance option are excluded — 113108
-    (Retain Patient Characteristics) legitimately keeps PatientAge/Sex/Size/Weight.
+    Reads the dataset (skipping pixel data) and checks each PS3.15 tag. A tag is a
+    violation only if it is present **and still holds a real value** — a
+    *blanked* (empty) or *dummy* value is PS3.15-compliant (the Z and D actions
+    legitimately leave the element present), so it is NOT a violation. Tags
+    permitted by an asserted compliance option are excluded — 113108 (Retain
+    Patient Characteristics) legitimately keeps PatientAge/Sex/Size/Weight.
 
     Returns a sorted list of remaining keyword names (empty = clean). Only
     top-level tags are checked; sequence items are governed by the anonymise()
@@ -60,7 +84,12 @@ def validate_phi_removed(anonymised_bytes: bytes) -> list[str]:
     violations = [
         keyword
         for tag, keyword in _PS315_REMOVE_TAGS.items()
-        if tag in ds and not (retain_chars and tag in _DEMO_TAGS)
+        if tag in ds
+        and not (retain_chars and tag in _DEMO_TAGS)
+        # remap_uid (U) tags are structurally required and replaced with a fresh
+        # UID by anonymise() — a present, remapped UID is compliant, not a leak.
+        and PS315_ACTION.get(tag) != "remap_uid"
+        and not _is_value_cleared(ds[tag].value)
     ]
     violations.sort()
     if violations:
@@ -116,11 +145,19 @@ def assess_phi_tags(dcm_bytes: bytes, strict: bool = True) -> AssessmentResult:
         keyword = _PS315_REMOVE_TAGS.get(tag)
         if keyword is None:
             return
+        # remap_uid (U) tags are structurally required and replaced with a fresh
+        # UID by anonymise() — a present, remapped UID is compliant, never a leak.
+        # Exempt them so the strict gate doesn't false-positive on every UID.
+        if PS315_ACTION.get(tag) == "remap_uid":
+            return
         value = element.value  # type: ignore[attr-defined]
         if strict:
+            # Strict assurance contract: a PS3.15 tag present AT ALL is a violation
+            # (used to verify a vendor sent a truly clean, tag-absent file).
             violations_set.add(keyword)
         else:
-            if value is None or (isinstance(value, (str, bytes)) and len(value) == 0):
+            if _is_empty_value(value):
+                # Empty value or empty sequence — cleared, not a leak.
                 warnings_set.add(keyword)
             elif _is_dummy_value(value):
                 warnings_set.add(keyword)

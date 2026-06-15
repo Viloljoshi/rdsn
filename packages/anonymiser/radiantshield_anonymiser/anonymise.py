@@ -37,7 +37,7 @@ from pydicom.sequence import Sequence
 from pydicom.tag import Tag
 from pydicom.uid import generate_uid
 
-from .tags import _PHI_TAGS, _VR_DUMMY_VALUES
+from .tags import _PHI_TAGS, _VR_DUMMY_VALUES, ps315_action_for
 
 # Treat malformed private tags (odd byte length) as Unknown VR instead of
 # raising BytesLengthException — some scanner vendors embed non-standard private
@@ -92,7 +92,10 @@ def _apply_date_offset(ds: Dataset, element: Any, days: int) -> None:
 
 
 def _apply_replace(ds: Dataset, element: Any) -> None:
-    """Replace element value with a VR-appropriate dummy; remove if VR unknown."""
+    """Replace element value with a VR-appropriate dummy; remove if VR unknown.
+
+    This is the PS3.15 **D** action (dummy): a non-zero, VR-appropriate value.
+    """
     vr = element.VR
     if vr == "UI":
         element.value = generate_uid()
@@ -102,6 +105,23 @@ def _apply_replace(ds: Dataset, element: Any) -> None:
         element.value = _VR_DUMMY_VALUES[vr]
     else:
         del ds[element.tag]
+
+
+def _apply_blank(ds: Dataset, element: Any) -> None:
+    """PS3.15 **Z** action: replace with a zero-length / empty value, keeping the
+    element present. Numeric/binary VRs that can't be empty fall back to a zero
+    dummy; sequences become empty; unknown VRs are removed to be safe."""
+    vr = element.VR
+    if vr == "SQ":
+        element.value = []
+    elif vr in ("UI", "UL", "US", "SL", "SS", "FL", "FD", "IS", "DS", "AT"):
+        # These can't carry an empty string cleanly — zero them via the dummy map.
+        element.value = _VR_DUMMY_VALUES.get(vr, 0)
+    else:
+        try:
+            element.value = ""  # PN/LO/SH/DA/TM/CS/ST/LT/UT… → empty string
+        except Exception:
+            del ds[element.tag]
 
 
 # ── Compliance tags (PS3.15) ──────────────────────────────────────────────────
@@ -200,50 +220,63 @@ def _set_compliance_tags(ds: Dataset, codes: list[str]) -> None:
 
 # ── Walk callback factory ─────────────────────────────────────────────────────
 
-# Recognised action values in profile_config. Unrecognised values are logged as
-# warnings and treated as 'remove' by the fallback branch in the walk callback.
-_VALID_ACTIONS: frozenset[str] = frozenset({"keep", "remove", "replace", "offset"})
+# Profile (operator) action vocabulary — what the dashboard/profile editor writes.
+# 'blank' exposes the PS3.15 Z action (present-but-empty); the rest map directly.
+_VALID_ACTIONS: frozenset[str] = frozenset({"keep", "remove", "blank", "replace", "offset"})
+
+# Map a PS3.15 baseline action → the dispatch performed by the walk callback.
+# The profile may OVERRIDE this per-tag using the operator vocabulary above.
+_PS315_DISPATCH = {
+    "remove": "remove",
+    "blank": "blank",
+    "dummy": "replace",     # D → VR-appropriate dummy (our _apply_replace)
+    "remap_uid": "replace",  # U → _apply_replace regenerates UI VRs
+}
 
 
 def _make_action_callback(
     profile_config: dict[str, str],
     date_offset_days: int,
 ) -> Callable[[Dataset, Any], None]:
-    """Return a ds.walk() callback that applies profile_config tag actions.
+    """Return a ds.walk() callback applying the full PS3.15 Table E.1-1 baseline,
+    with per-tag profile overrides.
 
     Decision logic per element:
-      1. If the tag is in _PHI_TAGS OR in profile_config: proceed.
-         Otherwise: leave it untouched (it is a non-PHI technical tag).
-      2. Look up action in profile_config. Default for tags in _PHI_TAGS is
-         'remove'; default for profile_config-only tags is the configured action.
-      3. Apply action: remove / keep / replace / offset.
+      1. Resolve the **effective action**:
+         • If the tag is listed in ``profile_config`` → use that operator action
+           (keep / remove / replace / offset) — the profile OVERRIDES the baseline.
+         • Else if the tag is governed by PS3.15 (exact or repeating-group range)
+           → use the standard's action (remove / blank / dummy / remap_uid).
+         • Else → leave untouched (non-PHI technical tag).
+      2. Dispatch: keep (no-op) / remove (delete) / blank (empty) /
+         replace (VR dummy or new UID) / offset (date shift).
 
     Args:
-        profile_config: Mapping of lowercase hex tag address → action string.
+        profile_config: Mapping of lowercase hex tag address → operator action.
         date_offset_days: Days to shift date tags when action is 'offset'.
     """
     def callback(ds: Dataset, element: Any) -> None:
         tag = element.tag
         tag_hex = f"{tag.group:04x}{tag.element:04x}"
 
-        in_phi = tag in _PHI_TAGS
-        in_profile = tag_hex in profile_config
-
-        if not in_phi and not in_profile:
-            return
-
-        # Tags in _PHI_TAGS not in profile_config default to 'remove'.
-        # Tags only in profile_config use their configured action.
-        action = profile_config.get(tag_hex, "remove" if in_phi else "keep")
+        if tag_hex in profile_config:
+            action = profile_config[tag_hex]  # operator override wins
+        else:
+            baseline = ps315_action_for(tag)  # full PS3.15 table (incl. ranges)
+            if baseline is None:
+                return  # not PHI per the standard, and not overridden
+            action = _PS315_DISPATCH.get(baseline, "remove")
 
         if action == "keep":
             return
+        elif action == "blank":
+            _apply_blank(ds, element)
         elif action == "replace":
             _apply_replace(ds, element)
         elif action == "offset":
             _apply_date_offset(ds, element, date_offset_days)
         else:
-            # 'remove' or any unrecognised action → delete
+            # 'remove' or any unrecognised action → delete (safety floor)
             del ds[element.tag]
 
     return callback
@@ -255,12 +288,16 @@ def _make_action_callback(
 def extract_phi(ds: Dataset) -> dict[str, str]:
     """Extract PHI tag values from a parsed Dataset before stripping.
 
-    Captures all tags in _PHI_TAGS plus StudyInstanceUID (needed for
-    re-identification — the original UID is replaced during anonymisation).
+    Captures only PS3.15 tags that are **actually present with a non-empty value**
+    in this study (plus StudyInstanceUID, needed for re-identification). Tags that
+    are absent — or present but empty (some scanners send blank elements) — are
+    omitted, so the ledger records only the identifiers this study really carried
+    and ``rshield ledger show`` displays only meaningful original→alias mappings
+    instead of hundreds of empty "removed" rows.
 
     Returns a flat dict keyed by pydicom keyword (or hex tag string as fallback)
-    with string-coerced values. Called before ds.walk() so the returned values
-    contain the original identifiers. Tags not present are silently omitted.
+    with string-coerced values. Called before ds.walk() so values are the
+    originals.
     """
     phi: dict[str, str] = {}
 
@@ -273,6 +310,13 @@ def extract_phi(ds: Dataset) -> dict[str, str]:
         if tag not in ds:
             continue
         elem = ds[tag]
+        # Skip present-but-empty elements — they carry no PHI and would otherwise
+        # clutter the ledger with blank rows.
+        value = elem.value
+        if value is None or (isinstance(value, (str, bytes, list, tuple)) and len(value) == 0):
+            continue
+        if str(value).strip() == "":
+            continue
         key = elem.keyword if elem.keyword else f"{tag.group:04x}{tag.element:04x}"
         try:
             phi[key] = str(elem.value)

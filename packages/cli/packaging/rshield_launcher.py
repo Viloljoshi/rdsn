@@ -6,7 +6,7 @@ which uses `--collect-all pydicom --collect-all pynetdicom` so their data files
 and dynamically-referenced submodules are bundled into the single-file binary.
 """
 
-from radiantshield_cli.__main__ import app
+from radiantshield_cli.__main__ import run
 
 if __name__ == "__main__":
-    app()
+    run()

@@ -335,6 +335,12 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
                   </span>
                 ))}
               </div>
+              <p className="mt-3 text-[11px] text-slate-500 leading-relaxed">
+                The full <span className="text-slate-400">PS3.15 Basic Confidentiality Profile</span> (~600
+                attributes) was applied — identifiers removed, blanked, dummied or UID-remapped per the standard,
+                with any profile overrides above. Per-field handling for this study is viewable on the edge only
+                (it would expose PHI), via <code className="text-slate-400">rshield ledger show</code>.
+              </p>
             </div>
           )}
 

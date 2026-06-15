@@ -39,9 +39,13 @@ COPY --from=builder --chown=appuser:appgroup /app/.venv /app/.venv
 # Copy application source (only the gateway app directory)
 COPY --chown=appuser:appgroup services/gateway/app /app/app
 
-# Bake prebuilt edge CLI binaries so /cli/package can bundle the matching one.
-# `make cli-dist-linux` produces rshield-linux; the CI release matrix adds
-# rshield-mac / rshield-windows.exe. Missing OSes degrade to a config-only zip.
+# Bake prebuilt edge CLI binaries so /cli/install/{id} can serve the matching one.
+# Expected names (see _binary_path in cli_package.py):
+#   rshield-linux  ·  rshield-mac-arm64  ·  rshield-mac-intel  ·  rshield-windows.exe
+# `make cli-dist-linux` produces rshield-linux; the CI release matrix (cli-release.yml)
+# builds the mac-arm64/mac-intel/windows variants on their native runners.
+# A missing binary returns 503 from /cli/install BEFORE the single-use token is
+# consumed, so the operator can simply regenerate once the binary is present.
 COPY --chown=appuser:appgroup services/gateway/cli-dist /app/cli-dist
 
 # Put the venv's bin/ first on PATH

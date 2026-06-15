@@ -183,6 +183,10 @@ class Ledger:
         return self._to_row(row) if row else None
 
 
-def open_ledger(cfg: Config) -> Ledger:
-    """Open (or create) the edge ledger using the edge-generated key."""
-    return Ledger(cfg.ledger_path, keystore.load_or_create_key(cfg))
+def open_ledger(cfg: Config, *, remember_ttl: int | None = None) -> Ledger:
+    """Open (or create) the edge ledger using the edge-generated key.
+
+    ``remember_ttl`` (seconds) drives the short-lived PIN cache so the next few
+    ``rshield`` commands skip the prompt; see :mod:`pin_cache`.
+    """
+    return Ledger(cfg.ledger_path, keystore.load_or_create_key(cfg, remember_ttl=remember_ttl))

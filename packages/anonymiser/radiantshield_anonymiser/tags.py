@@ -1,11 +1,12 @@
 """PS3.15 tag sets + VR dummy values — the single source of truth.
 
-Previously these lived in three places that had to be kept in sync by hand
-(``anon_engine/anonymise.py`` ``_PHI_TAGS``, ``anon_engine/validation.py`` and
-``shared/validation.py`` ``_PS315_REMOVE_TAGS``, plus two copies of
-``_VR_DUMMY_VALUES``). They are unified here: ``_PHI_TAGS`` is *derived* from
-``_PS315_REMOVE_TAGS`` so the anonymisation set and the validation set can never
-drift.
+The PHI tag set is the **full PS3.15 Table E.1-1 (DICOM 2024b) Basic Application
+Level Confidentiality Profile** — ~600 attributes, each carrying its standard
+action (``remove`` / ``blank`` / ``dummy`` / ``remap_uid``). The table itself
+lives in the generated module :mod:`ps315_table` (regenerate via
+``scripts/gen_ps315_table.py``); this module derives the runtime structures the
+engine and validation use from it, so the anonymisation set, the validation set,
+the action map, and the dashboard tag list can never drift.
 """
 
 from __future__ import annotations
@@ -15,65 +16,51 @@ from typing import Any
 import pydicom
 from pydicom.tag import Tag
 
+from .ps315_table import PS315_RANGES, PS315_TABLE
+
 # Treat malformed private tags (odd byte length) as Unknown VR instead of
 # raising — some scanner vendors embed non-standard private elements.
 pydicom.config.convert_wrong_length_to_UN = True
 
-# ── PS3.15 E.1 Basic Confidentiality Profile — tags that MUST be absent ──────
-# Tag → human-readable keyword (for violation reports). AccessionNumber
-# (0008,0050) is included — a direct study identifier needed for re-ID that must
-# not leak. Tags governed only by the profile (dates/times/order numbers) are
-# NOT listed here; they default to 'remove' only when a profile lists them.
-_PS315_REMOVE_TAGS: dict[Tag, str] = {
-    # Patient identification
-    Tag(0x0010, 0x0010): "PatientName",
-    Tag(0x0010, 0x0020): "PatientID",
-    Tag(0x0010, 0x0021): "IssuerOfPatientID",
-    Tag(0x0010, 0x0030): "PatientBirthDate",
-    Tag(0x0010, 0x0040): "PatientSex",
-    Tag(0x0010, 0x1000): "OtherPatientIDs",
-    Tag(0x0010, 0x1001): "OtherPatientNames",
-    Tag(0x0010, 0x1090): "MedicalRecordLocator",
-    # Patient demographics
-    Tag(0x0010, 0x1010): "PatientAge",
-    Tag(0x0010, 0x1020): "PatientSize",
-    Tag(0x0010, 0x1030): "PatientWeight",
-    Tag(0x0010, 0x1040): "PatientAddress",
-    Tag(0x0010, 0x2000): "MedicalAlerts",
-    Tag(0x0010, 0x2110): "Allergies",
-    Tag(0x0010, 0x2150): "CountryOfResidence",
-    Tag(0x0010, 0x2152): "RegionOfResidence",
-    Tag(0x0010, 0x2154): "PatientTelephoneNumbers",
-    Tag(0x0010, 0x2160): "EthnicGroup",
-    Tag(0x0010, 0x21C0): "PregnancyStatus",
-    Tag(0x0010, 0x21D0): "LastMenstrualDate",
-    Tag(0x0010, 0x2297): "ResponsiblePerson",
-    Tag(0x0010, 0x2299): "ResponsibleOrganization",
-    Tag(0x0010, 0x4000): "PatientComments",
-    # Study / accession identifiers
-    Tag(0x0008, 0x0050): "AccessionNumber",
-    # Institution / facility
-    Tag(0x0008, 0x0080): "InstitutionName",
-    Tag(0x0008, 0x0081): "InstitutionAddress",
-    Tag(0x0008, 0x0082): "InstitutionCodeSequence",
-    Tag(0x0008, 0x1040): "InstitutionalDepartmentName",
-    # Referring and performing physicians
-    Tag(0x0008, 0x0090): "ReferringPhysicianName",
-    Tag(0x0008, 0x0092): "ReferringPhysicianAddress",
-    Tag(0x0008, 0x0094): "ReferringPhysicianTelephoneNumbers",
-    Tag(0x0008, 0x1048): "PhysiciansOfRecord",
-    Tag(0x0008, 0x1050): "PerformingPhysicianName",
-    Tag(0x0008, 0x1060): "NameOfPhysiciansReadingStudy",
-    Tag(0x0008, 0x1070): "OperatorsName",
-    Tag(0x0008, 0x1080): "AdmittingDiagnosesDescription",
-    # Study and series descriptions (may contain PHI in free text)
-    Tag(0x0008, 0x1030): "StudyDescription",
-    Tag(0x0008, 0x103E): "SeriesDescription",
-    Tag(0x0008, 0x2111): "DerivationDescription",
+# ── PS3.15 E.1-1 Basic Confidentiality Profile — full action-coded table ─────
+# Built from the generated PS315_TABLE. Each tag maps to a PS3.15 action:
+#   remove     (X) delete entirely
+#   blank      (Z) replace with a zero-length / empty value
+#   dummy      (D) replace with a non-zero VR-appropriate dummy
+#   remap_uid  (U) replace UID with a consistently remapped one
+# ``conditional`` tags may have their action softened by a retain option.
+PS315_ACTION: dict[Tag, str] = {
+    Tag(int(h[:4], 16), int(h[4:], 16)): v["action"] for h, v in PS315_TABLE.items()
+}
+PS315_CONDITIONAL: frozenset[Tag] = frozenset(
+    Tag(int(h[:4], 16), int(h[4:], 16)) for h, v in PS315_TABLE.items() if v["conditional"]
+)
+
+# Tag → keyword (human-readable, for violation reports + the ledger view).
+_PS315_KEYWORDS: dict[Tag, str] = {
+    Tag(int(h[:4], 16), int(h[4:], 16)): (v["keyword"] or h) for h, v in PS315_TABLE.items()
 }
 
-# Derived — the anonymisation "remove these" set IS the validation set. One source.
-_PHI_TAGS: frozenset[Tag] = frozenset(_PS315_REMOVE_TAGS)
+# Back-compat: the curated "must be absent" map used by validation + reports. It
+# is now the full table (any non-empty action means the original must not remain).
+_PS315_REMOVE_TAGS: dict[Tag, str] = dict(_PS315_KEYWORDS)
+
+# The full PHI set the engine extracts + validates against = every Table E.1-1 tag.
+_PHI_TAGS: frozenset[Tag] = frozenset(PS315_ACTION)
+
+
+def ps315_action_for(tag: Tag) -> str | None:
+    """Return the PS3.15 action for *tag* (exact match first, then repeating-group
+    ranges like 50xx/60xx), or None if the tag is not governed by the profile."""
+    action = PS315_ACTION.get(tag)
+    if action is not None:
+        return action
+    for r in PS315_RANGES:
+        if (tag.group & r["group_mask"]) == r["group"] and (
+            tag.element & r["elem_mask"]
+        ) == r["elem"]:
+            return r["action"]
+    return None
 
 # ── VR-appropriate dummy replacement values (PS3.15 E.3 Attribute Actions) ────
 _VR_DUMMY_VALUES: dict[str, Any] = {

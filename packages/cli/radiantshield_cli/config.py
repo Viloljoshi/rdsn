@@ -72,6 +72,14 @@ class Config:
     # scrypt-derived KEK — the agent + `ledger` viewer need the passphrase.
     ledger_passphrase_required: bool = False
 
+    # Mode flags baked by the package builder.
+    mode_anon: bool = True   # anonymisation engine enabled
+    mode_gate: bool = False  # assurance gate enabled
+
+    # Assurance Gate — separate C-STORE SCP that verifies already-anonymised DICOMs.
+    gate_ae: str = "RS_GATE"
+    gate_port: int = 11120
+
     # Non-persisted derived paths
     home: Path = field(default_factory=config_home)
 
@@ -102,6 +110,13 @@ class Config:
     def ledger_keywrap_path(self) -> Path:
         """Passphrase-wrapped ledger key (envelope). Used when a passphrase is required."""
         return self.home / "ledger.keywrap"
+
+    @property
+    def pin_cache_path(self) -> Path:
+        """Short-lived PIN-cache (0600): machine-bound, expiring copy of the
+        unwrapped ledger key so a successful PIN entry can be reused for a few
+        minutes across separate ``rshield`` invocations (opt-in, sudo-style)."""
+        return self.home / ".pin-cache"
 
     @property
     def profiles_path(self) -> Path:

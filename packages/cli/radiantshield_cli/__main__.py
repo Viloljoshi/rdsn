@@ -5,6 +5,7 @@ Command groups:
   rshield import dir|status       — bulk ingest into the platform
   rshield export download|to-pacs — bulk extract back to disk / PACS
   rshield agent                   — resident relay (PACS push in, results out)
+  rshield gate start              — assurance gate (verify already-anonymised DICOM)
   rshield profiles list|show      — inspect the local anonymisation profiles
   rshield provision destination|rule|profile  — light setup over the gateway API
 """
@@ -60,11 +61,16 @@ ledger_app = typer.Typer(
     help="Inspect the LOCAL PHI ledger — original↔alias mappings. Stays on this box.",
     no_args_is_help=True,
 )
+gate_app = typer.Typer(
+    help="Assurance Gate — verify already-anonymised DICOM contains no PHI.",
+    no_args_is_help=True,
+)
 app.add_typer(import_app, name="import")
 app.add_typer(export_app, name="export")
 app.add_typer(provision_app, name="provision")
 app.add_typer(profiles_app, name="profiles")
 app.add_typer(ledger_app, name="ledger")
+app.add_typer(gate_app, name="gate")
 
 
 def _job_id(prefix: str) -> str:
@@ -263,12 +269,16 @@ def profiles_edit(
 
 # ── ledger (local PHI mappings — never on the platform) ───────────────────────
 def _open_ledger_or_err():
+    from . import pin_cache
     from .keystore import PassphraseError
     from .ledger import open_ledger
 
     cfg = load_config()
+    # PIN cache (on by default): a successful PIN entry is reused for the next
+    # few minutes across separate invocations, so you don't re-type it each time.
+    # Tune with RS_PIN_TTL (seconds); RS_PIN_TTL=0 disables. `ledger lock` forgets.
     try:
-        return cfg, open_ledger(cfg)
+        return cfg, open_ledger(cfg, remember_ttl=pin_cache.ttl_seconds())
     except PassphraseError as exc:
         _err(str(exc))  # e.g. "wrong ledger passphrase" — clean, no traceback
     except Exception as exc:  # noqa: BLE001
@@ -346,6 +356,18 @@ def ledger_browse(
 
     cfg, led = _open_ledger_or_err()
     lv.run_browser(cfg, limit, led)
+
+
+@ledger_app.command("lock")
+def ledger_lock() -> None:
+    """Forget any cached PIN now (clears the cache before its TTL expires)."""
+    from . import pin_cache
+
+    cfg = load_config()
+    if pin_cache.clear(cfg):
+        console.print("[green]✓[/] cached PIN cleared — the next command will prompt again")
+    else:
+        console.print("[dim]no cached PIN to clear[/]")
 
 
 # ── init ──────────────────────────────────────────────────────────────────────
@@ -426,7 +448,7 @@ def doctor() -> None:
     any_fail = False
     any_warn = False
     # Spinner covers the heavy import (pynetdicom) + the network C-ECHO probes.
-    with console.status("[dim]Checking connectivity…[/]", spinner="dots"):
+    with console.status("[dim]Checking connectivity…[/]", spinner="arc"):
         from . import provision
 
         results = provision.doctor(cfg)
@@ -576,7 +598,7 @@ def agent(
     """Run the resident relay agent (Ctrl-C to stop)."""
     cfg = load_config()
     _configure_agent_logging(verbose)
-    with console.status("[dim]Starting edge agent…[/]", spinner="dots"):
+    with console.status("[dim]Starting edge agent…[/]", spinner="arc"):
         from . import agent as agent_mod
 
         a = agent_mod.Agent(
@@ -630,6 +652,69 @@ def agent(
                 f"blocked [yellow]{s['blocked']}[/] · failed [red]{s['failed']}[/]  ·  "
                 f"results out [green]{s['relayed_out']}[/]/[red]{s['relayed_out_failed']}[/]"
             )
+
+
+# ── gate ──────────────────────────────────────────────────────────────────────
+@gate_app.command("start")
+def gate_start(
+    port: int = typer.Option(0, help="Gate listen port (0 = use value from config)"),
+    ae: str = typer.Option("", help="Gate AE title (empty = use value from config)"),
+    verbose: bool = typer.Option(False, "--verbose", "-v", help="Show full DICOM protocol logs"),
+) -> None:
+    """Run the Assurance Gate (Ctrl-C to stop).
+
+    Listens for C-STORE associations on a separate port/AE from the anonymisation
+    agent.  Each study received is checked for residual PHI; pass/fail verdicts are
+    posted to the dashboard.
+
+    The gate AE title and port default to whatever was baked into this edge's
+    config at install time (gate_ae / gate_port).  Pass --ae or --port to override.
+    """
+    cfg = load_config()
+
+    if not cfg.mode_gate:
+        console.print(
+            "[yellow]⚠[/]  The Assurance Gate was not enabled for this edge installation.\n"
+            "    Re-generate the edge package from the dashboard with the "
+            "[bold]Assurance Gate[/] checkbox ticked."
+        )
+        raise typer.Exit(code=1)
+
+    _configure_agent_logging(verbose)
+
+    gate_ae   = ae   or cfg.gate_ae
+    gate_port = port or cfg.gate_port
+
+    from . import gate as gate_mod
+
+    g = gate_mod.AssuranceGate(cfg, gate_ae=gate_ae, gate_port=gate_port)
+
+    from rich.panel import Panel
+
+    info = Table.grid(padding=(0, 2))
+    info.add_column(style="dim", justify="right")
+    info.add_column()
+    info.add_row("listening", f"[bold]0.0.0.0:{gate_port}[/]  ·  AE [bold cyan]{gate_ae}[/]")
+    info.add_row("reports to", f"[dim]{cfg.gateway_url.rstrip('/')}/cli/gate/result[/]")
+    console.print(Panel(
+        info,
+        title="[bold violet]●[/] [bold]RadiantShield Assurance Gate[/]",
+        subtitle="[dim]verify anonymised DICOM · report pass/fail · Ctrl-C to stop[/]",
+        border_style="violet",
+        expand=False,
+        padding=(1, 2),
+    ))
+
+    try:
+        g.run_forever()
+    finally:
+        s = g.stats
+        console.print(
+            f"\n[dim]stopped[/]  ·  "
+            f"pass [green]{s['pass']}[/]  ·  "
+            f"fail [red]{s['fail']}[/]  ·  "
+            f"errors [yellow]{s['errors']}[/]"
+        )
 
 
 # ── provision ─────────────────────────────────────────────────────────────────
@@ -756,5 +841,21 @@ def _print_kv_table(title: str, rows: list[dict], cols: tuple[str, ...]) -> None
     console.print(table)
 
 
+def run() -> None:
+    """Top-level entry point. Wraps the Typer app so Ctrl-C (SIGINT) always
+    exits cleanly — a single friendly line and exit code 130 — instead of
+    dumping a traceback, for *any* command (agent, doctor, import, …)."""
+    try:
+        app()
+    except KeyboardInterrupt:
+        # Print to stderr without Rich markup machinery (which itself can be
+        # mid-teardown); keep it minimal and never re-raise.
+        try:
+            console.print("\n[dim]interrupted — exiting[/]")
+        except Exception:  # noqa: BLE001 — console may be unusable during shutdown
+            pass
+        raise SystemExit(130) from None
+
+
 if __name__ == "__main__":
-    app()
+    run()

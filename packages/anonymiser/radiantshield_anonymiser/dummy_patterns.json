@@ -1,0 +1,27 @@
+{
+  "_comment": "Dummy/placeholder value patterns used by third-party anonymisers. Operators may extend per-deployment. Loaded by detect.py. Words are matched after normalization (lowercase, punctuation/whitespace stripped).",
+  "version": "1.0",
+  "dummy_words": [
+    "anon", "anonymous", "anonymized", "anonymised", "anonymize", "anonymise",
+    "unknown", "removed", "remove", "deleted", "delete", "redacted", "redact",
+    "deidentified", "deidentify", "scrubbed", "cleaned", "blanked", "stripped",
+    "none", "null", "nil", "na", "test", "patient", "fake", "dummy", "sample",
+    "notprovided", "notavailable", "notspecified", "withheld", "confidential",
+    "private", "hidden", "masked", "xxx", "xxxx", "xxxxx", "xxxxxx", "zzz",
+    "doe", "john", "jane", "johndoe", "janedoe", "noname", "nopatient"
+  ],
+  "dummy_dates": [
+    "19000101", "00010101", "19010101", "20000101", "18000101",
+    "00000000", "99991231", "19700101", "20010101"
+  ],
+  "dummy_ids": [
+    "0", "1", "00", "000", "0000", "00000", "000000", "0000000",
+    "999", "9999", "99999", "999999", "9999999",
+    "123", "1234", "12345", "123456", "1234567",
+    "111", "1111", "11111", "111111"
+  ],
+  "generic_name_words": [
+    "unknown", "patient", "subject", "volunteer", "person", "anonymous",
+    "anon", "test", "demo", "sample", "doe", "noname", "research"
+  ]
+}

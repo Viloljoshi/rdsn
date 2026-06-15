@@ -19,7 +19,10 @@ _PRIORITY = [
     "AccessionNumber", "StudyInstanceUID", "StudyDate", "StudyTime",
     "ReferringPhysicianName", "InstitutionName",
 ]
-_ACTION_STYLE = {"removed": "red", "kept": "green", "replaced": "yellow", "date-shifted": "cyan"}
+_ACTION_STYLE = {
+    "removed": "red", "kept": "green", "replaced": "yellow", "date-shifted": "cyan",
+    "blanked": "red", "dummied": "yellow", "re-mapped UID": "cyan",
+}
 
 
 def short(alias_id: str) -> str:
@@ -69,14 +72,28 @@ def _action_for(keyword: str, profile: Profile) -> str:
     return ""
 
 
+def _ps315_baseline_action(keyword: str) -> str:
+    """The PS3.15 default action for a keyword when no profile override applies
+    (remove / blank / dummy / remap_uid), or 'remove' if not resolvable."""
+    from pydicom.datadict import tag_for_keyword
+    from pydicom.tag import Tag
+
+    from radiantshield_anonymiser.tags import ps315_action_for
+
+    tag_int = tag_for_keyword(keyword)
+    if tag_int is None:
+        return "remove"
+    return ps315_action_for(Tag(tag_int)) or "remove"
+
+
 def _after_label(keyword: str, row: LedgerRow, profile: Profile) -> str:
     if keyword == "StudyInstanceUID":
         return row.alias_study_uid or "(regenerated)"
-    action = _action_for(keyword, profile) or (
-        "remove" if (profile.base_profile or "strict") == "strict" else "keep"
-    )
+    # Profile override wins; otherwise fall back to the tag's PS3.15 baseline action.
+    action = _action_for(keyword, profile) or _ps315_baseline_action(keyword)
     return {
         "remove": "removed", "keep": "kept", "replace": "replaced", "offset": "date-shifted",
+        "blank": "blanked", "dummy": "dummied", "remap_uid": "re-mapped UID",
     }.get(action, action)
 
 

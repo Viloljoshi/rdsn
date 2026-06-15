@@ -20,9 +20,12 @@ jobs:
           # Linux: build on the OLDEST supported runner for broad glibc compat.
           - os: ubuntu-22.04
             artifact: rshield-linux
-          # macOS (Apple Silicon). Add a macos-13 entry for an Intel build if needed.
+          # macOS Apple Silicon (arm64) — macos-latest is now arm64 on GitHub.
           - os: macos-latest
-            artifact: rshield-mac
+            artifact: rshield-mac-arm64
+          # macOS Intel (x86_64) — macos-13 is the last Intel runner.
+          - os: macos-13
+            artifact: rshield-mac-intel
           - os: windows-latest
             artifact: rshield-windows
     runs-on: ${{ matrix.os }}

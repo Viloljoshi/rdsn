@@ -1,12 +1,16 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import useSWR from 'swr';
+import Link from 'next/link';
 import { apiFetch, fetcher } from '@/lib/api-client';
-import { Download, Server, ShieldCheck, Loader2, CheckCircle2, AlertTriangle, Cpu, Package } from 'lucide-react';
+import {
+  Terminal, Server, ShieldCheck, Loader2, AlertTriangle,
+  Cpu, Package, Copy, Check, Clock, Plus, Shield,
+} from 'lucide-react';
 
 const AI_TRANSPORTS = [
-  { value: 'none', label: 'None — don\'t forward' },
+  { value: 'none', label: "None — don't forward" },
   { value: 'cstore', label: 'DICOM C-STORE' },
   { value: 'stow', label: 'DICOMweb STOW-RS' },
 ];
@@ -18,78 +22,126 @@ interface ProfileRow {
   tag_actions: Record<string, string>;
 }
 
-const OS_OPTIONS = [
-  { value: 'linux', label: 'Linux (x64)' },
-  { value: 'mac', label: 'macOS' },
-  { value: 'windows', label: 'Windows (x64)' },
+type OsTab = 'mac_arm64' | 'mac_intel' | 'linux' | 'windows';
+
+const OS_TABS: { value: OsTab; label: string }[] = [
+  { value: 'mac_arm64', label: 'macOS (Apple Silicon)' },
+  { value: 'mac_intel', label: 'macOS (Intel)' },
+  { value: 'linux',     label: 'Linux' },
+  { value: 'windows',   label: 'Windows' },
 ];
 
+const inputCls = 'w-full rounded-lg bg-white/[0.03] border border-white/[0.06] px-3 py-2 text-[13px] text-slate-200';
+const labelCls = 'block text-[12px] font-medium text-slate-400 mb-1';
+const sectionHeadCls = 'flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500';
+
 /**
- * The edge-CLI download form — the primary action of the Configuration page.
- * Builds a pre-configured, downloadable CLI package for a hospital edge.
+ * The edge-CLI install command form — the primary action of the Configuration page.
+ *
+ * Step 1: User selects which modes to enable (anonymisation and/or assurance gate).
+ * Step 2: Relevant config sections render in based on the selection.
+ * Step 3: Generate command bakes everything into a short one-liner per OS.
  */
 export function EdgePackageForm() {
   const { data: profilesData } = useSWR<{ profiles: ProfileRow[] }>('/profiles', fetcher);
   const profiles = profilesData?.profiles ?? [];
 
-  const [siteName, setSiteName] = useState('');
+  // ── Mode selection ────────────────────────────────────────────────────────
+  const [modeAnon, setModeAnon]   = useState(false);
+  const [modeGate, setModeGate]   = useState(false);
+
+  // ── Connection (always required) ──────────────────────────────────────────
+  const [siteName, setSiteName]     = useState('');
   const [gatewayUrl, setGatewayUrl] = useState(
     typeof window !== 'undefined' ? window.location.origin.replace(/:\d+$/, ':8000') : '',
   );
-  const [pacsAe, setPacsAe] = useState('');
-  const [pacsHost, setPacsHost] = useState('');
-  const [pacsPort, setPacsPort] = useState('11112');
-  const [edgeAe, setEdgeAe] = useState('RS_EDGE');
-  const [os, setOs] = useState('linux');
-  // Single profile is baked at a time — it is both the included AND the default profile.
+
+  // ── Anonymisation fields ──────────────────────────────────────────────────
+  const [pacsAe, setPacsAe]         = useState('');
+  const [pacsHost, setPacsHost]     = useState('');
+  const [pacsPort, setPacsPort]     = useState('11112');
+  const [edgeAe, setEdgeAe]         = useState('RS_EDGE');
+  const [edgePort, setEdgePort]     = useState('11119');
   const [selectedProfile, setSelectedProfile] = useState<string>('');
-  const [aiTransport, setAiTransport] = useState('cstore');
-  const [aiAe, setAiAe] = useState('AI_VENDOR');
-  const [aiHost, setAiHost] = useState('ai-vendor-simulator');
-  const [aiPort, setAiPort] = useState('11115');
-  const [aiUrl, setAiUrl] = useState('');
-  const [reviewRequired, setReviewRequired] = useState(false);
+
+  useEffect(() => {
+    if (profiles.length > 0 && !selectedProfile) {
+      setSelectedProfile(profiles[0].name);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profiles]);
+
+  const isLocal = typeof window !== 'undefined' && window.location.hostname === 'localhost';
+
+  const [aiTransport, setAiTransport]   = useState('cstore');
+  const [aiAe, setAiAe]                 = useState('AI_VENDOR');
+  const [aiHost, setAiHost]             = useState(isLocal ? 'localhost' : '');
+  const [aiPort, setAiPort]             = useState('11115');
+  const [aiUrl, setAiUrl]               = useState('');
+  const [reviewRequired, setReviewRequired]                     = useState(false);
   const [ledgerPassphraseRequired, setLedgerPassphraseRequired] = useState(true);
+
+  // ── Assurance Gate fields ─────────────────────────────────────────────────
+  const [gateAe, setGateAe]     = useState('RS_GATE');
+  const [gatePort, setGatePort] = useState('11120');
+
+  // ── UI state ──────────────────────────────────────────────────────────────
   const [status, setStatus] = useState<'idle' | 'building' | 'done' | 'error'>('idle');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError]   = useState<string | null>(null);
+  const [commands, setCommands] = useState<{ mac_arm64: string; mac_intel: string; linux: string; windows: string } | null>(null);
+  const [activeTab, setActiveTab] = useState<OsTab>('mac_arm64');
+  const [copied, setCopied] = useState(false);
 
   async function generate() {
     setStatus('building');
     setError(null);
+    setCommands(null);
     try {
       const chosen = profiles.find((p) => p.name === selectedProfile);
-      const body = {
-        site_name: siteName,
+      const body: Record<string, unknown> = {
+        site_name:   siteName,
         gateway_url: gatewayUrl,
-        edge_ae: edgeAe,
-        os,
-        pacs: pacsAe && pacsHost ? { ae_title: pacsAe, host: pacsHost, port: Number(pacsPort) } : undefined,
-        profiles: chosen
-          ? { [chosen.name]: { base_profile: chosen.base_profile ?? 'strict', tag_actions: chosen.tag_actions ?? {} } }
-          : {},
-        default_profile: selectedProfile || undefined,
-        review_required: reviewRequired,
-        ledger_passphrase_required: ledgerPassphraseRequired,
-        ai:
-          aiTransport === 'none'
+        mode_anon:   modeAnon,
+        mode_gate:   modeGate,
+      };
+
+      if (modeAnon) {
+        Object.assign(body, {
+          edge_ae:          edgeAe,
+          edge_listen_port: Number(edgePort),
+          pacs: pacsAe && pacsHost
+            ? { ae_title: pacsAe, host: pacsHost, port: Number(pacsPort) }
+            : undefined,
+          profiles: chosen
+            ? { [chosen.name]: { base_profile: chosen.base_profile ?? 'strict', tag_actions: chosen.tag_actions ?? {} } }
+            : {},
+          default_profile: selectedProfile || undefined,
+          review_required: reviewRequired,
+          ledger_passphrase_required: ledgerPassphraseRequired,
+          ai: aiTransport === 'none'
             ? { transport: 'none' }
             : aiTransport === 'stow'
               ? { transport: 'stow', url: aiUrl }
               : { transport: 'cstore', ae_title: aiAe, host: aiHost, port: Number(aiPort) },
-      };
+        });
+      }
+
+      if (modeGate) {
+        Object.assign(body, {
+          gate_ae:   gateAe,
+          gate_port: Number(gatePort),
+        });
+      }
+
       const res = await apiFetch('/cli/package', {
-        method: 'POST',
+        method:  'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        body:    JSON.stringify(body),
       });
-      if (!res.ok) throw new Error(`Package build failed (${res.status})`);
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `radiantshield-edge-${siteName || 'site'}.zip`;
-      a.click();
-      URL.revokeObjectURL(url);
+      if (!res.ok) throw new Error(`Failed to generate commands (${res.status})`);
+
+      const data = await res.json();
+      setCommands({ mac_arm64: data.mac_arm64, mac_intel: data.mac_intel, linux: data.linux, windows: data.windows });
       setStatus('done');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unknown error');
@@ -97,7 +149,21 @@ export function EdgePackageForm() {
     }
   }
 
-  const canBuild = Boolean(siteName.trim() && gatewayUrl.trim() && selectedProfile);
+  async function copyCommand() {
+    if (!commands) return;
+    try {
+      await navigator.clipboard.writeText(commands[activeTab]);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch { /* silent */ }
+  }
+
+  const canBuild = Boolean(
+    siteName.trim() &&
+    gatewayUrl.trim() &&
+    (modeAnon || modeGate) &&
+    (!modeAnon || selectedProfile),
+  );
 
   return (
     <section className="mb-10">
@@ -106,151 +172,357 @@ export function EdgePackageForm() {
           <Package className="h-4 w-4 text-indigo-400" />
         </div>
         <div>
-          <h2 className="text-[15px] font-semibold text-white">Edge CLI Package</h2>
+          <h2 className="text-[15px] font-semibold text-white">Edge CLI Setup</h2>
           <p className="text-[12px] text-slate-500">
-            Configure a hospital edge and download its pre-built CLI. Anonymisation + the PHI vault
-            run on the edge; the encryption key is generated there and never leaves it.
+            Configure a hospital edge and generate a one-liner install command. Paste it into a
+            terminal — it downloads the CLI, writes config, and verifies connectivity automatically.
           </p>
         </div>
       </div>
 
       <div className="enterprise-card p-6 space-y-6">
-        {/* Site */}
+
+        {/* ── Step 1: Mode selection ─────────────────────────────────────── */}
         <div>
-          <label className="block text-[12px] font-medium text-slate-400 mb-1">Site name</label>
-          <input value={siteName} onChange={(e) => setSiteName(e.target.value)}
-            placeholder="general-hospital"
-            className="w-full rounded-lg bg-white/[0.03] border border-white/[0.06] px-3 py-2 text-[13px] text-slate-200" />
-        </div>
-
-        <div>
-          <label className="block text-[12px] font-medium text-slate-400 mb-1">Platform gateway URL (the edge will reach this)</label>
-          <input value={gatewayUrl} onChange={(e) => setGatewayUrl(e.target.value)}
-            placeholder="https://radiantshield.example.com:8000"
-            className="w-full rounded-lg bg-white/[0.03] border border-white/[0.06] px-3 py-2 text-[13px] text-slate-200" />
-        </div>
-
-        {/* PACS */}
-        <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-          <Server className="h-3.5 w-3.5" /> Hospital PACS (for return-to-PACS)
-        </div>
-        <div className="grid grid-cols-3 gap-3">
-          <input value={pacsAe} onChange={(e) => setPacsAe(e.target.value)} placeholder="AE title (HOROS)"
-            className="rounded-lg bg-white/[0.03] border border-white/[0.06] px-3 py-2 text-[13px] text-slate-200" />
-          <input value={pacsHost} onChange={(e) => setPacsHost(e.target.value)} placeholder="host / IP"
-            className="rounded-lg bg-white/[0.03] border border-white/[0.06] px-3 py-2 text-[13px] text-slate-200" />
-          <input value={pacsPort} onChange={(e) => setPacsPort(e.target.value)} placeholder="port"
-            className="rounded-lg bg-white/[0.03] border border-white/[0.06] px-3 py-2 text-[13px] text-slate-200" />
-        </div>
-
-        {/* Edge AE + OS */}
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="block text-[12px] font-medium text-slate-400 mb-1">Edge AE title (auto)</label>
-            <input value={edgeAe} onChange={(e) => setEdgeAe(e.target.value)} maxLength={16}
-              className="w-full rounded-lg bg-white/[0.03] border border-white/[0.06] px-3 py-2 text-[13px] text-slate-200" />
-          </div>
-          <div>
-            <label className="block text-[12px] font-medium text-slate-400 mb-1">Target OS</label>
-            <select value={os} onChange={(e) => setOs(e.target.value)}
-              className="w-full rounded-lg bg-white/[0.03] border border-white/[0.06] px-3 py-2 text-[13px] text-slate-200">
-              {OS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </select>
-          </div>
-        </div>
-
-        {/* Profiles — single select (the chosen profile is also the default) */}
-        <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-          <ShieldCheck className="h-3.5 w-3.5" /> Anonymisation profile to bake
-        </div>
-        <div className="space-y-2">
-          {profiles.map((p) => (
-            <label key={p.id} className="flex items-center gap-3 rounded-lg bg-white/[0.02] px-3 py-2 ring-1 ring-inset ring-white/[0.05] cursor-pointer">
-              <input type="radio" name="profile" checked={selectedProfile === p.name}
-                onChange={() => setSelectedProfile(p.name)} />
-              <span className="text-[13px] text-slate-200">{p.name}</span>
-              <span className="text-[11px] text-slate-500">base: {p.base_profile ?? 'strict'}</span>
-            </label>
-          ))}
-          {profiles.length === 0 && <p className="text-[12px] text-slate-600">No profiles configured yet.</p>}
-        </div>
-
-        {/* AI destination (optional) */}
-        <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-          <Cpu className="h-3.5 w-3.5" /> AI destination <span className="text-slate-600 normal-case font-normal">(optional)</span>
-        </div>
-        <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-[12px] font-medium text-slate-400 mb-1">Forward transport</label>
-              <select value={aiTransport} onChange={(e) => setAiTransport(e.target.value)}
-                className="w-full rounded-lg bg-white/[0.03] border border-white/[0.06] px-3 py-2 text-[13px] text-slate-200">
-                {AI_TRANSPORTS.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
-              </select>
-            </div>
-            <label className="flex items-end gap-2 pb-2 text-[12px] text-slate-300">
-              <input type="checkbox" checked={reviewRequired} onChange={(e) => setReviewRequired(e.target.checked)} />
-              Require review before forwarding
-            </label>
-          </div>
-          {aiTransport === 'cstore' && (
-            <div className="grid grid-cols-3 gap-3">
-              <input value={aiAe} onChange={(e) => setAiAe(e.target.value)} placeholder="AI AE title"
-                className="rounded-lg bg-white/[0.03] border border-white/[0.06] px-3 py-2 text-[13px] text-slate-200" />
-              <input value={aiHost} onChange={(e) => setAiHost(e.target.value)} placeholder="host / IP"
-                className="rounded-lg bg-white/[0.03] border border-white/[0.06] px-3 py-2 text-[13px] text-slate-200" />
-              <input value={aiPort} onChange={(e) => setAiPort(e.target.value)} placeholder="port"
-                className="rounded-lg bg-white/[0.03] border border-white/[0.06] px-3 py-2 text-[13px] text-slate-200" />
-            </div>
-          )}
-          {aiTransport === 'stow' && (
-            <input value={aiUrl} onChange={(e) => setAiUrl(e.target.value)} placeholder="https://ai-vendor/dicomweb"
-              className="w-full rounded-lg bg-white/[0.03] border border-white/[0.06] px-3 py-2 text-[13px] text-slate-200" />
-          )}
-          <p className="text-[11px] text-slate-600">
-            Dev default points at the bundled fake vendor (DICOM C-STORE <code>AI_VENDOR@ai-vendor-simulator:11115</code>).
-            Set to “None” to skip the AI round-trip.
+          <p className="text-[12px] font-semibold uppercase tracking-wider text-slate-500 mb-3">
+            Select modes to enable
           </p>
+          <div className="grid grid-cols-2 gap-3">
+            <label className={`flex items-start gap-3 rounded-xl border px-4 py-3 cursor-pointer transition-colors ${
+              modeAnon ? 'border-indigo-500/40 bg-indigo-500/10' : 'border-white/[0.06] bg-white/[0.02] hover:border-white/[0.12]'
+            }`}>
+              <input
+                type="checkbox" className="mt-0.5"
+                checked={modeAnon} onChange={(e) => setModeAnon(e.target.checked)}
+              />
+              <div>
+                <p className="text-[13px] font-medium text-slate-200">Anonymisation Engine</p>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Receives DICOM from PACS, anonymises PHI, forwards to AI destination.
+                </p>
+              </div>
+            </label>
+
+            <label className={`flex items-start gap-3 rounded-xl border px-4 py-3 cursor-pointer transition-colors ${
+              modeGate ? 'border-violet-500/40 bg-violet-500/10' : 'border-white/[0.06] bg-white/[0.02] hover:border-white/[0.12]'
+            }`}>
+              <input
+                type="checkbox" className="mt-0.5"
+                checked={modeGate} onChange={(e) => setModeGate(e.target.checked)}
+              />
+              <div>
+                <p className="text-[13px] font-medium text-slate-200">Assurance Gate</p>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Receives already-anonymised DICOM and verifies no PHI remains.
+                </p>
+              </div>
+            </label>
+          </div>
         </div>
 
-        {/* Security */}
-        <div className="space-y-2">
-          <h3 className="text-[12px] font-semibold uppercase tracking-wide text-slate-500">Ledger security (recommended)</h3>
-          <label className="flex items-start gap-2 text-[13px] text-slate-300">
-            <input type="checkbox" className="mt-0.5" checked={ledgerPassphraseRequired}
-              onChange={(e) => setLedgerPassphraseRequired(e.target.checked)} />
-            <span>
-              Require an operator PIN to open the local PHI ledger
-              <span className="block text-[11px] text-slate-600">
-                Envelope-encrypts the ledger key with a numeric PIN (min 4 digits) set at the edge on
-                first run. The agent &amp; <code>rshield ledger</code> then require it. The PIN is never in this package.
-              </span>
-              <span className="block text-[11px] text-amber-500/80 mt-1">
-                Leave on for attended edges. Turn off only for fully-unattended servers — where you’d
-                supply <code>RS_LEDGER_PASSPHRASE</code>, which is weaker.
-              </span>
-            </span>
-          </label>
-        </div>
+        {/* ── Step 2: Fields render in per mode ─────────────────────────── */}
+        {(modeAnon || modeGate) && (
+          <>
+            {/* Connection — always shown when any mode is active */}
+            <div className="space-y-4 pt-2">
+              <div className={sectionHeadCls}>
+                <Server className="h-3.5 w-3.5" /> Connection
+              </div>
 
-        {/* Action */}
-        <div className="flex items-center gap-3 pt-2">
-          <button onClick={generate} disabled={!canBuild || status === 'building'}
-            className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-[13px] font-medium text-white disabled:opacity-40 hover:bg-indigo-500 transition-colors">
-            {status === 'building' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-            Generate &amp; Download
-          </button>
-          {status === 'done' && (
-            <span className="inline-flex items-center gap-1.5 text-[12px] text-emerald-400">
-              <CheckCircle2 className="h-4 w-4" /> Package downloaded
-            </span>
-          )}
-          {status === 'error' && (
-            <span className="inline-flex items-center gap-1.5 text-[12px] text-rose-400">
-              <AlertTriangle className="h-4 w-4" /> {error}
-            </span>
-          )}
-        </div>
+              <div>
+                <label className={labelCls}>Site name</label>
+                <input
+                  value={siteName} onChange={(e) => setSiteName(e.target.value)}
+                  placeholder="general-hospital"
+                  className={inputCls}
+                />
+              </div>
+
+              <div>
+                <label className={labelCls}>Platform gateway URL</label>
+                <input
+                  value={gatewayUrl} onChange={(e) => setGatewayUrl(e.target.value)}
+                  placeholder="https://radiantshield.example.com:8000"
+                  className={inputCls}
+                />
+                <p className="mt-1 text-[11px] text-slate-600">The edge will phone home to this URL.</p>
+              </div>
+            </div>
+
+            {/* Anonymisation section */}
+            {modeAnon && (
+              <div className="space-y-4 rounded-xl border border-indigo-500/20 bg-indigo-500/[0.04] p-4">
+                <div className={sectionHeadCls + ' text-indigo-400/80'}>
+                  <ShieldCheck className="h-3.5 w-3.5" /> Anonymisation Engine
+                </div>
+
+                {/* PACS */}
+                <div>
+                  <div className={sectionHeadCls + ' mb-2'}>
+                    <Server className="h-3 w-3" /> Hospital PACS (for return-to-PACS)
+                  </div>
+                  <div className="grid grid-cols-3 gap-3">
+                    <input value={pacsAe}   onChange={(e) => setPacsAe(e.target.value)}   placeholder="AE title (HOROS)"
+                      className={inputCls} />
+                    <input value={pacsHost} onChange={(e) => setPacsHost(e.target.value)} placeholder="host / IP"
+                      className={inputCls} />
+                    <input value={pacsPort} onChange={(e) => setPacsPort(e.target.value)} placeholder="port"
+                      className={inputCls} />
+                  </div>
+                </div>
+
+                {/* Edge AE */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className={labelCls}>Edge AE title</label>
+                    <input
+                      value={edgeAe} onChange={(e) => setEdgeAe(e.target.value)} maxLength={16}
+                      className={inputCls}
+                    />
+                    <p className="mt-1 text-[11px] text-slate-600">Max 16 chars (DICOM limit)</p>
+                  </div>
+                  <div>
+                    <label className={labelCls}>Edge listen port</label>
+                    <input
+                      value={edgePort} onChange={(e) => setEdgePort(e.target.value)}
+                      placeholder="11119"
+                      className={inputCls}
+                    />
+                  </div>
+                </div>
+
+                {/* Profiles */}
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <div className={sectionHeadCls}>
+                      <ShieldCheck className="h-3 w-3" /> Anonymisation profile to bake
+                    </div>
+                    <Link
+                      href="/ai-routing/profiles"
+                      className="flex items-center gap-1 text-[11px] font-medium text-indigo-400 hover:text-indigo-300 transition-colors"
+                    >
+                      <Plus className="h-3 w-3" />
+                      Add Profile
+                    </Link>
+                  </div>
+                  <div className="space-y-2">
+                    {profiles.map((p) => (
+                      <label
+                        key={p.id}
+                        className="flex items-center gap-3 rounded-lg bg-white/[0.02] px-3 py-2 ring-1 ring-inset ring-white/[0.05] cursor-pointer"
+                      >
+                        <input
+                          type="radio" name="profile"
+                          checked={selectedProfile === p.name}
+                          onChange={() => setSelectedProfile(p.name)}
+                        />
+                        <span className="text-[13px] text-slate-200">{p.name}</span>
+                      </label>
+                    ))}
+                    {profiles.length === 0 && (
+                      <p className="text-[12px] text-slate-600">No profiles configured yet.</p>
+                    )}
+                  </div>
+                </div>
+
+                {/* AI destination */}
+                <div>
+                  <div className={sectionHeadCls + ' mb-2'}>
+                    <Cpu className="h-3 w-3" /> AI destination{' '}
+                    <span className="text-slate-600 normal-case font-normal">(optional)</span>
+                  </div>
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className={labelCls}>Forward transport</label>
+                        <select
+                          value={aiTransport} onChange={(e) => setAiTransport(e.target.value)}
+                          className={inputCls}
+                        >
+                          {AI_TRANSPORTS.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+                        </select>
+                      </div>
+                      <label className="flex items-end gap-2 pb-2 text-[12px] text-slate-300">
+                        <input
+                          type="checkbox" checked={reviewRequired}
+                          onChange={(e) => setReviewRequired(e.target.checked)}
+                        />
+                        Require review before forwarding
+                      </label>
+                    </div>
+                    {aiTransport === 'cstore' && (
+                      <div className="grid grid-cols-3 gap-3">
+                        <input value={aiAe}   onChange={(e) => setAiAe(e.target.value)}   placeholder="AI AE title"
+                          className={inputCls} />
+                        <input value={aiHost} onChange={(e) => setAiHost(e.target.value)} placeholder="host / IP"
+                          className={inputCls} />
+                        <input value={aiPort} onChange={(e) => setAiPort(e.target.value)} placeholder="port"
+                          className={inputCls} />
+                      </div>
+                    )}
+                    {aiTransport === 'stow' && (
+                      <input value={aiUrl} onChange={(e) => setAiUrl(e.target.value)}
+                        placeholder="https://ai-vendor/dicomweb"
+                        className={inputCls} />
+                    )}
+                  </div>
+                </div>
+
+                {/* Security */}
+                <div className="space-y-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    Ledger security
+                  </p>
+                  <label className="flex items-start gap-2 text-[13px] text-slate-300">
+                    <input
+                      type="checkbox" className="mt-0.5"
+                      checked={ledgerPassphraseRequired}
+                      onChange={(e) => setLedgerPassphraseRequired(e.target.checked)}
+                    />
+                    <span>
+                      Require an operator PIN to open the local PHI ledger
+                      <span className="block text-[11px] text-slate-600">
+                        Envelope-encrypts the ledger key with a numeric PIN (min 4 digits) set at the edge on
+                        first run. The PIN is never in this package.
+                      </span>
+                      <span className="block text-[11px] text-amber-500/80 mt-1">
+                        Leave on for attended edges. Turn off only for fully-unattended servers (supply{' '}
+                        <code>RS_LEDGER_PASSPHRASE</code> env var instead).
+                      </span>
+                    </span>
+                  </label>
+                </div>
+              </div>
+            )}
+
+            {/* Assurance Gate section */}
+            {modeGate && (
+              <div className="space-y-4 rounded-xl border border-violet-500/20 bg-violet-500/[0.04] p-4">
+                <div className={sectionHeadCls + ' text-violet-400/80'}>
+                  <Shield className="h-3.5 w-3.5" /> Assurance Gate
+                </div>
+                <p className="text-[12px] text-slate-500">
+                  A separate C-STORE listener that accepts already-anonymised DICOMs and verifies
+                  no PHI remains. Reports pass/fail results back to the dashboard.
+                </p>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className={labelCls}>Gate AE title</label>
+                    <input
+                      value={gateAe} onChange={(e) => setGateAe(e.target.value)} maxLength={16}
+                      className={inputCls}
+                    />
+                    <p className="mt-1 text-[11px] text-slate-600">Max 16 chars (DICOM limit)</p>
+                  </div>
+                  <div>
+                    <label className={labelCls}>Gate listen port</label>
+                    <input
+                      value={gatePort} onChange={(e) => setGatePort(e.target.value)}
+                      placeholder="11120"
+                      className={inputCls}
+                    />
+                  </div>
+                </div>
+                <div className="rounded-lg bg-violet-500/10 border border-violet-500/20 px-3 py-2.5 text-[11px] text-violet-300/80 leading-relaxed">
+                  After install, start the gate with:{' '}
+                  <code className="font-mono">rshield gate start</code>. It runs independently of the
+                  anonymisation agent on the port above.
+                </div>
+              </div>
+            )}
+
+            {/* Generate button */}
+            <div className="flex items-center gap-3 pt-2">
+              <button
+                onClick={generate}
+                disabled={!canBuild || status === 'building'}
+                className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-[13px] font-medium text-white disabled:opacity-40 hover:bg-indigo-500 transition-colors"
+              >
+                {status === 'building'
+                  ? <Loader2 className="h-4 w-4 animate-spin" />
+                  : <Terminal className="h-4 w-4" />
+                }
+                Generate Install Command
+              </button>
+              {status === 'error' && (
+                <span className="inline-flex items-center gap-1.5 text-[12px] text-rose-400">
+                  <AlertTriangle className="h-4 w-4" /> {error}
+                </span>
+              )}
+            </div>
+
+            {/* Generated commands panel */}
+            {commands && (
+              <div className="mt-4 rounded-xl border border-white/[0.08] overflow-hidden">
+                <div className="flex items-center gap-2 px-4 py-2.5 bg-amber-500/10 border-b border-amber-500/20">
+                  <Clock className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                  <p className="text-[12px] text-amber-300">
+                    Commands expire in <span className="font-semibold">15 minutes</span> and are{' '}
+                    <span className="font-semibold">single-use</span>. Generate fresh ones before each install.
+                  </p>
+                </div>
+
+                <div className="flex border-b border-white/[0.06] bg-white/[0.02]">
+                  {OS_TABS.map((tab) => (
+                    <button
+                      key={tab.value}
+                      onClick={() => { setActiveTab(tab.value); setCopied(false); }}
+                      className={`px-4 py-2 text-[12px] font-medium transition-colors ${
+                        activeTab === tab.value
+                          ? 'text-indigo-300 border-b-2 border-indigo-400 bg-white/[0.03]'
+                          : 'text-slate-500 hover:text-slate-300'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="relative p-4 bg-black/30">
+                  <pre className="text-[12px] text-emerald-300 font-mono whitespace-pre-wrap break-all leading-relaxed pr-10">
+                    {commands[activeTab]}
+                  </pre>
+                  <button
+                    onClick={copyCommand}
+                    title="Copy command"
+                    className="absolute top-3 right-3 p-1.5 rounded-md hover:bg-white/10 transition-colors text-slate-400 hover:text-white"
+                  >
+                    {copied
+                      ? <Check className="h-4 w-4 text-emerald-400" />
+                      : <Copy className="h-4 w-4" />
+                    }
+                  </button>
+                </div>
+
+                <div className="px-4 py-3 bg-white/[0.01] border-t border-white/[0.04]">
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    {activeTab === 'windows'
+                      ? 'Open PowerShell as your regular user (not Administrator) and paste the command above.'
+                      : activeTab === 'mac_arm64'
+                      ? 'For Apple Silicon Macs (M1/M2/M3/M4). Open Terminal and paste the command above.'
+                      : activeTab === 'mac_intel'
+                      ? 'For Intel Macs. Open Terminal and paste the command above.'
+                      : 'Open Terminal and paste the command above.'
+                    }
+                    {' '}It will download the rshield binary, verify its checksum, write config to{' '}
+                    {activeTab === 'windows' ? '%USERPROFILE%\\.radiantshield\\' : '~/.radiantshield/'},
+                    and run connectivity checks automatically.
+                    {modeGate && (
+                      <> Once installed, run <code className="font-mono">rshield gate start</code> to start the Assurance Gate.</>
+                    )}
+                  </p>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        {/* Placeholder when nothing is selected */}
+        {!modeAnon && !modeGate && (
+          <p className="text-[12px] text-slate-600 text-center py-4">
+            Select at least one mode above to configure and generate an install command.
+          </p>
+        )}
       </div>
     </section>
   );
