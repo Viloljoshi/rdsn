@@ -233,15 +233,49 @@ services:
       AUTH_ADMIN_PASSWORD_HASH: ${AUTH_ADMIN_PASSWORD_HASH}
       AUTH_READONLY_PASSWORD_HASH: ${AUTH_READONLY_PASSWORD_HASH}
       DEMO_ORG_ID: ${DEMO_ORG_ID:-demo-org}
+      DATABASE_URL: postgresql://${LEDGER_DB_USER}:${LEDGER_DB_PASSWORD}@db-ledger/alias_ledger
+      # Invite email delivery. Defaults to the Mailpit dev mailbox (no creds).
+      # For real delivery to Gmail/etc., set SMTP_* in .env (see .env.example).
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-RadiantShield <no-reply@radiantshield.local>}
+      DASHBOARD_BASE_URL: ${DASHBOARD_BASE_URL:-http://localhost:3001}
+      INVITE_TTL_HOURS: ${INVITE_TTL_HOURS:-168}
     networks:
       - backend
       - monitoring
+    depends_on:
+      db-ledger:
+        condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8001/health/live', timeout=4)\" || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 15s
+    restart: unless-stopped
+
+  # Mailpit — dev SMTP sink + web UI for invite emails. Catches all outbound
+  # mail (no real delivery). Web UI: http://localhost:8025. Swap SMTP_* env on
+  # the auth service for a real relay in production.
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "127.0.0.1:8025:8025"   # web inbox UI
+      - "127.0.0.1:1025:1025"   # SMTP (also reachable in-network as mailpit:1025)
+    networks:
+      # backend: auth reaches it at mailpit:1025. frontend: required so the
+      # host can publish the UI/SMTP ports (backend is internal: true → no NAT).
+      - backend
+      - frontend
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     restart: unless-stopped
 
   # ---------------------------------------------------------------------------

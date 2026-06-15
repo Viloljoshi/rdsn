@@ -157,9 +157,9 @@ export function DestinationForm({ initial, onSubmit, onCancel, submitLabel = 'Sa
     }
   }
 
-  const inputCls = 'w-full rounded-xl bg-white/[0.04] border border-white/[0.08] px-4 py-2.5 text-[13px] text-white placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-indigo-500/60';
+  const inputCls = 'w-full rounded-xl bg-white border border-slate-300 px-4 py-2.5 text-[13px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-500/30';
   const selectCls = `${inputCls} cursor-pointer`;
-  const labelCls = 'block text-[12px] font-medium text-slate-400 mb-1.5';
+  const labelCls = 'block text-[12px] font-medium text-slate-600 mb-1.5';
 
   function Toggle({ checked, onChange, testId }: { checked: boolean; onChange: () => void; testId: string }) {
     return (
@@ -169,7 +169,7 @@ export function DestinationForm({ initial, onSubmit, onCancel, submitLabel = 'Sa
         aria-checked={checked}
         onClick={onChange}
         data-testid={testId}
-        className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${checked ? 'bg-indigo-600' : 'bg-white/[0.1]'}`}
+        className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${checked ? 'bg-teal-600' : 'bg-slate-200'}`}
       >
         <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${checked ? 'translate-x-4' : 'translate-x-0.5'}`} />
       </button>
@@ -179,7 +179,7 @@ export function DestinationForm({ initial, onSubmit, onCancel, submitLabel = 'Sa
   return (
     <form onSubmit={handleSubmit} data-testid="destination-form" className="space-y-4">
       {error && (
-        <div data-testid="form-error" className="rounded-lg bg-rose-500/10 border border-rose-500/20 px-4 py-2.5 text-[13px] text-rose-400">
+        <div data-testid="form-error" className="rounded-lg bg-rose-50 border border-rose-200 px-4 py-2.5 text-[13px] text-rose-700">
           {error}
         </div>
       )}
@@ -225,28 +225,30 @@ export function DestinationForm({ initial, onSubmit, onCancel, submitLabel = 'Sa
             />
           </div>
 
-          <div>
-            <label className={labelCls}>Host</label>
-            <input
-              className={inputCls}
-              placeholder="e.g. pacs.vendor.com"
-              value={typeof host === 'string' ? host : ''}
-              onChange={(e) => setHost(e.target.value)}
-              data-testid="dest-host"
-            />
-          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className={labelCls}>Host</label>
+              <input
+                className={inputCls}
+                placeholder="e.g. pacs.vendor.com"
+                value={typeof host === 'string' ? host : ''}
+                onChange={(e) => setHost(e.target.value)}
+                data-testid="dest-host"
+              />
+            </div>
 
-          <div>
-            <label className={labelCls}>Port</label>
-            <input
-              type="number"
-              min={1}
-              max={65535}
-              className={inputCls}
-              value={port}
-              onChange={(e) => setPort(e.target.value === '' ? '' : Number(e.target.value))}
-              data-testid="dest-port"
-            />
+            <div>
+              <label className={labelCls}>Port</label>
+              <input
+                type="number"
+                min={1}
+                max={65535}
+                className={inputCls}
+                value={port}
+                onChange={(e) => setPort(e.target.value === '' ? '' : Number(e.target.value))}
+                data-testid="dest-port"
+              />
+            </div>
           </div>
         </>
       )}
@@ -314,12 +316,12 @@ export function DestinationForm({ initial, onSubmit, onCancel, submitLabel = 'Sa
       {/* TLS toggle — all protocols */}
       <div className="flex items-center gap-3">
         <Toggle checked={tlsRequired} onChange={() => setTlsRequired((v) => !v)} testId="dest-tls-toggle" />
-        <span className="text-[13px] text-slate-400">Require TLS</span>
+        <span className="text-[13px] text-slate-600">Require TLS</span>
       </div>
 
       {/* Result Config section — all protocols */}
-      <div className="pt-2 border-t border-white/[0.06] space-y-4">
-        <p className="text-[12px] font-semibold text-slate-400 uppercase tracking-[0.08em]">Result Configuration</p>
+      <div className="pt-2 border-t border-slate-200 space-y-4">
+        <p className="text-[12px] font-semibold text-slate-500 uppercase tracking-[0.08em]">Result Configuration</p>
 
         <div>
           <label className={labelCls}>Return Method</label>
@@ -384,22 +386,22 @@ export function DestinationForm({ initial, onSubmit, onCancel, submitLabel = 'Sa
       {/* Active toggle */}
       <div className="flex items-center gap-3">
         <Toggle checked={enabled} onChange={() => setEnabled((v) => !v)} testId="dest-active-toggle" />
-        <span className="text-[13px] text-slate-400">Active</span>
+        <span className="text-[13px] text-slate-600">Active</span>
       </div>
 
       {/* Actions */}
-      <div className="flex items-center justify-end gap-3 pt-2">
+      <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 sm:gap-3 pt-2">
         <button
           type="button"
           onClick={onCancel}
-          className="px-4 py-2.5 rounded-xl text-[13px] font-medium text-slate-400 hover:text-slate-200 transition-colors"
+          className="w-full sm:w-auto px-4 py-2.5 rounded-xl text-[13px] font-medium text-slate-600 hover:text-slate-900 transition-colors"
         >
           Cancel
         </button>
         <button
           type="submit"
           disabled={submitting}
-          className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 text-[13px] font-semibold text-white shadow-lg shadow-indigo-500/20 hover:from-indigo-500 hover:to-violet-500 disabled:opacity-50 transition-all"
+          className="w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-teal-600 to-cyan-600 text-[13px] font-semibold text-white shadow-md shadow-teal-500/20 hover:from-teal-500 hover:to-cyan-500 disabled:opacity-50 transition-all"
         >
           {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
           {submitLabel}

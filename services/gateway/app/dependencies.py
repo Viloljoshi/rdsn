@@ -59,6 +59,46 @@ def require_admin(user: dict = Depends(get_current_user)) -> dict:
     return user
 
 
+def user_has_permission(user: dict, scope: str) -> bool:
+    """True if the user is admin (all permissions) or holds the given scope."""
+    if user.get("role") == "admin":
+        return True
+    return scope in (user.get("permissions") or [])
+
+
+def require_permission(scope: str):
+    """Build a dependency that requires a specific granular permission.
+
+    Admin role implies all permissions. View access is not gated — only the
+    mutating endpoints carry these dependencies.
+    """
+
+    def _dep(user: dict = Depends(get_current_user)) -> dict:
+        if not user_has_permission(user, scope):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Permission '{scope}' required",
+            )
+        return user
+
+    return _dep
+
+
+_USER_MGMT_SCOPES = ("users:create", "users:edit", "users:delete")
+
+
+def require_user_management(user: dict = Depends(get_current_user)) -> dict:
+    """Allow listing users if the caller can manage users in any way (or is admin)."""
+    if user.get("role") == "admin" or any(
+        s in (user.get("permissions") or []) for s in _USER_MGMT_SCOPES
+    ):
+        return user
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="User management permission required",
+    )
+
+
 def require_demo_mode(settings: GatewaySettings = Depends(_get_settings)) -> None:
     """Dependency that 404s when DEMO_MODE is not enabled.
 

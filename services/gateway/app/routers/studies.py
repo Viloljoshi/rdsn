@@ -36,7 +36,7 @@ from stream_zip import ZIP_64, stream_zip
 
 from .. import db, minio_client, redis_client
 from ..config import GatewaySettings
-from ..dependencies import get_current_user, require_admin
+from ..dependencies import get_current_user, require_permission
 
 
 @lru_cache(maxsize=1)
@@ -317,7 +317,7 @@ class DeliverRequest(BaseModel):
 async def deliver_study(
     alias_id: str,
     body: DeliverRequest,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_permission("studies:deliver")),
     pool: asyncpg.Pool = Depends(db.get_pool),
     rdb: redis.Redis = Depends(redis_client.get_client),
 ):
@@ -381,7 +381,7 @@ async def deliver_study(
 async def upload_restore(
     alias_id: str,
     file: UploadFile,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_permission("studies:restore")),
     pool: asyncpg.Pool = Depends(db.get_pool),
     minio: Minio = Depends(minio_client.get_client),
     rdb: redis.Redis = Depends(redis_client.get_client),
@@ -669,7 +669,7 @@ async def _record_unblock_audit(
 async def unblock_study(
     alias_id: str,
     background_tasks: BackgroundTasks,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_permission("studies:review")),
     pool: asyncpg.Pool = Depends(db.get_pool),
     rdb: redis.Redis = Depends(redis_client.get_client),
 ):

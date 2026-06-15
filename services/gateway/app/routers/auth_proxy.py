@@ -59,3 +59,48 @@ async def proxy_auth_token(
         status_code=upstream.status_code,
         headers=forward_headers,
     )
+
+
+@router.get("/auth/invite/{token}")
+async def proxy_get_invite(
+    token: str,
+    settings: GatewaySettings = Depends(_get_settings),
+) -> Response:
+    """Public: validate an invite token (proxied to the auth service)."""
+    async with httpx.AsyncClient() as client:
+        try:
+            upstream = await client.get(
+                f"{settings.auth_service_url}/auth/invite/{token}", timeout=10.0,
+            )
+        except httpx.RequestError as exc:
+            raise HTTPException(status_code=503, detail="Auth service unavailable") from exc
+    return Response(
+        content=upstream.content,
+        status_code=upstream.status_code,
+        headers={"content-type": upstream.headers.get("content-type", "application/json")},
+    )
+
+
+@router.post("/auth/invite/{token}")
+async def proxy_accept_invite(
+    token: str,
+    request: Request,
+    settings: GatewaySettings = Depends(_get_settings),
+) -> Response:
+    """Public: set a password to accept an invite (proxied to the auth service)."""
+    body = await request.body()
+    async with httpx.AsyncClient() as client:
+        try:
+            upstream = await client.post(
+                f"{settings.auth_service_url}/auth/invite/{token}",
+                content=body,
+                headers={"Content-Type": "application/json"},
+                timeout=10.0,
+            )
+        except httpx.RequestError as exc:
+            raise HTTPException(status_code=503, detail="Auth service unavailable") from exc
+    return Response(
+        content=upstream.content,
+        status_code=upstream.status_code,
+        headers={"content-type": upstream.headers.get("content-type", "application/json")},
+    )

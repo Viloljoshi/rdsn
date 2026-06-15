@@ -27,12 +27,12 @@ interface AuditResponse {
 const PAGE_SIZE = 20;
 
 const OUTCOME_STYLE: Record<string, { bg: string; ring: string; text: string }> = {
-  success: { bg: 'bg-emerald-500/[0.08]', ring: 'ring-emerald-500/20', text: 'text-emerald-300' },
-  failure: { bg: 'bg-rose-500/[0.08]',    ring: 'ring-rose-500/20',    text: 'text-rose-300' },
-  error:   { bg: 'bg-rose-500/[0.08]',    ring: 'ring-rose-500/20',    text: 'text-rose-300' },
+  success: { bg: 'bg-emerald-50', ring: 'ring-emerald-600/20', text: 'text-emerald-700' },
+  failure: { bg: 'bg-rose-50',    ring: 'ring-rose-600/20',    text: 'text-rose-700' },
+  error:   { bg: 'bg-rose-50',    ring: 'ring-rose-600/20',    text: 'text-rose-700' },
 };
 
-const OUTCOME_FALLBACK = { bg: 'bg-slate-500/[0.08]', ring: 'ring-slate-500/20', text: 'text-slate-300' };
+const OUTCOME_FALLBACK = { bg: 'bg-slate-100', ring: 'ring-slate-300', text: 'text-slate-600' };
 
 const INCIDENT_EVENT_TYPES = ['auth_failed', 'forwarding_failed', 'validation_failed', 'assurance_blocked', 'ai_result_received'] as const;
 type IncidentEventType = (typeof INCIDENT_EVENT_TYPES)[number];
@@ -45,12 +45,13 @@ const INCIDENT_LABELS: Record<IncidentEventType, string> = {
   ai_result_received: 'AI Result',
 };
 
+const CHIP_INACTIVE = 'bg-white border-slate-200 text-slate-500 hover:text-slate-700 hover:border-slate-300';
 const CHIP_COLORS: Record<IncidentEventType, { active: string; inactive: string }> = {
-  auth_failed:        { active: 'bg-rose-500/20 border-rose-500/40 text-rose-300',    inactive: 'bg-transparent border-white/[0.08] text-slate-500 hover:text-slate-300 hover:border-white/[0.16]' },
-  forwarding_failed:  { active: 'bg-amber-500/20 border-amber-500/40 text-amber-300', inactive: 'bg-transparent border-white/[0.08] text-slate-500 hover:text-slate-300 hover:border-white/[0.16]' },
-  validation_failed:  { active: 'bg-violet-500/20 border-violet-500/40 text-violet-300', inactive: 'bg-transparent border-white/[0.08] text-slate-500 hover:text-slate-300 hover:border-white/[0.16]' },
-  assurance_blocked:  { active: 'bg-orange-500/20 border-orange-500/40 text-orange-300', inactive: 'bg-transparent border-white/[0.08] text-slate-500 hover:text-slate-300 hover:border-white/[0.16]' },
-  ai_result_received: { active: 'bg-blue-500/20 border-blue-500/40 text-blue-300',    inactive: 'bg-transparent border-white/[0.08] text-slate-500 hover:text-slate-300 hover:border-white/[0.16]' },
+  auth_failed:        { active: 'bg-rose-100 border-rose-300 text-rose-700',     inactive: CHIP_INACTIVE },
+  forwarding_failed:  { active: 'bg-amber-100 border-amber-300 text-amber-700',  inactive: CHIP_INACTIVE },
+  validation_failed:  { active: 'bg-violet-100 border-violet-300 text-violet-700', inactive: CHIP_INACTIVE },
+  assurance_blocked:  { active: 'bg-orange-100 border-orange-300 text-orange-700', inactive: CHIP_INACTIVE },
+  ai_result_received: { active: 'bg-blue-100 border-blue-300 text-blue-700',     inactive: CHIP_INACTIVE },
 };
 
 function buildQueryString(
@@ -79,7 +80,7 @@ function buildQueryString(
   return `${base}?${params.toString()}`;
 }
 
-export function AuditContent() {
+export function AuditTrail() {
   const { logout } = useAuth();
   const router = useRouter();
   const [offset, setOffset] = useState(0);
@@ -124,15 +125,8 @@ export function AuditContent() {
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-6">
-        <div>
-          <h1 className="text-xl font-bold text-white">Audit Log</h1>
-          <p className="text-[13px] text-slate-500 mt-0.5">Immutable record of all platform events</p>
-        </div>
-      </div>
-
       {/* ── Filters ── */}
-      <div className="mb-5 space-y-3">
+      <div className="enterprise-card p-4 mb-4 space-y-3">
         {/* Incident type chips */}
         <div className="flex items-center gap-2 flex-wrap">
           <span className="text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500 mr-1">Filter:</span>
@@ -157,7 +151,7 @@ export function AuditContent() {
           {hasAnyFilter && (
             <button
               onClick={clearFilters}
-              className="inline-flex items-center gap-1 rounded-full border border-white/[0.08] px-2.5 py-1 text-[11px] font-medium text-slate-500 hover:text-slate-300 hover:border-white/[0.16] transition-colors ml-1"
+              className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-500 hover:text-slate-700 hover:border-slate-300 transition-colors ml-1"
               data-testid="clear-filters"
             >
               <X className="h-3 w-3" />
@@ -175,7 +169,7 @@ export function AuditContent() {
               type="datetime-local"
               value={fromTs}
               onChange={(e) => { setFromTs(e.target.value); setOffset(0); }}
-              className="rounded-lg bg-white/[0.04] border border-white/[0.08] px-3 py-1.5 text-[12px] text-white focus:outline-none focus:ring-1 focus:ring-indigo-500/60 [color-scheme:dark]"
+              className="rounded-lg bg-white border border-slate-200 px-3 py-1.5 text-[12px] text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500"
               data-testid="filter-from-ts"
             />
           </div>
@@ -185,7 +179,7 @@ export function AuditContent() {
               type="datetime-local"
               value={toTs}
               onChange={(e) => { setToTs(e.target.value); setOffset(0); }}
-              className="rounded-lg bg-white/[0.04] border border-white/[0.08] px-3 py-1.5 text-[12px] text-white focus:outline-none focus:ring-1 focus:ring-indigo-500/60 [color-scheme:dark]"
+              className="rounded-lg bg-white border border-slate-200 px-3 py-1.5 text-[12px] text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500"
               data-testid="filter-to-ts"
             />
           </div>
@@ -193,20 +187,20 @@ export function AuditContent() {
       </div>
 
       {error && error?.status !== 401 && (
-        <div className="mb-4 rounded-xl bg-amber-500/[0.08] border border-amber-500/20 px-4 py-3 text-[13px] text-amber-300">
+        <div className="mb-4 rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-[13px] text-amber-800">
           Unable to load audit events — please refresh.
         </div>
       )}
 
-      <div className="rounded-2xl bg-slate-900/50 border border-white/[0.06] backdrop-blur-sm overflow-hidden">
+      <div className="table-wrap">
         <table className="w-full text-[13px]">
           <thead>
-            <tr className="border-b border-white/[0.06]">
+            <tr className="border-b border-slate-200 bg-slate-50">
               <th className="text-left px-5 py-3 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500">Event</th>
               <th className="text-left px-5 py-3 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500">Alias ID</th>
               <th className="text-left px-5 py-3 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500">Actor</th>
               <th className="text-left px-5 py-3 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500">Outcome</th>
-              <th className="text-left px-5 py-3 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500">Time</th>
+              <th className="text-left px-5 py-3 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500 whitespace-nowrap">Time</th>
             </tr>
           </thead>
           <tbody>
@@ -214,7 +208,7 @@ export function AuditContent() {
               <tr>
                 <td colSpan={5} className="px-5 py-16 text-center">
                   <div className="flex items-center justify-center text-slate-500 text-sm">
-                    <Loader2 className="w-5 h-5 mr-2.5 animate-spin text-indigo-400" /> Loading events...
+                    <Loader2 className="w-5 h-5 mr-2.5 animate-spin text-teal-600" /> Loading events...
                   </div>
                 </td>
               </tr>
@@ -223,13 +217,13 @@ export function AuditContent() {
               <tr>
                 <td colSpan={5} className="px-5 py-16 text-center">
                   <div className="flex flex-col items-center">
-                    <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-white/[0.04] ring-1 ring-inset ring-white/[0.06] mb-4">
-                      <ScrollText className="h-6 w-6 text-slate-600" />
+                    <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 ring-1 ring-inset ring-slate-200 mb-4">
+                      <ScrollText className="h-6 w-6 text-slate-400" />
                     </div>
-                    <p className="text-sm font-medium text-slate-400">
+                    <p className="text-sm font-medium text-slate-600">
                       {hasAnyFilter ? 'No events match the current filters' : 'No audit events recorded yet'}
                     </p>
-                    <p className="text-[12px] text-slate-600 mt-1">
+                    <p className="text-[12px] text-slate-400 mt-1">
                       {hasAnyFilter
                         ? 'Try adjusting or clearing the filters above.'
                         : 'Events will appear as studies are processed through the pipeline.'}
@@ -241,12 +235,14 @@ export function AuditContent() {
             {events.map((event) => {
               const style = OUTCOME_STYLE[event.outcome] ?? OUTCOME_FALLBACK;
               return (
-                <tr key={event.id} className="border-b border-white/[0.03] hover:bg-white/[0.02] transition-colors">
-                  <td className="px-5 py-3.5 font-mono text-[12px] text-slate-300">{event.event_type}</td>
+                <tr key={event.id} className="border-b border-slate-100 hover:bg-slate-50 transition-colors">
+                  <td className="px-5 py-3.5 font-mono text-[12px] text-slate-700">{event.event_type}</td>
                   <td className="px-5 py-3.5 font-mono text-[12px] text-slate-500">
-                    {event.alias_id ? event.alias_id.slice(0, 8) + '...' : '—'}
+                    {event.alias_id ? (
+                      <span title={event.alias_id} className="cursor-help">{event.alias_id.slice(0, 8) + '...'}</span>
+                    ) : '—'}
                   </td>
-                  <td className="px-5 py-3.5 text-[13px] text-slate-400">{event.actor ?? '—'}</td>
+                  <td className="px-5 py-3.5 text-[13px] text-slate-600">{event.actor ?? '—'}</td>
                   <td className="px-5 py-3.5">
                     <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[10px] font-semibold tracking-wide ring-1 ring-inset ${style.bg} ${style.ring} ${style.text}`}>
                       {event.outcome}
@@ -273,14 +269,14 @@ export function AuditContent() {
           <button
             onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
             disabled={!hasPrev}
-            className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12px] font-medium border border-white/[0.06] bg-white/[0.03] text-slate-400 hover:bg-white/[0.06] hover:text-slate-200 disabled:opacity-30 disabled:cursor-not-allowed transition-all"
+            className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12px] font-medium border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40 disabled:cursor-not-allowed transition-all"
           >
             <ChevronLeft className="w-3.5 h-3.5" /> Previous
           </button>
           <button
             onClick={() => setOffset(offset + PAGE_SIZE)}
             disabled={!hasNext}
-            className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12px] font-medium border border-white/[0.06] bg-white/[0.03] text-slate-400 hover:bg-white/[0.06] hover:text-slate-200 disabled:opacity-30 disabled:cursor-not-allowed transition-all"
+            className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12px] font-medium border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40 disabled:cursor-not-allowed transition-all"
           >
             Next <ChevronRight className="w-3.5 h-3.5" />
           </button>

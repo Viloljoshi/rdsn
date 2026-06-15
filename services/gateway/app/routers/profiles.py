@@ -20,7 +20,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from .. import db
-from ..dependencies import get_current_user, require_admin
+from ..dependencies import get_current_user, require_permission
 
 logger = logging.getLogger(__name__)
 
@@ -145,7 +145,7 @@ async def get_profile(
 async def clone_profile(
     source_id: int,
     body: ProfileClone,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_permission("profiles:create")),
     pool: asyncpg.Pool = Depends(db.get_pool),
 ) -> JSONResponse:
     """Clone a profile into an editable org-scoped copy (admin only).
@@ -194,7 +194,7 @@ async def clone_profile(
 async def update_profile(
     profile_id: int,
     body: ProfilePatch,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_permission("profiles:edit")),
     pool: asyncpg.Pool = Depends(db.get_pool),
 ) -> JSONResponse:
     """Update an org-scoped profile (admin only). Presets cannot be modified."""
@@ -280,7 +280,7 @@ async def update_profile(
 @router.delete("/{profile_id}", status_code=204)
 async def delete_profile(
     profile_id: int,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_permission("profiles:delete")),
     pool: asyncpg.Pool = Depends(db.get_pool),
 ) -> JSONResponse:
     """Delete an org-scoped profile (admin only). Presets cannot be deleted."""

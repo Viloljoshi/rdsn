@@ -34,6 +34,7 @@ from .routers.results import router as results_router
 from .routers.review import router as review_router
 from .routers.routing_rules import router as routing_rules_router
 from .routers.studies import router as studies_router
+from .routers.users import router as users_router
 
 settings = GatewaySettings()
 
@@ -125,6 +126,8 @@ def create_app() -> FastAPI:
     app.include_router(destinations_router)
     app.include_router(routing_rules_router)
     app.include_router(profiles_router)
+    # User management — granular RBAC enforced per-route via require_permission
+    app.include_router(users_router)
     # Webhook endpoint — no JWT auth, uses its own HMAC/bearer per-destination auth
     app.include_router(results_router)
     # Review workflow — approve/reject PHI-flagged studies (admin only for mutations)

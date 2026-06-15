@@ -12,16 +12,38 @@ READONLY_PASSWORD = "test_readonly_password_456"
 JWT_SECRET = "test_secret_32_bytes_exactly_xyz!"
 
 
+class _FakePool:
+    """Minimal asyncpg.Pool stand-in.
+
+    fetchrow() returns None so login falls through to the env-based fallback for
+    the built-in admin/readonly accounts — no real database needed in unit tests.
+    """
+
+    async def fetchrow(self, *args, **kwargs):
+        return None
+
+    async def fetch(self, *args, **kwargs):
+        return []
+
+    async def execute(self, *args, **kwargs):
+        return "OK"
+
+
 @pytest.fixture
 def client(monkeypatch):
-    """TestClient with env vars set for two demo users."""
+    """TestClient with env vars set for two demo users and a fake DB pool."""
     monkeypatch.setenv("JWT_SECRET", JWT_SECRET)
     monkeypatch.setenv("AUTH_ADMIN_PASSWORD_HASH", _ph.hash(ADMIN_PASSWORD))
     monkeypatch.setenv("AUTH_READONLY_PASSWORD_HASH", _ph.hash(READONLY_PASSWORD))
     monkeypatch.setenv("DEMO_ORG_ID", "demo-org")
     # Lazy import — module-level AuthSettings() only runs after env vars are set.
     from app.main import create_app
-    return TestClient(create_app())
+    from app import db
+
+    app = create_app()
+    # Override the DB pool dependency so login uses the env fallback (no real DB).
+    app.dependency_overrides[db.get_pool] = lambda: _FakePool()
+    return TestClient(app)
 
 
 def test_admin_login_returns_token(client):
