@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { useAuth } from '@/contexts/auth-context';
 import { fetcher, apiFetch } from '@/lib/api-client';
 import { ProfileEditor, type ProfilePayload, type TagAction } from '@/components/ProfileEditor';
-import { SlidersHorizontal, Copy, Pencil, Trash2, Loader2, CheckCircle2, XCircle, Lock } from 'lucide-react';
+import { SlidersHorizontal, Copy, Pencil, Trash2, Loader2, CheckCircle2, XCircle, Lock, Download } from 'lucide-react';
 
 interface AnonymisationProfile {
   id: number;
@@ -84,6 +84,29 @@ export default function ProfilesPage() {
     await mutate();
     setEditing(null);
     flash('Profile updated');
+  }
+
+  async function handleExport(profile: AnonymisationProfile) {
+    setActionError(null);
+    try {
+      const res = await apiFetch(`/profiles/${profile.id}/export`);
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        setActionError(j?.error?.message ?? `Export failed (HTTP ${res.status})`);
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${profile.name.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'profile'}.yaml`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 100);
+    } catch {
+      setActionError('Export failed — please check your connection and try again.');
+    }
   }
 
   async function handleDelete() {
@@ -189,6 +212,7 @@ export default function ProfilesPage() {
                 profile={profile}
                 onClone={() => { closeAll(); setCloning(profile); }}
                 onView={() => { closeAll(); setViewing(profile); }}
+                onExport={() => handleExport(profile)}
               />
             ))}
           </div>
@@ -216,6 +240,7 @@ export default function ProfilesPage() {
                 onClone={() => { closeAll(); setCloning(profile); }}
                 onEdit={() => { closeAll(); setEditing(profile); }}
                 onView={() => { closeAll(); setViewing(profile); }}
+                onExport={() => handleExport(profile)}
                 onDelete={() => { setDeleteId(profile.id); setActionError(null); }}
                 isDeleting={deleteId === profile.id}
                 deleting={deleting}
@@ -235,6 +260,7 @@ interface ProfileCardProps {
   onClone: () => void;
   onEdit?: () => void;
   onView: () => void;
+  onExport: () => void;
   onDelete?: () => void;
   isDeleting?: boolean;
   deleting?: boolean;
@@ -243,7 +269,7 @@ interface ProfileCardProps {
 }
 
 function ProfileCard({
-  profile, onClone, onEdit, onView, onDelete,
+  profile, onClone, onEdit, onView, onExport, onDelete,
   isDeleting, deleting, onConfirmDelete, onCancelDelete,
 }: ProfileCardProps) {
   const tagCount = Object.keys(profile.tag_actions).length;
@@ -307,6 +333,14 @@ function ProfileCard({
           >
             <Copy className="h-3 w-3" />
             Clone
+          </button>
+          <button
+            onClick={onExport}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.04] text-[12px] font-medium text-slate-400 hover:bg-white/[0.08] hover:text-slate-200 transition-colors"
+            title="Download as YAML"
+          >
+            <Download className="h-3 w-3" />
+            Download
           </button>
           {onEdit && (
             <button

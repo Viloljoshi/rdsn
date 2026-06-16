@@ -116,6 +116,82 @@ async def test_list_profiles_returns_presets_and_org_profiles(app):
     app.dependency_overrides.clear()
 
 
+# ── Tests: export (YAML) ──────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_export_profile_returns_yaml(app):
+    """Export returns a YAML document with the portable profile fields."""
+    import yaml
+
+    row = _make_profile_row(
+        3, "My Custom Strict", base_profile="strict", is_preset=False, org_id=ORG_ID,
+        tag_actions={"00100010": "remove", "00100040": "keep"},
+    )
+    pool, _ = _make_pool(fetchrow_result=row)
+
+    from app import db
+    app.dependency_overrides[db.get_pool] = lambda: pool
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        resp = await ac.get(
+            "/profiles/3/export",
+            headers={"Authorization": f"Bearer {_make_token()}"},
+        )
+
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("application/yaml")
+    assert 'filename="my-custom-strict.yaml"' in resp.headers["content-disposition"]
+
+    doc = yaml.safe_load(resp.text)
+    assert doc["name"] == "My Custom Strict"
+    assert doc["base_profile"] == "strict"
+    assert doc["tag_actions"] == {"00100010": "remove", "00100040": "keep"}
+    # DB-internal fields must not leak into the export
+    assert "id" not in doc
+    assert "org_id" not in doc
+    assert "is_preset" not in doc
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_export_preset_is_allowed(app):
+    """Presets are exportable too (read-only does not block download)."""
+    row = _make_profile_row(1, "Strict", is_preset=True, org_id=None)
+    pool, _ = _make_pool(fetchrow_result=row)
+
+    from app import db
+    app.dependency_overrides[db.get_pool] = lambda: pool
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        resp = await ac.get(
+            "/profiles/1/export",
+            headers={"Authorization": f"Bearer {_make_token()}"},
+        )
+
+    assert resp.status_code == 200
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_export_returns_404_for_unknown_profile(app):
+    """Export of a non-existent profile returns 404."""
+    pool, _ = _make_pool(fetchrow_result=None)
+
+    from app import db
+    app.dependency_overrides[db.get_pool] = lambda: pool
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        resp = await ac.get(
+            "/profiles/999/export",
+            headers={"Authorization": f"Bearer {_make_token()}"},
+        )
+
+    assert resp.status_code == 404
+    assert resp.json()["error"]["code"] == "not_found"
+    app.dependency_overrides.clear()
+
+
 # ── Tests: clone ──────────────────────────────────────────────────────────────
 
 
