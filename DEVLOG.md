@@ -31,6 +31,45 @@ PACS → [dicom_scp] → anon_jobs queue → [anon_engine]
 ---
 <!-- Entries below, newest first -->
 
+## 2026-06-17 | mac/Windows edge binaries via S3 + EC2 instance role (no secret)
+
+**Scope:** Cross-cutting — `deploy/start.sh`, `.github/workflows/cli-release.yml`, `.env.example`
+**Files:** as above + `docs/adr/0002-…` (amendment)
+**Commit/PR:** branch `feat/ecr-prebuilt-gateway` → PR #16 (reworked from ECR to S3)
+
+### Why
+
+The deployed gateway only served the Linux edge binary; mac/Windows 503'd. The
+token-in-`.env` fetch (#14) was rejected — the box lacks `gh`, and the team won't
+keep a long-lived token in the prod `.env`. ECR was prototyped but is net-new infra
+Nitish hasn't set up. Committing the ~490MB binaries to git was rejected (repo bloat).
+
+### What Was Considered
+
+- **S3 + instance role (chosen):** CI uploads mac/Win to a private bucket via the
+  existing GitHub OIDC role; the deploy `aws s3 sync`s them via the EC2 instance
+  role. **No secret** (both ends IAM), minimal change (gateway still builds on-box),
+  lighter setup than ECR (a bucket + a policy vs. a registry + login).
+- **ECR image:** also secret-free and removes the on-box build, but more infra to
+  stand up; deferred as a later optimisation.
+- **GitHub token / Git LFS / raw commit:** rejected (secret in .env / box tooling /
+  repo bloat respectively).
+
+### Trade-offs Accepted
+
+- Still a one-time AWS ask (bucket + 2 IAM policies + repo Variables + the bucket
+  name in `.env`). Inert until configured — `CLI_BINARIES_S3_BUCKET` unset → Linux
+  only (graceful 503), so merging early doesn't break the deploy.
+- Gateway still builds on the EC2 box (~5 min) — S3 only solves the binary handoff,
+  not the on-box build (that's what the deferred ECR option would also fix).
+
+### Follow-ups / Known Issues
+
+- **Blocked on AWS:** private S3 bucket; `s3:PutObject` on the OIDC role; `s3:GetObject`
+  + `s3:ListBucket` on the instance role; region. Then set repo Variables
+  (`CLI_BINARIES_S3_BUCKET` / `CLI_BINARIES_S3_ROLE` / `AWS_REGION`) + `CLI_BINARIES_S3_BUCKET`
+  in the EC2 `.env`. No code change needed — pure runtime config.
+
 ## 2026-06-17 | Merge CLI-dev → production: deploy-time migrations + edge-binary baking
 
 **Scope:** Cross-cutting — `infra/postgres/ledger/migrations`, `deploy/`, `services/gateway/Dockerfile`, `.github/workflows/cli-release.yml`

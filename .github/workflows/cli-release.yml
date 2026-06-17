@@ -83,11 +83,12 @@ jobs:
           path: dist/${{ matrix.artifact }}*
 
   publish-mac-win-binaries:
-    name: publish mac/Windows binaries to the rolling cli-latest release
+    name: publish mac/Windows binaries (S3 for the deploy + GitHub release for humans)
     needs: build-binaries
     runs-on: ubuntu-latest
     permissions:
       contents: write   # create/update the GitHub Release
+      id-token: write   # OIDC → assume the AWS S3-upload role (no stored secret)
     steps:
       # Linux is built inside the gateway Dockerfile at deploy time, so it is NOT
       # published here — only the binaries the deploy box can't build itself.
@@ -101,10 +102,29 @@ jobs:
         uses: actions/download-artifact@v4
         with: { name: rshield-windows, path: cli-bin }
 
-      # Publish to a rolling pre-release tagged `cli-latest`, overwriting the
-      # assets each run. The deploy's start.sh fetches the mac/Windows binaries
-      # from this fixed tag via `gh release download cli-latest` — no AWS, no S3,
-      # no extra cloud resource. Tag pushes (v*) still cut their own release below.
+      # PRIMARY (deploy): upload to S3. The EC2 deploy's start.sh syncs from here
+      # via the instance role — no token, no secret. Gated on the bucket repo var
+      # so an unconfigured repo / feature branch skips cleanly.
+      - name: Configure AWS credentials via OIDC
+        if: ${{ vars.CLI_BINARIES_S3_BUCKET != '' }}
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          # Repo Variables (Settings → Secrets and variables → Actions → Variables):
+          #   CLI_BINARIES_S3_BUCKET — the bucket name
+          #   CLI_BINARIES_S3_ROLE   — IAM role ARN with s3:PutObject on the bucket
+          #   AWS_REGION             — e.g. ap-south-1
+          role-to-assume: ${{ vars.CLI_BINARIES_S3_ROLE }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Upload to s3://<bucket>/cli-bin/
+        if: ${{ vars.CLI_BINARIES_S3_BUCKET != '' }}
+        run: |
+          aws s3 cp cli-bin/ "s3://${{ vars.CLI_BINARIES_S3_BUCKET }}/cli-bin/" \
+            --recursive --exclude "*" \
+            --include "rshield-mac-arm64" --include "rshield-mac-intel" --include "rshield-windows.exe"
+          echo "Uploaded mac/Windows binaries to S3 — the deploy's start.sh syncs them into cli-dist/."
+
+      # SECONDARY (humans): also publish to a rolling cli-latest pre-release so the
+      # binaries are downloadable from GitHub directly. Not used by the deploy.
       - name: Update the rolling cli-latest pre-release
         uses: softprops/action-gh-release@v2
         with:

@@ -15,74 +15,29 @@ if [ ! -f .env ]; then
   exit 1
 fi
 
-# Pull the mac/Windows edge binaries CI published to the GitHub Release into
-# cli-dist/ so the gateway image bakes them. (The Linux binary is built inside
-# the gateway Dockerfile, so it is not fetched here.) CI's cli-release.yml
-# publishes them to the rolling `cli-latest` pre-release; we fetch from that tag.
-# No AWS/S3 — reuses GitHub. Gated on GITHUB_TOKEN in .env (the repo is private,
-# so asset download needs a token) — unset → skip cleanly (Linux-only baking).
+# Pull the mac/Windows edge binaries (which this Linux box can't build — PyInstaller
+# can't cross-compile) from S3 into cli-dist/ so the gateway image bakes them in.
+# CI uploads them to the bucket; the box reads them here, authenticated by the EC2
+# INSTANCE ROLE — no credentials, no token, no secret in .env. The Linux binary is
+# built inside the gateway Dockerfile, so it's not fetched here.
 #
-# Read ONLY the token from .env — do NOT `source` the whole file. The auth
-# password hashes use doubled-dollar ($$argon2id$$…) for Compose, which a shell
-# `source` would mangle ($$→PID) and, via `set -a`, export over what Compose
-# reads. Compose itself loads .env for the containers; the host shell must not.
-GH_BIN_TOKEN="$(grep -E '^[[:space:]]*GITHUB_TOKEN=' .env 2>/dev/null | tail -n1 | cut -d= -f2- | tr -d '"'\''[:space:]')"
-CLI_BIN_REPO="${CLI_BIN_REPO:-BigStepTechnologies/radiant-shield}"
-CLI_BIN_TAG="${CLI_BIN_TAG:-cli-latest}"
+# Read ONLY the bucket NAME from .env (a name, not a secret) — do NOT `source` the
+# whole file: the auth password hashes contain '$' which a shell `source` (set -a)
+# would mangle and export over what Compose reads. Compose loads .env for the
+# containers; the host shell must not.
+CLI_BINARIES_S3_BUCKET="$(grep -E '^[[:space:]]*CLI_BINARIES_S3_BUCKET=' .env 2>/dev/null | tail -n1 | cut -d= -f2- | tr -d '"'\''[:space:]')"
 
-# fetch_release_binaries: download the mac/Windows assets from the cli-latest
-# release using ONLY curl + the token (no `gh` dependency — curl is always on the
-# box). Resolves the release by tag, then pulls each asset via its API URL with
-# the octet-stream Accept header (required for private-repo asset downloads).
-# Echoes loud diagnostics so a wrong-scope token / missing release is obvious in
-# the deploy log instead of silently degrading to Linux-only.
-fetch_release_binaries() {
-  local token="$1" repo="$2" tag="$3" out="$4"
-  local api="https://api.github.com/repos/${repo}"
-  mkdir -p "$out"
-
-  # Resolve the release JSON for the tag.
-  local rel
-  rel="$(curl -fsSL -H "Authorization: Bearer ${token}" \
-         -H "Accept: application/vnd.github+json" \
-         "${api}/releases/tags/${tag}" 2>/dev/null)" || {
-    echo "WARN: could not read release '${tag}' from ${repo} (token scope? 'Contents: read' needed). Linux-only." >&2
-    return 1
-  }
-
-  local got=0 name id url
-  for name in rshield-mac-arm64 rshield-mac-intel rshield-windows.exe; do
-    # Extract this asset's API id from the release JSON. Use Python (guaranteed on
-    # the box — the whole stack is Python) for robust parsing rather than a fragile
-    # grep/tr hack that breaks on field ordering.
-    id="$(printf '%s' "$rel" | python3 -c "
-import json,sys
-data=json.load(sys.stdin)
-print(next((a['id'] for a in data.get('assets',[]) if a.get('name')=='${name}'), ''))
-" 2>/dev/null)"
-    if [ -z "$id" ]; then
-      echo "WARN: asset ${name} not found in ${tag} — skipping." >&2
-      continue
-    fi
-    url="${api}/releases/assets/${id}"
-    if curl -fsSL -H "Authorization: Bearer ${token}" \
-            -H "Accept: application/octet-stream" \
-            -o "${out}/${name}" "$url" 2>/dev/null; then
-      echo "  fetched ${name}"
-      got=$((got + 1))
-    else
-      echo "WARN: download failed for ${name}." >&2
-    fi
-  done
-  [ "$got" -gt 0 ]
-}
-
-if [ -n "${GH_BIN_TOKEN:-}" ]; then
-  echo "Fetching mac/Windows edge binaries from the '${CLI_BIN_TAG}' release..."
-  fetch_release_binaries "$GH_BIN_TOKEN" "$CLI_BIN_REPO" "$CLI_BIN_TAG" services/gateway/cli-dist \
-    || echo "WARN: no mac/Windows binaries fetched — gateway will bake the Linux binary only."
+if [ -n "${CLI_BINARIES_S3_BUCKET:-}" ] && command -v aws >/dev/null 2>&1; then
+  echo "Syncing mac/Windows edge binaries from s3://${CLI_BINARIES_S3_BUCKET}/cli-bin/ (EC2 instance role)..."
+  mkdir -p services/gateway/cli-dist
+  if aws s3 sync "s3://${CLI_BINARIES_S3_BUCKET}/cli-bin/" services/gateway/cli-dist/ \
+       --region "${AWS_REGION:-ap-south-1}" --exact-timestamps --only-show-errors; then
+    echo "  synced: $(ls services/gateway/cli-dist/rshield-* 2>/dev/null | xargs -n1 basename 2>/dev/null | tr '\n' ' ')"
+  else
+    echo "WARN: S3 sync failed (bucket name? instance-role s3:GetObject/ListBucket perms?) — Linux-only." >&2
+  fi
 else
-  echo "GITHUB_TOKEN unset in .env — baking the Linux binary only (mac/Windows download will 503)."
+  echo "CLI_BINARIES_S3_BUCKET unset in .env (or aws CLI missing) — baking the Linux binary only (mac/Windows download will 503)."
 fi
 
 # Pull latest base images and rebuild application images, then start
