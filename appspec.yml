@@ -27,7 +27,13 @@ hooks:
       runas: root
   ApplicationStart:
     - location: deploy/start.sh
-      timeout: 600
+      # 30 min: start.sh now rebuilds all service images, and the gateway image
+      # builds the self-contained rshield-linux edge binary (PyInstaller + the
+      # offline OCR stack, ~3-5 min) plus runs DB migrations. On a cold Docker
+      # cache that legitimately exceeds the old 600s — this timeout guards against
+      # a genuinely hung deploy, not a slow-but-progressing build. Warm-cache
+      # deploys finish in 1-2 min.
+      timeout: 1800
       runas: ubuntu
   ValidateService:
     - location: deploy/validate.sh

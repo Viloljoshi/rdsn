@@ -56,9 +56,11 @@ empty `cli-dist/` — the dashboard can't serve a downloadable `rshield`.
   vs. **a tracked/ordered/idempotent runner with `001`–`007` backfilled as applied**
   (chosen). Renumbered to a linear `008`–`012` as the root-cause fix.
 - **Binary baking:** Git LFS for all four (~600MB pulled per deploy — rejected) vs.
-  Linux-only in the Dockerfile (incomplete) vs. **hybrid** (chosen): build
-  `rshield-linux` in a gateway-Dockerfile stage at build time (always in-sync), CI
-  builds mac/Windows → S3, `start.sh` syncs them in. Full detail in ADR 0002.
+  Linux-only in the Dockerfile (incomplete) vs. mac/Win via **S3** (rejected — a
+  whole AWS resource to host public binaries CI already builds) vs. **GitHub
+  Releases** (chosen): build `rshield-linux` in a gateway-Dockerfile stage at build
+  time (always in-sync), CI publishes mac/Windows to a rolling `cli-latest`
+  pre-release, `start.sh` fetches them with `gh release download`. No AWS. ADR 0002.
 - **Auto-rebuild CLIs:** added a `paths`-filtered `push` trigger to `cli-release.yml`
   (scoped to `packages/cli|anonymiser|shared`, Makefile, specs) so the slow
   multi-OS build only fires when CLI-relevant code on production/CLI-dev changes.
@@ -66,19 +68,20 @@ empty `cli-dist/` — the dashboard can't serve a downloadable `rshield`.
 ### Trade-offs Accepted
 
 - Every gateway image build now runs PyInstaller + the OCR stack (~3–5 min),
-  mitigated by Docker layer caching keyed on the CLI/anonymiser/lock inputs only.
-- mac/Windows baking needs one-time AWS wiring (S3 bucket + OIDC write role + three
-  repo vars). Until configured, both the CI upload job and the `start.sh` sync skip
-  cleanly and the dashboard serves the Linux binary only (mac/Win → graceful 503).
+  mitigated by Docker layer caching keyed on the CLI/anonymiser/lock inputs only,
+  and by raising the CodeDeploy `ApplicationStart` timeout 600s → 1800s.
+- mac/Windows baking needs the EC2 `.env` to carry a `GITHUB_TOKEN` (read access to
+  the private repo's releases). Until set, the `start.sh` fetch skips cleanly and the
+  dashboard serves the Linux binary only (mac/Win → graceful 503).
 - The migration runner targets the `db-ledger` container via `docker compose exec`;
   it assumes the compose service name stays `db-ledger`.
-- `start.sh` now sources `.env` (to read the bucket name). Values never leave the box.
+- `start.sh` reads single values from `.env` with `grep` — deliberately NOT `source`,
+  which would mangle the doubled-dollar (`$$argon2id$$…`) auth hashes via `set -a`.
 
 ### Follow-ups / Known Issues
 
-- **Manual once:** create the S3 bucket + OIDC write role, set `CLI_BINARIES_S3_BUCKET`
-  / `CLI_BINARIES_S3_ROLE` / `AWS_REGION` (repo vars), and the SMTP_* / DASHBOARD_BASE_URL
-  / NEXT_PUBLIC_API_URL env on the EC2 `.env` (see the PR's deploy checklist).
+- **Manual once:** set `GITHUB_TOKEN` (releases:read) plus SMTP_* / DASHBOARD_BASE_URL
+  / NEXT_PUBLIC_API_URL in the EC2 `.env` (see the PR's deploy checklist).
 - The gateway CI `bake-gateway-image` job still builds an image it doesn't push to a
   registry; the EC2 deploy rebuilds locally. Unifying these is a later infra call.
 

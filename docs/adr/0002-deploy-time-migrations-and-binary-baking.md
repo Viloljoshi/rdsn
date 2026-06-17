@@ -55,14 +55,19 @@ surfaced that a plain git merge does not solve:
 **Binary baking**
 1. Commit binaries via Git LFS — rejected: ~600MB of LFS, pulled every deploy.
 2. Linux-only, built in the Dockerfile — rejected as incomplete (no mac/Windows).
-3. **Hybrid (chosen):** build `rshield-linux` in a dedicated gateway-Dockerfile
-   stage at image-build time (always present, always in-sync with deployed source),
-   while CI builds the mac/Windows binaries on native runners, uploads them to S3,
-   and `start.sh` syncs them into `cli-dist/` before the image build.
+3. Build Linux in the Dockerfile + ship mac/Windows via **S3** — rejected: adds a
+   standalone AWS resource (bucket + IAM write role) for hosting public binaries
+   that CI already produces. Not worth a new cloud dependency.
+4. **Build Linux in the Dockerfile + mac/Windows via GitHub Releases (chosen):**
+   build `rshield-linux` in a dedicated gateway-Dockerfile stage at image-build
+   time (always present, always in-sync with deployed source); CI builds the
+   mac/Windows binaries on native runners and publishes them to a rolling
+   `cli-latest` GitHub pre-release; `start.sh` fetches them with `gh release
+   download` into `cli-dist/` before the image build. No AWS, reuses GitHub.
 
 ## Decision
 
-Adopt option 3 for both. Concretely:
+Adopt option 4 for binaries (and the tracked runner for migrations). Concretely:
 
 - `infra/postgres/ledger/migrations/` renumbered to a linear `008`–`012`.
 - `deploy/migrate.sh` — tracked runner (psql inside the `db-ledger` container; no
@@ -70,8 +75,11 @@ Adopt option 3 for both. Concretely:
 - `services/gateway/Dockerfile` gains a `cli-builder` stage mirroring
   `make cli-dist-linux` (RapidOCR + Presidio + OpenCV + spaCy bundled, offline).
 - `.github/workflows/cli-release.yml` auto-rebuilds on CLI-relevant path changes
-  and uploads mac/Windows binaries to S3; `start.sh` syncs them in (both gated on
-  `CLI_BINARIES_S3_BUCKET` so an unconfigured repo degrades to Linux-only cleanly).
+  and publishes mac/Windows binaries to a rolling `cli-latest` GitHub pre-release;
+  `start.sh` fetches them with `gh release download` (gated on `GITHUB_TOKEN` in
+  `.env`, since the repo is private), degrading to Linux-only cleanly if unset.
+- `appspec.yml` `ApplicationStart` timeout raised 600s → 1800s to accommodate the
+  build-on-deploy of the gateway image on a cold Docker cache.
 
 ## Consequences
 
@@ -80,12 +88,14 @@ Adopt option 3 for both. Concretely:
   no manual steps on the happy path.
 - Migration order is unambiguous forever; destructive statements fire exactly once.
 - No large blobs in git; the Linux binary is never stale relative to the source.
+- No new cloud resource — mac/Windows binaries ride on GitHub Releases that CI
+  already produces.
 
 **Bad / costs**
 - Every gateway image build runs PyInstaller + the OCR stack (~3–5 min added),
-  mitigated by Docker layer caching keyed on CLI/anonymiser/lock inputs.
-- mac/Windows baking needs one-time AWS setup (S3 bucket + an OIDC write role +
-  the `CLI_BINARIES_S3_BUCKET` / `CLI_BINARIES_S3_ROLE` / `AWS_REGION` repo vars).
-  Until then the dashboard serves the Linux binary only; mac/Windows return a
-  graceful 503 from `/cli/install`.
+  mitigated by Docker layer caching keyed on CLI/anonymiser/lock inputs, and by the
+  1800s ApplicationStart budget.
+- mac/Windows baking needs the EC2 `.env` to carry a `GITHUB_TOKEN` with `read`
+  access to the private repo's releases. Until set, the dashboard serves the Linux
+  binary only; mac/Windows return a graceful 503 from `/cli/install`.
 - `start.sh` now sources `.env` to read the bucket name — values stay on the box.

@@ -82,19 +82,15 @@ jobs:
           # PyInstaller appends .exe on Windows automatically.
           path: dist/${{ matrix.artifact }}*
 
-  publish-mac-win-to-s3:
-    name: upload mac/Windows binaries to S3 (for the deploy to bake)
+  publish-mac-win-binaries:
+    name: publish mac/Windows binaries to the rolling cli-latest release
     needs: build-binaries
     runs-on: ubuntu-latest
-    # Only meaningful once the S3 bucket + write role are configured. Guarded on
-    # the CLI_BINARIES_S3_BUCKET var so forks / unconfigured repos skip it cleanly.
-    if: ${{ vars.CLI_BINARIES_S3_BUCKET != '' }}
     permissions:
-      id-token: write   # OIDC, to assume the AWS upload role
-      contents: read
+      contents: write   # create/update the GitHub Release
     steps:
       # Linux is built inside the gateway Dockerfile at deploy time, so it is NOT
-      # uploaded here — only the binaries the deploy box can't build itself.
+      # published here — only the binaries the deploy box can't build itself.
       - name: Download mac-arm64 binary
         uses: actions/download-artifact@v4
         with: { name: rshield-mac-arm64, path: cli-bin }
@@ -105,26 +101,27 @@ jobs:
         uses: actions/download-artifact@v4
         with: { name: rshield-windows, path: cli-bin }
 
-      - name: Configure AWS credentials via OIDC
-        uses: aws-actions/configure-aws-credentials@v4
+      # Publish to a rolling pre-release tagged `cli-latest`, overwriting the
+      # assets each run. The deploy's start.sh fetches the mac/Windows binaries
+      # from this fixed tag via `gh release download cli-latest` — no AWS, no S3,
+      # no extra cloud resource. Tag pushes (v*) still cut their own release below.
+      - name: Update the rolling cli-latest pre-release
+        uses: softprops/action-gh-release@v2
         with:
-          # Set these repo Variables (Settings → Secrets and variables → Actions → Variables):
-          #   CLI_BINARIES_S3_ROLE   — an IAM role ARN with PutObject on the bucket/prefix
-          #   AWS_REGION             — e.g. ap-south-1
-          role-to-assume: ${{ vars.CLI_BINARIES_S3_ROLE }}
-          aws-region: ${{ vars.AWS_REGION }}
-
-      - name: Upload to s3://<bucket>/cli-bin/
-        run: |
-          aws s3 cp cli-bin/ "s3://${{ vars.CLI_BINARIES_S3_BUCKET }}/cli-bin/" \
-            --recursive --exclude "*" \
-            --include "rshield-mac-arm64" --include "rshield-mac-intel" --include "rshield-windows.exe"
-          echo "Uploaded mac/Windows binaries. The deploy's start.sh syncs them into cli-dist/."
+          tag_name: cli-latest
+          name: Edge CLI binaries (latest build)
+          prerelease: true
+          files: cli-bin/rshield-*
 
   bake-gateway-image:
     name: bake binaries into the gateway image
     needs: build-binaries
     runs-on: ubuntu-latest
+    # Only on tag releases. On routine branch pushes this job built a throwaway
+    # image (registry push is commented out) — and the gateway Dockerfile now
+    # builds rshield-linux itself, so the EC2 deploy bakes a fresh image anyway.
+    # The per-OS build-binaries jobs already validate the CLI on branch pushes.
+    if: startsWith(github.ref, 'refs/tags/')
     # `contents: write` lets the release-attach step create/update the GitHub
     # Release for tag pushes; without it that step 403s.
     permissions:
@@ -138,15 +135,24 @@ jobs:
           path: services/gateway/cli-dist
           merge-multiple: true
 
+      - name: Compute a valid Docker image tag
+        id: imgtag
+        # github.ref_name can contain '/' (e.g. branch "manas/CLI-dev"), which is
+        # an invalid Docker tag. Slugify to [A-Za-z0-9_.-]; fall back to the SHA.
+        run: |
+          slug="$(echo "${{ github.ref_name }}" | tr -c 'A-Za-z0-9_.-' '-' | sed 's/^-*//;s/-*$//')"
+          [ -n "$slug" ] || slug="${GITHUB_SHA::12}"
+          echo "tag=$slug" >> "$GITHUB_OUTPUT"
+
       - name: Build the gateway image (binaries baked in)
-        run: docker build -f services/gateway/Dockerfile -t radiantshield-gateway:${{ github.ref_name }} .
+        run: docker build -f services/gateway/Dockerfile -t "radiantshield-gateway:${{ steps.imgtag.outputs.tag }}" .
 
       # To publish, configure a registry and uncomment (set REGISTRY_* secrets):
       # - name: Push to registry
       #   run: |
       #     echo "${{ secrets.REGISTRY_TOKEN }}" | docker login "$REGISTRY" -u "$REGISTRY_USER" --password-stdin
-      #     docker tag radiantshield-gateway:${{ github.ref_name }} "$REGISTRY/radiantshield-gateway:${{ github.ref_name }}"
-      #     docker push "$REGISTRY/radiantshield-gateway:${{ github.ref_name }}"
+      #     docker tag radiantshield-gateway:${{ steps.imgtag.outputs.tag }} "$REGISTRY/radiantshield-gateway:${{ steps.imgtag.outputs.tag }}"
+      #     docker push "$REGISTRY/radiantshield-gateway:${{ steps.imgtag.outputs.tag }}"
 
       - name: Attach binaries to the GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
