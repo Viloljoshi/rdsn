@@ -28,16 +28,61 @@ fi
 # reads. Compose itself loads .env for the containers; the host shell must not.
 GH_BIN_TOKEN="$(grep -E '^[[:space:]]*GITHUB_TOKEN=' .env 2>/dev/null | tail -n1 | cut -d= -f2- | tr -d '"'\''[:space:]')"
 CLI_BIN_REPO="${CLI_BIN_REPO:-BigStepTechnologies/radiant-shield}"
-if [ -n "${GH_BIN_TOKEN:-}" ] && command -v gh >/dev/null 2>&1; then
-  echo "Fetching mac/Windows edge binaries from the cli-latest release..."
-  mkdir -p services/gateway/cli-dist
-  GH_TOKEN="$GH_BIN_TOKEN" gh release download cli-latest \
-    --repo "$CLI_BIN_REPO" \
-    --pattern 'rshield-mac-arm64' --pattern 'rshield-mac-intel' --pattern 'rshield-windows.exe' \
-    --dir services/gateway/cli-dist --clobber || \
-    echo "WARN: release download failed — gateway will bake the Linux binary only."
+CLI_BIN_TAG="${CLI_BIN_TAG:-cli-latest}"
+
+# fetch_release_binaries: download the mac/Windows assets from the cli-latest
+# release using ONLY curl + the token (no `gh` dependency — curl is always on the
+# box). Resolves the release by tag, then pulls each asset via its API URL with
+# the octet-stream Accept header (required for private-repo asset downloads).
+# Echoes loud diagnostics so a wrong-scope token / missing release is obvious in
+# the deploy log instead of silently degrading to Linux-only.
+fetch_release_binaries() {
+  local token="$1" repo="$2" tag="$3" out="$4"
+  local api="https://api.github.com/repos/${repo}"
+  mkdir -p "$out"
+
+  # Resolve the release JSON for the tag.
+  local rel
+  rel="$(curl -fsSL -H "Authorization: Bearer ${token}" \
+         -H "Accept: application/vnd.github+json" \
+         "${api}/releases/tags/${tag}" 2>/dev/null)" || {
+    echo "WARN: could not read release '${tag}' from ${repo} (token scope? 'Contents: read' needed). Linux-only." >&2
+    return 1
+  }
+
+  local got=0 name id url
+  for name in rshield-mac-arm64 rshield-mac-intel rshield-windows.exe; do
+    # Extract this asset's API id from the release JSON. Use Python (guaranteed on
+    # the box — the whole stack is Python) for robust parsing rather than a fragile
+    # grep/tr hack that breaks on field ordering.
+    id="$(printf '%s' "$rel" | python3 -c "
+import json,sys
+data=json.load(sys.stdin)
+print(next((a['id'] for a in data.get('assets',[]) if a.get('name')=='${name}'), ''))
+" 2>/dev/null)"
+    if [ -z "$id" ]; then
+      echo "WARN: asset ${name} not found in ${tag} — skipping." >&2
+      continue
+    fi
+    url="${api}/releases/assets/${id}"
+    if curl -fsSL -H "Authorization: Bearer ${token}" \
+            -H "Accept: application/octet-stream" \
+            -o "${out}/${name}" "$url" 2>/dev/null; then
+      echo "  fetched ${name}"
+      got=$((got + 1))
+    else
+      echo "WARN: download failed for ${name}." >&2
+    fi
+  done
+  [ "$got" -gt 0 ]
+}
+
+if [ -n "${GH_BIN_TOKEN:-}" ]; then
+  echo "Fetching mac/Windows edge binaries from the '${CLI_BIN_TAG}' release..."
+  fetch_release_binaries "$GH_BIN_TOKEN" "$CLI_BIN_REPO" "$CLI_BIN_TAG" services/gateway/cli-dist \
+    || echo "WARN: no mac/Windows binaries fetched — gateway will bake the Linux binary only."
 else
-  echo "GITHUB_TOKEN unset (or gh CLI missing) — baking Linux binary only."
+  echo "GITHUB_TOKEN unset in .env — baking the Linux binary only (mac/Windows download will 503)."
 fi
 
 # Pull latest base images and rebuild application images, then start
