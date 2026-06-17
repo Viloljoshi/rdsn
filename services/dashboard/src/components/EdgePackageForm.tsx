@@ -52,8 +52,12 @@ export function EdgePackageForm() {
 
   // ── Connection (always required) ──────────────────────────────────────────
   const [siteName, setSiteName]     = useState('');
+  // Default to the platform's configured public gateway URL — the same one the
+  // rest of the dashboard uses for every API call (baked in at build time from
+  // NEXT_PUBLIC_API_URL). On deploy, set NEXT_PUBLIC_API_URL in .env and this is
+  // correct automatically; still editable for non-standard setups.
   const [gatewayUrl, setGatewayUrl] = useState(
-    typeof window !== 'undefined' ? window.location.origin.replace(/:\d+$/, ':8000') : '',
+    process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000',
   );
 
   // ── Anonymisation fields ──────────────────────────────────────────────────
@@ -260,7 +264,10 @@ export function EdgePackageForm() {
                   placeholder="https://radiantshield.example.com:8000"
                   className={inputCls}
                 />
-                <p className="mt-1 text-[11px] text-slate-500">The edge will phone home to this URL.</p>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  The edge will phone home to this URL. Defaults to the platform&apos;s configured
+                  address; override only for a non-standard gateway endpoint.
+                </p>
               </div>
             </div>
 
