@@ -190,7 +190,8 @@ All errors use: `{"error": {"code": "snake_case_code", "message": "Human message
 3. **Database URL is `postgresql://`** — NOT `postgresql+asyncpg://`. asyncpg's `create_pool()` rejects SQLAlchemy dialect prefixes
 4. **LREM uses original raw bytes** — never re-serialize the parsed job dict before calling `LREM`; JSON key ordering differences cause 0 matches
 5. **Prometheus instrumentation must happen in `create_app()`**, not the lifespan — `ASGITransport` in tests does not trigger ASGI lifespan events
-6. **`NEXT_PUBLIC_API_URL` is baked at Next.js build time** — requires a dashboard image rebuild to change
+6. **`NEXT_PUBLIC_API_URL` is baked at Next.js build time** — requires a dashboard image rebuild to change. On EC2/production set it to the public HTTPS gateway URL (e.g. `https://api-radiant.bigsteptech.in`), not `localhost:8000`
+11. **Argon2 hashes in `.env` must be single-quoted** — Docker Compose treats unquoted `$` as variable references; argon2 hashes start with `$argon2id$v=$m=$p=...` which gets silently mangled to an unrecognisable string, causing `UnknownHashError` on every login. Always write: `AUTH_ADMIN_PASSWORD_HASH='$argon2id$...'`
 7. **`services/dashboard` is excluded from the uv workspace** — use `npm install` / `npm test` inside that directory
 8. **No Alembic** — init scripts in `infra/postgres/*/init/` run once on first volume creation; `infra/postgres/ledger/migrations/` scripts must be applied manually when upgrading existing volumes. `make destroy && make up` always produces a fully up-to-date schema.
 9. **Alpine images are explicitly rejected** — use `python:3.12-slim-bookworm`; musl libc is incompatible with pynetdicom/psycopg2
