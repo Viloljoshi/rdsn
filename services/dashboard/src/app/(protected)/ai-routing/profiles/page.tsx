@@ -201,7 +201,7 @@ export default function ProfilesPage() {
           <button
             onClick={() => { closeAll(); setCreating(true); }}
             disabled={!defaultPreset}
-            className="flex-shrink-0 flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 text-[13px] font-semibold text-white shadow-lg shadow-indigo-500/20 hover:from-indigo-500 hover:to-violet-500 disabled:opacity-50 transition-all"
+            className="flex-shrink-0 flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-teal-600 to-cyan-600 text-[13px] font-semibold text-white shadow-md shadow-teal-500/20 hover:from-teal-500 hover:to-cyan-500 disabled:opacity-50 transition-all"
             data-testid="add-profile"
           >
             <Plus className="h-4 w-4" />
