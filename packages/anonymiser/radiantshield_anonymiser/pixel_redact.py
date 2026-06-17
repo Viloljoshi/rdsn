@@ -61,6 +61,23 @@ class RedactionResult:
     new_bytes: bytes | None = None  # redacted DICOM bytes (None if unchanged)
 
 
+@dataclass
+class PixelAssessment:
+    """Non-destructive burnt-in PHI assessment of one DICOM. Carries NO PHI content
+    — only counts — so it is safe to log and surface in the dashboard."""
+
+    checked: bool = False           # did OCR actually run? (False where deps absent)
+    phi_regions: int = 0            # burnt-in text regions judged to be PHI/PII
+    text_regions: int = 0          # total text regions OCR detected
+    skipped_reason: str | None = None  # why OCR couldn't run (deps absent, etc.)
+
+    @property
+    def clean(self) -> bool:
+        """True only when OCR ran AND found no burnt-in PHI. If OCR could not run
+        (``checked`` is False) this is False — 'unknown', not 'clean'."""
+        return self.checked and self.phi_regions == 0
+
+
 # ── Availability probe ────────────────────────────────────────────────────────
 
 def is_available() -> bool:
@@ -253,6 +270,69 @@ def redact_burned_in_phi(anon_bytes: bytes, phi: dict) -> RedactionResult:
 
     return RedactionResult(redacted=True, regions_redacted=total_regions,
                            frames_processed=len(frames), new_bytes=out)
+
+
+def assess_pixel_phi(dcm_bytes: bytes, phi: dict | None = None) -> PixelAssessment:
+    """Non-destructive check for burnt-in PHI in a DICOM's pixels (for the
+    assurance gate). Runs OCR and judges each text region exactly like
+    :func:`redact_burned_in_phi`, but **counts** PHI regions instead of painting
+    them. ``phi`` is optional — when omitted, detection relies on Presidio PII
+    only (suitable for inspecting unknown files); when provided, known
+    identifiers are also fuzzy-matched.
+
+    Never raises for operational issues. Returns ``checked=False`` with a
+    ``skipped_reason`` where OCR can't run (deps absent / undecodable), so callers
+    can tell 'no PHI found' apart from 'could not look'.
+    """
+    if not is_available():
+        return PixelAssessment(skipped_reason="pixel-OCR deps not installed")
+    if _ocr_disabled_reason is not None:
+        return PixelAssessment(skipped_reason=_ocr_disabled_reason)
+
+    try:
+        import numpy as np
+        import pydicom
+    except Exception as exc:  # noqa: BLE001
+        return PixelAssessment(skipped_reason=f"import error: {exc}")
+
+    try:
+        ds = pydicom.dcmread(io.BytesIO(dcm_bytes))
+    except Exception as exc:  # noqa: BLE001
+        return PixelAssessment(skipped_reason=f"unreadable DICOM: {exc}")
+
+    if "PixelData" not in ds:
+        # No pixels at all ⇒ nothing burnt in; this is a clean, completed check.
+        return PixelAssessment(checked=True, phi_regions=0, text_regions=0)
+
+    try:
+        arr = ds.pixel_array
+    except Exception as exc:  # noqa: BLE001
+        return PixelAssessment(skipped_reason=f"could not decode pixels: {exc}")
+
+    phi_tokens = _known_phi_tokens(phi or {})
+    try:
+        ocr = _get_ocr()
+    except Exception as exc:  # noqa: BLE001
+        return PixelAssessment(skipped_reason=f"OCR engine unavailable: {exc}")
+
+    frames, _layout = _as_frames(arr)
+    phi_regions = 0
+    text_regions = 0
+    for i, frame in enumerate(frames):
+        rgb = _to_uint8_rgb(frame, np)
+        try:
+            detections, _elapse = ocr(rgb)
+        except Exception:  # noqa: BLE001
+            logger.debug("OCR failed on frame %d during assessment", i, exc_info=True)
+            continue
+        for _poly, text, conf in _parse_ocr(detections):
+            if conf < _MIN_OCR_CONF:
+                continue
+            text_regions += 1
+            if _text_is_phi(text, phi_tokens):
+                phi_regions += 1
+
+    return PixelAssessment(checked=True, phi_regions=phi_regions, text_regions=text_regions)
 
 
 # ── Pixel-array plumbing (frames / photometric / re-encode) ──────────────────

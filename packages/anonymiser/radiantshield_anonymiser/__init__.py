@@ -27,8 +27,8 @@ from .manifest import compute_manifest_hash
 # pixel_redact's top level is stdlib-only (heavy ML deps are imported lazily
 # inside its functions), so exposing these here does NOT pull PaddleOCR/Presidio
 # into the gateway, anon_engine, or the slim CLI binary at import time.
-from .pixel_redact import RedactionResult, is_available as pixel_redaction_available
-from .pixel_redact import redact_burned_in_phi
+from .pixel_redact import PixelAssessment, RedactionResult, is_available as pixel_redaction_available
+from .pixel_redact import assess_pixel_phi, redact_burned_in_phi
 from .reidentify import reidentify_dicom
 from .tags import (
     _PHI_TAGS,
@@ -56,8 +56,10 @@ __all__ = [
     "decrypt_phi",
     "compute_manifest_hash",
     "redact_burned_in_phi",
+    "assess_pixel_phi",
     "pixel_redaction_available",
     "RedactionResult",
+    "PixelAssessment",
     "_PHI_TAGS",
     "_PS315_REMOVE_TAGS",
     "_VR_DUMMY_VALUES",

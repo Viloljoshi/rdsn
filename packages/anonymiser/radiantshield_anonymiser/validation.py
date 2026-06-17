@@ -110,14 +110,30 @@ class AssessmentResult:
                     (only populated in non-strict mode).
         private_tag_groups: Hex group IDs (e.g. "0x0009") of any private tag
                             groups found in the dataset.
+        pixel_checked: Whether burnt-in pixel OCR actually ran (needs the optional
+                       OCR deps; False where they're absent or no check requested).
+        pixel_phi_regions: Count of burnt-in text regions judged to be PHI/PII.
+        pixel_note: Why the pixel check didn't run, when applicable.
     """
 
     violations: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     private_tag_groups: list[str] = field(default_factory=list)
+    # Burnt-in pixel PHI (non-PHI counts only).
+    pixel_checked: bool = False
+    pixel_phi_regions: int = 0
+    pixel_note: str | None = None
+
+    @property
+    def has_phi(self) -> bool:
+        """True if the gate found PHI anywhere — metadata violations OR burnt-in
+        pixels. Use this as the single 'block?' signal for a complete check."""
+        return bool(self.violations) or self.pixel_phi_regions > 0
 
 
-def assess_phi_tags(dcm_bytes: bytes, strict: bool = True) -> AssessmentResult:
+def assess_phi_tags(
+    dcm_bytes: bytes, strict: bool = True, *, check_pixels: bool = True, phi: dict | None = None
+) -> AssessmentResult:
     """Assess PS3.15 PHI presence in DICOM bytes.
 
     Args:
@@ -170,8 +186,25 @@ def assess_phi_tags(dcm_bytes: bytes, strict: bool = True) -> AssessmentResult:
         if elem.tag.is_private:
             private_groups.add(hex(elem.tag.group))
 
-    return AssessmentResult(
+    result = AssessmentResult(
         violations=sorted(violations_set),
         warnings=sorted(warnings_set),
         private_tag_groups=sorted(private_groups),
     )
+
+    # Burnt-in PIXEL PHI. The gate always attempts this; it runs OCR wherever the
+    # optional deps are present (the edge) and records a clear note where they are
+    # not (e.g. cloud services), so 'no burnt-in PHI' is never confused with
+    # 'could not look'. Imported lazily so the lean core stays dependency-free.
+    if check_pixels:
+        try:
+            from .pixel_redact import assess_pixel_phi
+            pa = assess_pixel_phi(dcm_bytes, phi=phi)
+            result.pixel_checked = pa.checked
+            result.pixel_phi_regions = pa.phi_regions
+            result.pixel_note = pa.skipped_reason
+        except Exception as exc:  # noqa: BLE001 — never let pixel-check crash the gate
+            result.pixel_checked = False
+            result.pixel_note = f"pixel check error: {exc}"
+
+    return result

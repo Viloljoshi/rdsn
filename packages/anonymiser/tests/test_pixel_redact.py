@@ -143,6 +143,60 @@ def test_end_to_end_blacks_out_burned_in_name():
     assert out.sum() < original.sum()
 
 
+# ── assess_pixel_phi (non-destructive burnt-in detection for the gate) ─────────
+
+def test_assess_pixel_phi_reports_not_checked_when_deps_absent(monkeypatch):
+    monkeypatch.setattr(pixel_redact, "is_available", lambda: False)
+    pa = pixel_redact.assess_pixel_phi(b"not-even-dicom")
+    assert pa.checked is False
+    assert pa.clean is False  # "could not look" is NOT clean
+    assert pa.skipped_reason and "not installed" in pa.skipped_reason
+
+
+def test_assess_pixel_phi_no_pixeldata_is_clean(monkeypatch):
+    monkeypatch.setattr(pixel_redact, "is_available", lambda: True)
+    pytest.importorskip("numpy")
+    meta = FileMetaDataset()
+    meta.MediaStorageSOPClassUID = SecondaryCaptureImageStorage
+    meta.MediaStorageSOPInstanceUID = generate_uid()
+    meta.TransferSyntaxUID = ExplicitVRLittleEndian
+    ds = FileDataset("x", {}, file_meta=meta, preamble=b"\0" * 128)
+    ds.SOPClassUID = SecondaryCaptureImageStorage
+    ds.SOPInstanceUID = meta.MediaStorageSOPInstanceUID
+    buf = io.BytesIO()
+    ds.save_as(buf, enforce_file_format=True)
+    pa = pixel_redact.assess_pixel_phi(buf.getvalue())
+    # No pixels ⇒ nothing burnt in ⇒ a completed, clean check.
+    assert pa.checked is True and pa.phi_regions == 0 and pa.clean is True
+
+
+@pytest.mark.skipif(not pixel_redact.is_available(),
+                    reason="pixel-redaction extra not installed")
+def test_assess_pixel_phi_detects_burned_in_name_without_redacting():
+    import numpy as np
+    raw, original = _sc_image_bytes(np)
+    pa = pixel_redact.assess_pixel_phi(raw, phi={"PatientName": "Doe^Jane",
+                                                 "PatientBirthDate": "1980"})
+    assert pa.checked is True
+    assert pa.phi_regions >= 1            # burnt-in PHI detected
+    assert pa.clean is False
+    # Non-destructive: the original bytes are NOT modified by an assessment.
+    assert pydicom.dcmread(io.BytesIO(raw)).pixel_array.sum() == original.sum()
+
+
+@pytest.mark.skipif(not pixel_redact.is_available(),
+                    reason="pixel-redaction extra not installed")
+def test_assurance_gate_flags_burned_in_pixels():
+    """The shared assurance gate (assess_phi_tags) now flags burnt-in pixel PHI."""
+    from radiantshield_anonymiser import assess_phi_tags
+    import numpy as np
+    raw, _ = _sc_image_bytes(np)
+    r = assess_phi_tags(raw, strict=False, check_pixels=True)
+    assert r.pixel_checked is True
+    assert r.pixel_phi_regions >= 1
+    assert r.has_phi is True              # burnt-in pixels alone trigger a block
+
+
 # ── lean-core guarantee ───────────────────────────────────────────────────────
 
 def test_importing_package_does_not_pull_heavy_ocr_deps():
