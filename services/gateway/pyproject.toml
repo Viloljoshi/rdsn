@@ -14,6 +14,7 @@ dependencies = [
     "python-multipart>=0.0.9",
     "stream-zip>=0.0.71",
     "PyYAML>=6.0",
+    "tomli-w>=1.0",
 ]
 
 [tool.uv.sources]

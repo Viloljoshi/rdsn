@@ -26,14 +26,17 @@ from .config import GatewaySettings
 from .routers.admin import router as admin_router
 from .routers.audit import router as audit_router
 from .routers.auth_proxy import router as auth_proxy_router
+from .routers.cli_package import router as cli_package_router
 from .routers.config import router as config_router
 from .routers.destinations import router as destinations_router
+from .routers.edge_ingest import router as edge_ingest_router
 from .routers.health import health_router
 from .routers.profiles import router as profiles_router
 from .routers.results import router as results_router
 from .routers.review import router as review_router
 from .routers.routing_rules import router as routing_rules_router
 from .routers.studies import router as studies_router
+from .routers.users import router as users_router
 
 settings = GatewaySettings()
 
@@ -120,11 +123,15 @@ def create_app() -> FastAPI:
 
     # Protected routers (JWT required via router-level dependency)
     app.include_router(studies_router)
+    app.include_router(edge_ingest_router)
+    app.include_router(cli_package_router)
     app.include_router(audit_router)
     app.include_router(config_router)
     app.include_router(destinations_router)
     app.include_router(routing_rules_router)
     app.include_router(profiles_router)
+    # User management — granular RBAC enforced per-route via require_permission
+    app.include_router(users_router)
     # Webhook endpoint — no JWT auth, uses its own HMAC/bearer per-destination auth
     app.include_router(results_router)
     # Review workflow — approve/reject PHI-flagged studies (admin only for mutations)

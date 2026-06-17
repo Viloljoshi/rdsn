@@ -25,6 +25,12 @@ CREATE TABLE studies (
   sha256_original      TEXT,
   sha256_anonymised    TEXT,
   sha256_restored      TEXT,
+  -- Non-PHI anonymisation audit reported by the edge (dashboard summary).
+  anon_profile         TEXT,        -- name of the profile applied at the edge
+  compliance_codes     TEXT[],      -- PS3.15 de-id codes asserted (113100/106/108/111)
+  -- Burnt-in pixel-redaction audit (non-PHI: only counts, never content).
+  pixel_pass_ran        BOOLEAN,    -- did the burnt-in pixel pass run for this study?
+  pixel_regions_redacted INTEGER,   -- how many text regions were blacked out
   created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
 
@@ -247,220 +253,26 @@ CREATE INDEX studies_matched_destination_idx
   WHERE matched_destination_id IS NOT NULL;
 
 -- -------------------------------------------------------------------------
--- Seed built-in preset anonymization profiles (R10)
+-- Seed the single built-in preset anonymisation profile: "Default".
 --
--- These must be present on every fresh install (make destroy && make up).
--- The same data is seeded by migration 004 for existing volumes.
--- WHERE NOT EXISTS guards make both paths idempotent.
+-- The anonymisation engine now applies the FULL PS3.15 Table E.1-1 Basic
+-- Confidentiality Profile (~600 attributes, action-coded X/Z/D/U) as its
+-- baseline. A profile therefore only needs to carry per-tag *overrides* — the
+-- Default preset carries none, i.e. pure PS3.15 with nothing changed.
+--
+-- Must be present on every fresh install (make destroy && make up); migration
+-- 008 converges existing volumes (rename Strict→Default, drop the others).
+-- The WHERE NOT EXISTS guard keeps this idempotent.
 -- -------------------------------------------------------------------------
 
--- Strict: removes all PHI tags and private tags (base HIPAA Safe Harbor).
 INSERT INTO anon_profiles (org_id, name, description, base_profile, tag_actions, is_preset)
 SELECT NULL,
-       'Strict',
-       'Basic Confidentiality Profile — removes all PHI and private tags (DICOM 113100)',
+       'Default',
+       'PS3.15 Basic Confidentiality Profile — full ~600-tag de-identification applied by the engine (DICOM 113100). No overrides.',
        'strict',
-       '{
-  "00080020": "remove",
-  "00080021": "remove",
-  "00080022": "remove",
-  "00080023": "remove",
-  "00080025": "remove",
-  "00080030": "remove",
-  "00080031": "remove",
-  "00080032": "remove",
-  "00080033": "remove",
-  "00080035": "remove",
-  "00080050": "remove",
-  "00080080": "remove",
-  "00080081": "remove",
-  "00080082": "remove",
-  "00080090": "remove",
-  "00080092": "remove",
-  "00080094": "remove",
-  "00081010": "remove",
-  "00081030": "remove",
-  "0008103e": "remove",
-  "00081040": "remove",
-  "00081048": "remove",
-  "00081050": "remove",
-  "00081060": "remove",
-  "00081070": "remove",
-  "00081080": "remove",
-  "00082111": "remove",
-  "00100010": "remove",
-  "00100020": "remove",
-  "00100021": "remove",
-  "00100030": "remove",
-  "00100040": "remove",
-  "00101000": "remove",
-  "00101001": "remove",
-  "00101010": "remove",
-  "00101020": "remove",
-  "00101030": "remove",
-  "00101040": "remove",
-  "00101090": "remove",
-  "00102000": "remove",
-  "00102110": "remove",
-  "00102150": "remove",
-  "00102152": "remove",
-  "00102154": "remove",
-  "00102160": "remove",
-  "001021c0": "remove",
-  "001021d0": "remove",
-  "00102297": "remove",
-  "00102299": "remove",
-  "00104000": "remove",
-  "00180010": "remove",
-  "00181000": "remove",
-  "00181030": "remove",
-  "00200010": "remove",
-  "00400006": "remove",
-  "00401102": "remove",
-  "00401104": "remove"
-}'::jsonb,
+       '{}'::jsonb,
        TRUE
 WHERE NOT EXISTS (
-  SELECT 1 FROM anon_profiles WHERE name = 'Strict' AND is_preset = TRUE
+  SELECT 1 FROM anon_profiles WHERE name = 'Default' AND is_preset = TRUE
 );
 
--- AI-Friendly: retains patient characteristics + date offsets for AI model accuracy.
-INSERT INTO anon_profiles (org_id, name, description, base_profile, tag_actions, is_preset)
-SELECT NULL,
-       'AI-Friendly',
-       'Retains age/sex/size/weight and date offsets for AI model accuracy (DICOM 113100+113106+113108)',
-       'ai_friendly',
-       '{
-  "00080020": "offset",
-  "00080021": "offset",
-  "00080022": "offset",
-  "00080023": "offset",
-  "00080025": "offset",
-  "00080030": "keep",
-  "00080031": "keep",
-  "00080032": "keep",
-  "00080033": "keep",
-  "00080035": "keep",
-  "00080050": "remove",
-  "00080080": "remove",
-  "00080081": "remove",
-  "00080082": "remove",
-  "00080090": "remove",
-  "00080092": "remove",
-  "00080094": "remove",
-  "00081010": "remove",
-  "00081030": "remove",
-  "0008103e": "remove",
-  "00081040": "remove",
-  "00081048": "remove",
-  "00081050": "remove",
-  "00081060": "remove",
-  "00081070": "remove",
-  "00081080": "remove",
-  "00082111": "remove",
-  "00100010": "remove",
-  "00100020": "remove",
-  "00100021": "remove",
-  "00100030": "remove",
-  "00100040": "keep",
-  "00101000": "remove",
-  "00101001": "remove",
-  "00101010": "keep",
-  "00101020": "keep",
-  "00101030": "keep",
-  "00101040": "remove",
-  "00101090": "remove",
-  "00102000": "remove",
-  "00102110": "remove",
-  "00102150": "remove",
-  "00102152": "remove",
-  "00102154": "remove",
-  "00102160": "remove",
-  "001021c0": "remove",
-  "001021d0": "remove",
-  "00102297": "remove",
-  "00102299": "remove",
-  "00104000": "remove",
-  "00180010": "remove",
-  "00181000": "remove",
-  "00181030": "remove",
-  "00200010": "remove",
-  "00400006": "remove",
-  "00401102": "remove",
-  "00401104": "remove"
-}'::jsonb,
-       TRUE
-WHERE NOT EXISTS (
-  SELECT 1 FROM anon_profiles WHERE name = 'AI-Friendly' AND is_preset = TRUE
-);
-
--- Research: AI-Friendly tag actions + base_profile='research' instructs the
--- anonymization engine to retain safe (non-identifying) private tags.
-INSERT INTO anon_profiles (org_id, name, description, base_profile, tag_actions, is_preset)
-SELECT NULL,
-       'Research',
-       'AI-Friendly plus non-identifying vendor private tags retained (DICOM 113100+113106+113108+113111)',
-       'research',
-       '{
-  "00080020": "offset",
-  "00080021": "offset",
-  "00080022": "offset",
-  "00080023": "offset",
-  "00080025": "offset",
-  "00080030": "keep",
-  "00080031": "keep",
-  "00080032": "keep",
-  "00080033": "keep",
-  "00080035": "keep",
-  "00080050": "remove",
-  "00080080": "remove",
-  "00080081": "remove",
-  "00080082": "remove",
-  "00080090": "remove",
-  "00080092": "remove",
-  "00080094": "remove",
-  "00081010": "remove",
-  "00081030": "remove",
-  "0008103e": "remove",
-  "00081040": "remove",
-  "00081048": "remove",
-  "00081050": "remove",
-  "00081060": "remove",
-  "00081070": "remove",
-  "00081080": "remove",
-  "00082111": "remove",
-  "00100010": "remove",
-  "00100020": "remove",
-  "00100021": "remove",
-  "00100030": "remove",
-  "00100040": "keep",
-  "00101000": "remove",
-  "00101001": "remove",
-  "00101010": "keep",
-  "00101020": "keep",
-  "00101030": "keep",
-  "00101040": "remove",
-  "00101090": "remove",
-  "00102000": "remove",
-  "00102110": "remove",
-  "00102150": "remove",
-  "00102152": "remove",
-  "00102154": "remove",
-  "00102160": "remove",
-  "001021c0": "remove",
-  "001021d0": "remove",
-  "00102297": "remove",
-  "00102299": "remove",
-  "00104000": "remove",
-  "00180010": "remove",
-  "00181000": "remove",
-  "00181030": "remove",
-  "00200010": "remove",
-  "00400006": "remove",
-  "00401102": "remove",
-  "00401104": "remove"
-}'::jsonb,
-       TRUE
-WHERE NOT EXISTS (
-  SELECT 1 FROM anon_profiles WHERE name = 'Research' AND is_preset = TRUE
-);

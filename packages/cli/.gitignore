@@ -1,0 +1,6 @@
+# Build / distribution artifacts (produced by `make cli-wheel` / `cli-binary`)
+dist/
+build/
+*.spec
+*.egg-info/
+__pycache__/

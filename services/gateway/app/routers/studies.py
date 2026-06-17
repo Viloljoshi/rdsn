@@ -24,9 +24,7 @@ import httpx
 import redis
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
-from starlette.concurrency import iterate_in_threadpool
 from minio import Minio
-from minio.error import S3Error
 from pydantic import BaseModel, Field
 from shared.event_publisher import publish_study_status
 from shared.queue_names import ANON_JOBS, DELIVER_JOBS, RESTORE_JOBS
@@ -36,7 +34,7 @@ from stream_zip import ZIP_64, stream_zip
 
 from .. import db, minio_client, redis_client
 from ..config import GatewaySettings
-from ..dependencies import get_current_user, require_admin
+from ..dependencies import get_current_user, require_permission
 
 
 @lru_cache(maxsize=1)
@@ -150,7 +148,8 @@ async def get_study(
         row = await conn.fetchrow(
             """
             SELECT alias_id::text, status, files_received, sha256_anonymised, sha256_restored,
-                   created_at, updated_at
+                   created_at, updated_at, modality, source_ae_title, anon_profile,
+                   compliance_codes, pixel_pass_ran, pixel_regions_redacted
             FROM studies
             WHERE org_id = $1 AND alias_id = $2::uuid
             """,
@@ -172,6 +171,14 @@ async def get_study(
         "sha256_restored": row["sha256_restored"],
         "created_at": row["created_at"].isoformat() if row["created_at"] else None,
         "updated_at": row["updated_at"].isoformat() if row["updated_at"] else None,
+        # Non-PHI provenance/audit reported by the edge.
+        "modality": row["modality"],
+        "source_ae": row["source_ae_title"],
+        "anon_profile": row["anon_profile"],
+        "compliance_codes": list(row["compliance_codes"]) if row["compliance_codes"] else [],
+        # Burnt-in pixel-redaction audit (non-PHI counts).
+        "pixel_pass_ran": row["pixel_pass_ran"],
+        "pixel_regions_redacted": row["pixel_regions_redacted"],
     }
 
 
@@ -317,7 +324,7 @@ class DeliverRequest(BaseModel):
 async def deliver_study(
     alias_id: str,
     body: DeliverRequest,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_permission("studies:deliver")),
     pool: asyncpg.Pool = Depends(db.get_pool),
     rdb: redis.Redis = Depends(redis_client.get_client),
 ):
@@ -381,7 +388,7 @@ async def deliver_study(
 async def upload_restore(
     alias_id: str,
     file: UploadFile,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_permission("studies:restore")),
     pool: asyncpg.Pool = Depends(db.get_pool),
     minio: Minio = Depends(minio_client.get_client),
     rdb: redis.Redis = Depends(redis_client.get_client),
@@ -669,7 +676,7 @@ async def _record_unblock_audit(
 async def unblock_study(
     alias_id: str,
     background_tasks: BackgroundTasks,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_permission("studies:review")),
     pool: asyncpg.Pool = Depends(db.get_pool),
     rdb: redis.Redis = Depends(redis_client.get_client),
 ):

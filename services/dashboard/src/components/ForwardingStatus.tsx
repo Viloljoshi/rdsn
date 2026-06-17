@@ -30,10 +30,10 @@ const AI_ROUTING_STATUSES = new Set([
 ]);
 
 function StatusIcon({ status }: { status: string }) {
-  if (status === 'ai_completed') return <CheckCircle2 className="h-4 w-4 text-emerald-400" data-testid="forwarding-icon-success" />;
-  if (status === 'forwarding_failed' || status === 'blocked') return <XCircle className="h-4 w-4 text-rose-400" data-testid="forwarding-icon-error" />;
+  if (status === 'ai_completed') return <CheckCircle2 className="h-4 w-4 text-emerald-600" data-testid="forwarding-icon-success" />;
+  if (status === 'forwarding_failed' || status === 'blocked') return <XCircle className="h-4 w-4 text-rose-500" data-testid="forwarding-icon-error" />;
   if (['forwarding', 'reidentifying', 'pending_review'].includes(status)) return (
-    <Loader2 className="h-4 w-4 animate-spin text-indigo-400" data-testid="forwarding-icon-spinner" />
+    <Loader2 className="h-4 w-4 animate-spin text-teal-600" data-testid="forwarding-icon-spinner" />
   );
   return <Clock className="h-4 w-4 text-slate-400" data-testid="forwarding-icon-waiting" />;
 }
@@ -47,12 +47,12 @@ export function ForwardingStatus({ info }: ForwardingStatusProps) {
 
   return (
     <div
-      className={`rounded-2xl border p-5 backdrop-blur-sm ${
+      className={`rounded-2xl border p-5 shadow-sm ${
         isFailed
-          ? 'bg-rose-500/[0.04] border-rose-500/20'
+          ? 'bg-rose-50 border-rose-200'
           : isCompleted
-          ? 'bg-emerald-500/[0.04] border-emerald-500/20'
-          : 'bg-slate-900/50 border-white/[0.06]'
+          ? 'bg-emerald-50 border-emerald-200'
+          : 'bg-white border-slate-200'
       }`}
       data-testid="forwarding-status"
     >
@@ -63,7 +63,7 @@ export function ForwardingStatus({ info }: ForwardingStatusProps) {
         <div className="flex items-start gap-3">
           <StatusIcon status={info.status} />
           <div>
-            <p className={`text-[13px] font-semibold ${isFailed ? 'text-rose-300' : isCompleted ? 'text-emerald-300' : 'text-white'}`}>
+            <p className={`text-[13px] font-semibold ${isFailed ? 'text-rose-700' : isCompleted ? 'text-emerald-700' : 'text-slate-900'}`}>
               {description}
             </p>
             {info.updated_at && (
@@ -76,26 +76,26 @@ export function ForwardingStatus({ info }: ForwardingStatusProps) {
 
         {/* Rule and destination */}
         {(info.rule_name || info.destination_name) && (
-          <div className="mt-3 border-t border-white/[0.05] pt-3 space-y-2">
+          <div className="mt-3 border-t border-slate-200 pt-3 space-y-2">
             {info.rule_name && (
               <div className="flex items-center gap-2 text-[12px]">
-                <GitBranch className="h-3.5 w-3.5 text-slate-500 flex-shrink-0" />
-                <span className="text-slate-400">Matched rule:</span>
-                <span className="text-slate-300 font-medium" data-testid="forwarding-rule-name">{info.rule_name}</span>
+                <GitBranch className="h-3.5 w-3.5 text-slate-400 flex-shrink-0" />
+                <span className="text-slate-500">Matched rule:</span>
+                <span className="text-slate-700 font-medium" data-testid="forwarding-rule-name">{info.rule_name}</span>
               </div>
             )}
             {info.destination_name && (
               <div className="flex items-center gap-2 text-[12px]">
-                <MapPin className="h-3.5 w-3.5 text-slate-500 flex-shrink-0" />
-                <span className="text-slate-400">Forwarded to:</span>
-                <span className="text-slate-300 font-medium" data-testid="forwarding-destination-name">{info.destination_name}</span>
+                <MapPin className="h-3.5 w-3.5 text-slate-400 flex-shrink-0" />
+                <span className="text-slate-500">Forwarded to:</span>
+                <span className="text-slate-700 font-medium" data-testid="forwarding-destination-name">{info.destination_name}</span>
               </div>
             )}
           </div>
         )}
 
         {/* Progress checklist */}
-        <div className="mt-3 border-t border-white/[0.05] pt-3 space-y-1.5">
+        <div className="mt-3 border-t border-slate-200 pt-3 space-y-1.5">
           {[
             { key: ['pending_review', 'blocked', 'forwarding', 'forwarded', 'results_received', 'reidentifying', 'ai_completed', 'forwarding_failed'], label: 'AI routing triggered' },
             { key: ['forwarded', 'results_received', 'reidentifying', 'ai_completed'], label: 'Study forwarded to AI vendor' },
@@ -106,10 +106,10 @@ export function ForwardingStatus({ info }: ForwardingStatusProps) {
             return (
               <div key={label} className="flex items-center gap-2 text-[12px]">
                 {done
-                  ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 flex-shrink-0" />
-                  : <div className="h-3.5 w-3.5 rounded-full border border-white/[0.1] flex-shrink-0" />
+                  ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 flex-shrink-0" />
+                  : <div className="h-3.5 w-3.5 rounded-full border border-slate-300 flex-shrink-0" />
                 }
-                <span className={done ? 'text-slate-300' : 'text-slate-600'}>{label}</span>
+                <span className={done ? 'text-slate-700' : 'text-slate-400'}>{label}</span>
               </div>
             );
           })}

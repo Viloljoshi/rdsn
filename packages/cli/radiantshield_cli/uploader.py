@@ -1,0 +1,68 @@
+"""Upload an anonymised study to the platform dashboard.
+
+Takes a :class:`~radiantshield_cli.pipeline.StudyResult` (PHI already stripped and
+the original stored in the local ledger) and pushes the two things the platform
+is allowed to see: the anonymised ZIP and a status event. Nothing here touches
+PHI — that stayed in the edge ledger.
+"""
+
+from __future__ import annotations
+
+import io
+import zipfile
+
+from .api import GatewayClient
+from .pipeline import StudyResult
+
+
+def build_zip(result: StudyResult) -> bytes:
+    """Pack the anonymised instances into a single ZIP (stored, no compression
+    benefit for DICOM; keeps the upload one request)."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as zf:
+        for name, data in result.files:
+            zf.writestr(name, data)
+    return buf.getvalue()
+
+
+def upload_study(client: GatewayClient, result: StudyResult, *, status: str = "anonymised") -> None:
+    """Upload the anonymised ZIP, then report the study's status to the dashboard.
+
+    PHI safety: if PS3.15 validation found residual PHI (``not result.clean``),
+    the files are **never** uploaded — we report ``blocked`` (status only) so the
+    operator sees the failure but no PHI reaches the platform.
+
+    On the clean path, the ZIP lands first so that by the time the status flips to
+    ``anonymised`` the files are already viewable/downloadable.
+    """
+    # Non-PHI provenance/audit surfaced on the dashboard (never PHI values).
+    meta = {
+        "source_ae": result.source_ae,
+        "profile": result.profile_name or None,
+        "compliance_codes": result.compliance_codes or None,
+        # Burnt-in pixel redaction audit — a count, never any content.
+        "pixel_pass_ran": result.pixel_pass_ran,
+        "pixel_regions_redacted": result.pixel_regions_redacted,
+    }
+    if not result.clean:
+        client.report_status({
+            "alias_id": result.alias_id,
+            "alias_study_uid": result.alias_study_uid,
+            "status": "blocked",
+            "files_received": result.file_count,
+            "sha256_anonymised": None,
+            "modality": result.modality,
+            **meta,
+        })
+        return
+
+    client.upload_anonymised(result.alias_id, build_zip(result))
+    client.report_status({
+        "alias_id": result.alias_id,
+        "alias_study_uid": result.alias_study_uid,
+        "status": status,
+        "files_received": result.file_count,
+        "sha256_anonymised": result.sha256_anonymised,
+        "modality": result.modality,
+        **meta,
+    })

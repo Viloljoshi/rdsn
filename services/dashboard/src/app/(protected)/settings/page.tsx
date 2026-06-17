@@ -5,6 +5,7 @@ import useSWR from 'swr';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/contexts/auth-context';
 import { apiFetch, fetcher } from '@/lib/api-client';
+import { EdgePackageForm } from '@/components/EdgePackageForm';
 import {
   Globe,
   Radio,
@@ -12,8 +13,9 @@ import {
   AlertTriangle,
   XCircle,
   Info,
-  Server,
   Shield,
+  Lock,
+  Server,
 } from 'lucide-react';
 
 interface WebhookUrlResponse {
@@ -30,7 +32,8 @@ interface AutoSendConfigResponse {
 }
 
 export default function SettingsPage() {
-  const { logout } = useAuth();
+  const { logout, can } = useAuth();
+  const canEditConfig = can('config:edit');
   const router = useRouter();
 
   // ── Webhook URL section ──────────────────────────────────────────────────
@@ -165,47 +168,57 @@ export default function SettingsPage() {
   ];
 
   return (
-    <div className="max-w-2xl">
+    <div className="max-w-3xl">
       {/* Page Header */}
       <div className="mb-8">
-        <h1 className="text-xl font-bold text-white">Configuration</h1>
-        <p className="text-[13px] text-slate-500 mt-1 max-w-lg">
-          Manage system integrations, delivery behaviour, and DICOM routing rules.
+        <h1 className="page-title">Configuration</h1>
+        <p className="page-subtitle max-w-lg">
+          Build &amp; download the edge CLI, and manage system integrations and delivery.
           Changes take effect immediately and persist across service restarts.
         </p>
       </div>
 
+      {!canEditConfig && (
+        <div className="mb-6 flex items-center gap-2 rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-[13px] text-amber-800">
+          <Lock className="h-4 w-4 flex-shrink-0 text-amber-600" />
+          You have read-only access to configuration. Changes are disabled.
+        </div>
+      )}
+
+      {/* ── Primary: Edge CLI Package (download with conditions) ── */}
+      <EdgePackageForm />
+
       {/* ── Section 1: Webhook Configuration ── */}
-      <div className="enterprise-card bg-gradient-to-br from-slate-900/80 to-slate-800/40 p-6">
+      <div className="enterprise-card p-6">
         <div className="flex items-center gap-3 mb-2">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-500/[0.1] ring-1 ring-inset ring-indigo-500/20">
-            <Globe className="h-4 w-4 text-indigo-400" />
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-teal-50 ring-1 ring-inset ring-teal-600/15">
+            <Globe className="h-4 w-4 text-teal-600" />
           </div>
           <div>
-            <h2 className="text-[14px] font-semibold text-white">Webhook Endpoint</h2>
+            <h2 className="text-[14px] font-semibold text-slate-900">Webhook Endpoint</h2>
             <p className="text-[11px] text-slate-500">Status event delivery URL</p>
           </div>
         </div>
 
-        <p className="text-[13px] text-slate-400 mb-5 leading-relaxed">
+        <p className="text-[13px] text-slate-600 mb-5 leading-relaxed">
           Backend services POST study status events to this URL when pipeline state changes.
           This is typically the PACS Simulator webhook receiver.
         </p>
 
         {/* Toasts */}
         {error && error?.status !== 401 && (
-          <div className="mb-4 flex items-center gap-2 rounded-lg bg-amber-500/[0.08] border border-amber-500/20 px-4 py-2.5 text-[13px] text-amber-300">
+          <div className="mb-4 flex items-center gap-2 rounded-lg bg-amber-50 border border-amber-200 px-4 py-2.5 text-[13px] text-amber-800">
             <AlertTriangle className="h-4 w-4 flex-shrink-0" />
             <span>Unable to load current webhook URL &mdash; retrying automatically.</span>
           </div>
         )}
         {saveError && (
-          <div className="mb-4 flex items-center gap-2 rounded-lg bg-rose-500/[0.08] border border-rose-500/20 px-4 py-2.5 text-[13px] text-rose-300">
+          <div className="mb-4 flex items-center gap-2 rounded-lg bg-rose-50 border border-rose-200 px-4 py-2.5 text-[13px] text-rose-700">
             <XCircle className="h-4 w-4 flex-shrink-0" /> {saveError}
           </div>
         )}
         {saveSuccess && (
-          <div className="mb-4 flex items-center gap-2 rounded-lg bg-emerald-500/[0.08] border border-emerald-500/20 px-4 py-2.5 text-[13px] text-emerald-300">
+          <div className="mb-4 flex items-center gap-2 rounded-lg bg-emerald-50 border border-emerald-200 px-4 py-2.5 text-[13px] text-emerald-700">
             <CheckCircle2 className="h-4 w-4 flex-shrink-0" /> Webhook URL updated successfully.
           </div>
         )}
@@ -215,10 +228,10 @@ export default function SettingsPage() {
           <label className="block text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500 mb-1.5">
             Webhook URL
           </label>
-          <div className="flex gap-2.5">
+          <div className="flex flex-col sm:flex-row gap-2.5">
             <input
               type="url"
-              className="flex-1 rounded-lg bg-white/[0.04] border border-white/[0.08] px-4 py-2.5 text-[13px] font-mono text-slate-200 placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500/30 disabled:opacity-40 transition-all"
+              className="flex-1 rounded-lg bg-white border border-slate-200 px-4 py-2.5 text-[13px] font-mono text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 disabled:opacity-40 transition-all"
               placeholder={isLoading ? 'Loading...' : 'http://pacs-simulator:3002/api/webhook'}
               value={inputValue}
               onChange={(e) => setEditValue(e.target.value)}
@@ -226,8 +239,8 @@ export default function SettingsPage() {
             />
             <button
               onClick={handleSave}
-              disabled={saving || isLoading || inputValue === currentUrl}
-              className="px-5 py-2.5 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white text-[13px] font-semibold transition-all duration-200 shadow-lg shadow-indigo-500/20 disabled:opacity-30 disabled:shadow-none disabled:cursor-not-allowed"
+              disabled={saving || isLoading || inputValue === currentUrl || !canEditConfig}
+              className="px-5 py-2.5 rounded-lg bg-gradient-to-r from-teal-600 to-cyan-600 hover:from-teal-500 hover:to-cyan-500 text-white text-[13px] font-semibold transition-all duration-200 shadow-md shadow-teal-500/20 disabled:opacity-40 disabled:shadow-none disabled:cursor-not-allowed"
             >
               {saving ? 'Saving...' : 'Save'}
             </button>
@@ -237,7 +250,7 @@ export default function SettingsPage() {
               <>Current: <span className="font-mono text-slate-500">{currentUrl}</span></>
             )}
             {!isLoading && !currentUrl && !error && (
-              <span className="text-amber-500/70">
+              <span className="text-amber-600">
                 No webhook URL configured &mdash; status events will not be delivered.
               </span>
             )}
@@ -246,35 +259,35 @@ export default function SettingsPage() {
       </div>
 
       {/* ── Section 2: Auto-Send Configuration ── */}
-      <div className="enterprise-card bg-gradient-to-br from-slate-900/80 to-slate-800/40 p-6 mt-5">
+      <div className="enterprise-card p-6 mt-5">
         <div className="flex items-center gap-3 mb-2">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-violet-500/[0.1] ring-1 ring-inset ring-violet-500/20">
-            <Radio className="h-4 w-4 text-violet-400" />
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-cyan-50 ring-1 ring-inset ring-cyan-600/15">
+            <Radio className="h-4 w-4 text-cyan-600" />
           </div>
           <div>
-            <h2 className="text-[14px] font-semibold text-white">Auto-Send After Anonymisation</h2>
+            <h2 className="text-[14px] font-semibold text-slate-900">Auto-Send After Anonymisation</h2>
             <p className="text-[11px] text-slate-500">Automatic DICOM C-STORE delivery configuration</p>
           </div>
         </div>
 
-        <p className="text-[13px] text-slate-400 mb-5 leading-relaxed">
+        <p className="text-[13px] text-slate-600 mb-5 leading-relaxed">
           When enabled, anonymised studies are automatically delivered via DICOM C-STORE
           after the anonymisation step completes. Choose the delivery target below.
         </p>
 
         {/* Toasts */}
         {autoSendError && autoSendError?.status !== 401 && (
-          <div className="mb-4 flex items-center gap-2 rounded-lg bg-amber-500/[0.08] border border-amber-500/20 px-4 py-2.5 text-[13px] text-amber-300">
+          <div className="mb-4 flex items-center gap-2 rounded-lg bg-amber-50 border border-amber-200 px-4 py-2.5 text-[13px] text-amber-800">
             <AlertTriangle className="h-4 w-4 flex-shrink-0" /> Unable to load auto-send config &mdash; retrying automatically.
           </div>
         )}
         {autoSendSaveError && (
-          <div className="mb-4 flex items-center gap-2 rounded-lg bg-rose-500/[0.08] border border-rose-500/20 px-4 py-2.5 text-[13px] text-rose-300">
+          <div className="mb-4 flex items-center gap-2 rounded-lg bg-rose-50 border border-rose-200 px-4 py-2.5 text-[13px] text-rose-700">
             <XCircle className="h-4 w-4 flex-shrink-0" /> {autoSendSaveError}
           </div>
         )}
         {autoSendSaveSuccess && (
-          <div className="mb-4 flex items-center gap-2 rounded-lg bg-emerald-500/[0.08] border border-emerald-500/20 px-4 py-2.5 text-[13px] text-emerald-300">
+          <div className="mb-4 flex items-center gap-2 rounded-lg bg-emerald-50 border border-emerald-200 px-4 py-2.5 text-[13px] text-emerald-700">
             <CheckCircle2 className="h-4 w-4 flex-shrink-0" /> Auto-send configuration updated successfully.
           </div>
         )}
@@ -290,8 +303,8 @@ export default function SettingsPage() {
                   key={value}
                   className={`flex items-start gap-3 rounded-lg px-4 py-3.5 cursor-pointer transition-all duration-200 border ${
                     selected
-                      ? 'bg-indigo-500/[0.06] border-indigo-500/25 ring-1 ring-inset ring-indigo-500/20'
-                      : 'bg-white/[0.02] border-white/[0.06] hover:bg-white/[0.04]'
+                      ? 'bg-teal-50 border-teal-600/30 ring-1 ring-inset ring-teal-600/20'
+                      : 'bg-white border-slate-200 hover:bg-slate-50'
                   }`}
                 >
                   <input
@@ -301,15 +314,15 @@ export default function SettingsPage() {
                     checked={selected}
                     onChange={() => updateAutoSendField('mode', value)}
                     disabled={autoSendLoading || autoSendSaving}
-                    className="mt-1 accent-indigo-500"
+                    className="mt-1 accent-teal-600"
                   />
                   <div className="flex-1">
                     <div className="flex items-center gap-2">
-                      <span className={`text-[13px] font-medium ${selected ? 'text-white' : 'text-slate-300'}`}>
+                      <span className={`text-[13px] font-medium ${selected ? 'text-teal-800' : 'text-slate-700'}`}>
                         {label}
                       </span>
                       {selected && (
-                        <span className="text-[9px] font-bold uppercase tracking-wider text-indigo-400 bg-indigo-500/10 px-1.5 py-0.5 rounded">
+                        <span className="text-[9px] font-bold uppercase tracking-wider text-teal-700 bg-teal-100 px-1.5 py-0.5 rounded">
                           Active
                         </span>
                       )}
@@ -324,7 +337,7 @@ export default function SettingsPage() {
 
         {/* Custom PACS destination fields */}
         {autoSendCurrent.mode === 'custom_pacs' && (
-          <div className="mb-5 ml-4 pl-5 border-l-2 border-indigo-500/20">
+          <div className="mb-5 ml-4 pl-5 border-l-2 border-teal-500/30">
             <p className="section-label mb-3">Custom PACS Destination</p>
             <div className="flex flex-col gap-4">
               <div>
@@ -333,7 +346,7 @@ export default function SettingsPage() {
                 </label>
                 <input
                   type="text"
-                  className="w-full rounded-lg bg-white/[0.04] border border-white/[0.08] px-4 py-2.5 text-[13px] font-mono text-slate-200 placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500/30 disabled:opacity-40 transition-all"
+                  className="w-full rounded-lg bg-white border border-slate-200 px-4 py-2.5 text-[13px] font-mono text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 disabled:opacity-40 transition-all"
                   placeholder="DEST_AE"
                   value={autoSendCurrent.destination_ae}
                   onChange={(e) => updateAutoSendField('destination_ae', e.target.value)}
@@ -341,14 +354,14 @@ export default function SettingsPage() {
                 />
                 <p className="field-hint">The Application Entity title of the destination PACS node.</p>
               </div>
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500 mb-1.5">
                     Host Address
                   </label>
                   <input
                     type="text"
-                    className="w-full rounded-lg bg-white/[0.04] border border-white/[0.08] px-4 py-2.5 text-[13px] font-mono text-slate-200 placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500/30 disabled:opacity-40 transition-all"
+                    className="w-full rounded-lg bg-white border border-slate-200 px-4 py-2.5 text-[13px] font-mono text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 disabled:opacity-40 transition-all"
                     placeholder="192.168.1.100"
                     value={autoSendCurrent.destination_host}
                     onChange={(e) => updateAutoSendField('destination_host', e.target.value)}
@@ -362,7 +375,7 @@ export default function SettingsPage() {
                   </label>
                   <input
                     type="number"
-                    className="w-full rounded-lg bg-white/[0.04] border border-white/[0.08] px-4 py-2.5 text-[13px] font-mono text-slate-200 placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500/30 disabled:opacity-40 transition-all"
+                    className="w-full rounded-lg bg-white border border-slate-200 px-4 py-2.5 text-[13px] font-mono text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 disabled:opacity-40 transition-all"
                     placeholder="11112"
                     value={autoSendCurrent.destination_port}
                     onChange={(e) => updateAutoSendField('destination_port', e.target.value)}
@@ -375,15 +388,15 @@ export default function SettingsPage() {
           </div>
         )}
 
-        <div className="flex items-center justify-between pt-2 border-t border-white/[0.04]">
-          <div className="flex items-start gap-2 text-[11px] text-slate-600 max-w-sm">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-3 border-t border-slate-200">
+          <div className="flex items-start gap-2 text-[11px] text-slate-500 max-w-sm">
             <Info className="h-3.5 w-3.5 flex-shrink-0 mt-0.5" />
             <p>Configuration changes are applied immediately. No service restart required.</p>
           </div>
           <button
             onClick={handleAutoSendSave}
-            disabled={autoSendSaving || autoSendLoading || !isAutoSendDirty()}
-            className="px-5 py-2.5 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white text-[13px] font-semibold transition-all duration-200 shadow-lg shadow-indigo-500/20 disabled:opacity-30 disabled:shadow-none disabled:cursor-not-allowed"
+            disabled={autoSendSaving || autoSendLoading || !isAutoSendDirty() || !canEditConfig}
+            className="px-5 py-2.5 rounded-lg bg-gradient-to-r from-teal-600 to-cyan-600 hover:from-teal-500 hover:to-cyan-500 text-white text-[13px] font-semibold transition-all duration-200 shadow-md shadow-teal-500/20 disabled:opacity-40 disabled:shadow-none disabled:cursor-not-allowed"
           >
             {autoSendSaving ? 'Saving...' : 'Save Configuration'}
           </button>
@@ -393,35 +406,35 @@ export default function SettingsPage() {
       {/* ── System Information ── */}
       <div className="enterprise-card p-5 mt-5">
         <div className="flex items-center gap-3 mb-4">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-500/10 ring-1 ring-inset ring-slate-500/20">
-            <Server className="h-3.5 w-3.5 text-slate-400" />
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 ring-1 ring-inset ring-slate-200">
+            <Server className="h-3.5 w-3.5 text-slate-500" />
           </div>
-          <h2 className="text-[13px] font-semibold text-slate-300">System Information</h2>
+          <h2 className="text-[13px] font-semibold text-slate-800">System Information</h2>
         </div>
-        <div className="grid grid-cols-2 gap-y-3 gap-x-8 text-[12px]">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-y-3 gap-x-8 text-[12px]">
           <div className="flex justify-between">
             <span className="text-slate-500">Platform Version</span>
-            <span className="font-mono text-slate-300">v2.1.0</span>
+            <span className="font-mono text-slate-700">v2.1.0</span>
           </div>
           <div className="flex justify-between">
             <span className="text-slate-500">Dashboard</span>
-            <span className="font-mono text-slate-300">Next.js 15</span>
+            <span className="font-mono text-slate-700">Next.js 15</span>
           </div>
           <div className="flex justify-between">
             <span className="text-slate-500">DICOM Protocol</span>
-            <span className="font-mono text-slate-300">C-STORE SCU/SCP</span>
+            <span className="font-mono text-slate-700">C-STORE SCU/SCP</span>
           </div>
           <div className="flex justify-between">
             <span className="text-slate-500">Encryption</span>
-            <span className="font-mono text-slate-300">AES-256-GCM</span>
+            <span className="font-mono text-slate-700">AES-256-GCM</span>
           </div>
           <div className="flex justify-between">
             <span className="text-slate-500">Audit Ledger</span>
-            <span className="font-mono text-slate-300">Append-only</span>
+            <span className="font-mono text-slate-700">Append-only</span>
           </div>
           <div className="flex justify-between">
             <span className="text-slate-500">Compliance</span>
-            <span className="font-mono text-slate-300">HIPAA / GDPR</span>
+            <span className="font-mono text-slate-700">HIPAA / GDPR</span>
           </div>
         </div>
       </div>

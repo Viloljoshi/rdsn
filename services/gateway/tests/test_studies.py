@@ -69,6 +69,13 @@ def _study_row(
         "files_received": files_received,
         "created_at": _NOW,
         "updated_at": _NOW,
+        # Non-PHI provenance/audit columns surfaced on the dashboard.
+        "modality": "MR",
+        "source_ae_title": "HOROS",
+        "anon_profile": "Strict",
+        "compliance_codes": ["113100"],
+        "pixel_pass_ran": True,
+        "pixel_regions_redacted": 2,
     }
 
 

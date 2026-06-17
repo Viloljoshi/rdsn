@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from .. import auto_send_config, db, webhook_config
-from ..dependencies import get_current_user
+from ..dependencies import get_current_user, require_permission
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +43,7 @@ async def get_webhook_url() -> dict:
     return {"webhook_url": webhook_config.get()}
 
 
-@router.patch("/webhook-url", dependencies=[Depends(get_current_user)])
+@router.patch("/webhook-url", dependencies=[Depends(require_permission("config:edit"))])
 async def patch_webhook_url(
     body: WebhookUrlBody,
     pool: asyncpg.Pool = Depends(db.get_pool),
@@ -64,7 +64,7 @@ async def get_auto_send() -> dict:
     return auto_send_config.get()
 
 
-@router.patch("/auto-send", dependencies=[Depends(get_current_user)])
+@router.patch("/auto-send", dependencies=[Depends(require_permission("config:edit"))])
 async def patch_auto_send(
     body: AutoSendBody,
     pool: asyncpg.Pool = Depends(db.get_pool),

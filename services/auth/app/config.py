@@ -22,6 +22,22 @@ class AuthSettings(BaseAppSettings):
     # No default — service refuses to start if JWT_SECRET is not set.
     jwt_secret: str
 
+    # Alias-ledger DB DSN — holds the `users` table. Plain postgresql:// (NOT
+    # postgresql+asyncpg://). Same database the gateway connects to.
+    database_url: str = "postgresql://ledger_user:ledger_password_changeme@db-ledger/alias_ledger"
+
+    # ── Invite email delivery ──
+    # Defaults target the Mailpit dev mailbox (no auth). Override for real SMTP.
+    smtp_host: str = "mailpit"
+    smtp_port: int = 1025
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = "RadiantShield <no-reply@radiantshield.local>"
+    # Base URL of the dashboard — used to build the invite acceptance link.
+    dashboard_base_url: str = "http://localhost:3001"
+    # How long an invite token stays valid.
+    invite_ttl_hours: int = 168
+
     # JWT lifetime in minutes. Re-login on expiry (no refresh for demo).
     token_expire_minutes: int = 60
 
