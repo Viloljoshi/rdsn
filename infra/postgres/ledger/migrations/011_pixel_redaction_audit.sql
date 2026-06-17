@@ -1,4 +1,4 @@
--- Migration 009: Burnt-in pixel-redaction audit columns on studies.
+-- Migration 011: Burnt-in pixel-redaction audit columns on studies.
 --
 -- The edge can now black out PHI burned into the image pixels (PaddleOCR +
 -- Presidio + OpenCV). It reports a NON-PHI audit of that pass — whether it ran

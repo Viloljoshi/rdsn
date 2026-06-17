@@ -1,4 +1,4 @@
--- Migration 008: Converge to a single "Default" preset profile.
+-- Migration 009: Converge to a single "Default" preset profile.
 --
 -- The anonymisation engine now applies the FULL PS3.15 Table E.1-1 Basic
 -- Confidentiality Profile (~600 attributes) as its baseline, so per-profile

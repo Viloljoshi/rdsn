@@ -1,4 +1,4 @@
--- Migration 010: email-based accounts + invite flow
+-- Migration 012: email-based accounts + invite flow
 -- Users are now invited by email and set their own password via a tokened link.
 -- Adds email, display_name, status (active|pending), and invite token fields,
 -- and makes password_hash nullable (pending users have no password yet).
