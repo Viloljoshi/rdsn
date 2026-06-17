@@ -24,8 +24,19 @@ from .detect import (
     score_value,
 )
 from .manifest import compute_manifest_hash
+# pixel_redact's top level is stdlib-only (heavy ML deps are imported lazily
+# inside its functions), so exposing these here does NOT pull PaddleOCR/Presidio
+# into the gateway, anon_engine, or the slim CLI binary at import time.
+from .pixel_redact import RedactionResult, is_available as pixel_redaction_available
+from .pixel_redact import redact_burned_in_phi
 from .reidentify import reidentify_dicom
-from .tags import _PHI_TAGS, _PS315_REMOVE_TAGS, _VR_DUMMY_VALUES
+from .tags import (
+    _PHI_TAGS,
+    _PS315_REMOVE_TAGS,
+    _VR_DUMMY_VALUES,
+    ResolvedAction,
+    resolve_effective_actions,
+)
 from .validation import AssessmentResult, assess_phi_tags, validate_phi_removed
 
 __all__ = [
@@ -44,9 +55,14 @@ __all__ = [
     "encrypt_phi",
     "decrypt_phi",
     "compute_manifest_hash",
+    "redact_burned_in_phi",
+    "pixel_redaction_available",
+    "RedactionResult",
     "_PHI_TAGS",
     "_PS315_REMOVE_TAGS",
     "_VR_DUMMY_VALUES",
+    "ResolvedAction",
+    "resolve_effective_actions",
 ]
 
 __version__ = "0.1.0"

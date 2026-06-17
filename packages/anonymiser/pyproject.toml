@@ -12,6 +12,20 @@ dependencies = [
     "cryptography>=42",
 ]
 
+# Optional burnt-in pixel PHI redaction (RapidOCR + Presidio + OpenCV). RapidOCR
+# (rapidocr-onnxruntime) is ONNX-based — its models ship in the wheel, so it runs
+# offline and bundles into the frozen edge binary. The pixel module imports these
+# lazily, so the gateway/anon_engine never pull them and the pass no-ops where
+# absent. Presidio additionally needs the spaCy 'en_core_web_sm' model installed
+# (a separate wheel — see the binary build / docs).
+[project.optional-dependencies]
+pixel = [
+    "rapidocr-onnxruntime>=1.4",
+    "presidio-analyzer>=2.2",
+    "opencv-python-headless>=4.9",
+    "numpy>=1.26",
+]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"

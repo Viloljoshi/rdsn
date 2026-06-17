@@ -34,7 +34,7 @@ never leaves the building.
 
 `rshield` does four things, all on the edge box:
 
-1. **Receive** DICOM — live from the PACS (`rshield agent`) or in bulk from disk
+1. **Receive** DICOM — live from the PACS (`rshield agent start`) or in bulk from disk
    (`rshield import`).
 2. **Anonymise locally** (PS3.15 + your profiles) and **store the original PHI in a
    local encrypted ledger** (SQLite + AES-256-GCM; key generated on this box).
@@ -161,11 +161,13 @@ command; only `fail` is a real problem.
 
 Both run the *same* pipeline: anonymise → local ledger → upload anonymised + status.
 
-### 5a. Live operation — `rshield agent`
+### 5a. Live operation — `rshield agent start`
 
 ```bash
-rshield agent --listen-port 11119 --ae RS_EDGE
+rshield agent start --listen-port 11119 --ae RS_EDGE
 ```
+
+> Bare `rshield agent` still works as a shortcut for `rshield agent start`.
 
 Runs a resident C-STORE SCP. When the PACS pushes a study, the agent anonymises
 it, ledgers the PHI, uploads the anonymised study, and (if an AI destination is

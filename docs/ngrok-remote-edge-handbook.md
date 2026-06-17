@@ -152,7 +152,7 @@ xattr -d com.apple.quarantine rshield 2>/dev/null || true   # macOS only
 rm -rf ~/.radiantshield && mkdir -p ~/.radiantshield
 cp config.toml profiles.toml token ~/.radiantshield/
 ./rshield doctor        # gateway / PACS / AI should all be reachable
-./rshield agent         # starts listening on :11119
+./rshield agent start   # starts listening on :11119
 ```
 
 ---

@@ -93,25 +93,42 @@ cli-dist-linux:
 	docker run --rm --platform=linux/amd64 -v "$$PWD":/app -w /app ghcr.io/astral-sh/uv:python3.12-bookworm-slim bash -lc '\
 		apt-get update >/dev/null && apt-get install -y binutils >/dev/null && \
 		uv sync --package radiantshield_cli >/dev/null 2>&1 && \
-		uv run --package radiantshield_cli --with pyinstaller pyinstaller --onefile --clean \
+		uv run --package radiantshield_cli --with pyinstaller --with rapidocr-onnxruntime --with presidio-analyzer --with opencv-python-headless --with https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl pyinstaller --onefile --clean \
 			--name rshield-linux --collect-all pydicom --collect-all pynetdicom --collect-all keyring --collect-all textual --collect-all shellingham \
+			--collect-all rapidocr_onnxruntime --collect-all onnxruntime --collect-all presidio_analyzer --collect-all en_core_web_sm --collect-all cv2 \
 			--distpath services/gateway/cli-dist --workpath /tmp/b --specpath /tmp/b \
 			packages/cli/packaging/rshield_launcher.py'
 	@echo "Built services/gateway/cli-dist/rshield-linux — rebuild the gateway image to bake it in."
 
+# spaCy English model wheel — required by Presidio for PII NER, bundled into the
+# binary so it loads offline (no `spacy download` at runtime).
+SPACY_MODEL_WHEEL = https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
+
+# Burnt-in pixel redaction (RapidOCR + Presidio + OpenCV + spaCy model) is bundled
+# INTO the edge binary so it works offline with no pip install. RapidOCR is ONNX
+# (models ship in the wheel); --collect-all pulls each package's data files. The
+# pixel deps are listed explicitly (the workspace [pixel] extra isn't resolvable
+# by name in `uv run --with`).
+OCR_WITH   = --with rapidocr-onnxruntime --with presidio-analyzer \
+	--with opencv-python-headless --with $(SPACY_MODEL_WHEEL)
+OCR_COLLECT = --collect-all rapidocr_onnxruntime --collect-all onnxruntime \
+	--collect-all presidio_analyzer --collect-all en_core_web_sm --collect-all cv2
+
 ## cli-dist-mac: Build the macOS edge binary NATIVELY (run on a Mac) into services/gateway/cli-dist/
 cli-dist-mac:
-	uv run --package radiantshield_cli --with pyinstaller pyinstaller --onefile --clean \
+	uv run --package radiantshield_cli --with pyinstaller $(OCR_WITH) pyinstaller --onefile --clean \
 		--name rshield-mac --collect-all pydicom --collect-all pynetdicom --collect-all keyring --collect-all textual --collect-all shellingham \
+		$(OCR_COLLECT) \
 		--distpath services/gateway/cli-dist --workpath /tmp/rs-build --specpath /tmp/rs-build \
 		packages/cli/packaging/rshield_launcher.py
 	@echo "Built services/gateway/cli-dist/rshield-mac — rebuild the gateway image to bake it in."
 
 ## cli-binary: Build a self-contained single-file 'rshield' binary for THIS OS via PyInstaller
 cli-binary:
-	uv run --package radiantshield_cli --with pyinstaller pyinstaller \
+	uv run --package radiantshield_cli --with pyinstaller $(OCR_WITH) pyinstaller \
 		--onefile --clean --name rshield \
 		--collect-all pydicom --collect-all pynetdicom \
+		$(OCR_COLLECT) \
 		--distpath packages/cli/dist --workpath packages/cli/build \
 		--specpath packages/cli/build \
 		packages/cli/packaging/rshield_launcher.py

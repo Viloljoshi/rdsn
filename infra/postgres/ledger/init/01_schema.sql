@@ -28,6 +28,9 @@ CREATE TABLE studies (
   -- Non-PHI anonymisation audit reported by the edge (dashboard summary).
   anon_profile         TEXT,        -- name of the profile applied at the edge
   compliance_codes     TEXT[],      -- PS3.15 de-id codes asserted (113100/106/108/111)
+  -- Burnt-in pixel-redaction audit (non-PHI: only counts, never content).
+  pixel_pass_ran        BOOLEAN,    -- did the burnt-in pixel pass run for this study?
+  pixel_regions_redacted INTEGER,   -- how many text regions were blacked out
   created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
 

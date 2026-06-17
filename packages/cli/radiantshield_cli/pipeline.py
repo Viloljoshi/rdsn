@@ -54,11 +54,46 @@ class StudyResult:
     source_ae: str | None = None
     profile_name: str = ""
     compliance_codes: list[str] = field(default_factory=list)
+    # Burnt-in pixel redaction audit (non-PHI): how many text regions were blacked
+    # out across the study, and whether the pass actually ran. -1 frames = skipped.
+    pixel_regions_redacted: int = 0
+    pixel_pass_ran: bool = False
 
     @property
     def clean(self) -> bool:
         """True if every anonymised instance passed PS3.15 validation."""
         return not self.phi_violations
+
+
+def _maybe_redact_pixels(anon_bytes: bytes, phi: dict) -> tuple[bytes, bool, int]:
+    """Run the optional burnt-in pixel redaction pass on one file.
+
+    Returns (possibly-redacted bytes, did_the_pass_run, regions_redacted). When
+    the pixel extra isn't installed (gateway / slim CLI binary), or anything goes
+    wrong, the original bytes are returned unchanged and did_the_pass_run=False —
+    the study is never dropped over a pixel hiccup.
+    """
+    try:
+        from radiantshield_anonymiser import pixel_redaction_available, redact_burned_in_phi
+    except Exception:  # noqa: BLE001
+        return anon_bytes, False, 0
+    if not pixel_redaction_available():
+        return anon_bytes, False, 0
+    try:
+        res = redact_burned_in_phi(anon_bytes, phi)
+    except Exception:  # noqa: BLE001 — fail-safe: keep metadata-only output
+        logger.debug("Burnt-in pixel redaction raised; keeping metadata-only output",
+                     exc_info=True)
+        return anon_bytes, False, 0
+    if res.skipped_reason:
+        # A one-line notice (no traceback). The module latches OCR-init failures
+        # so this won't repeat noisily per file.
+        logger.info("Pixel redaction skipped: %s", res.skipped_reason)
+        return anon_bytes, False, 0
+    if res.redacted and res.new_bytes is not None:
+        logger.info("Pixel redaction: blacked out %d burnt-in region(s)", res.regions_redacted)
+        return res.new_bytes, True, res.regions_redacted
+    return anon_bytes, True, 0
 
 
 def anonymise_study(
@@ -84,6 +119,8 @@ def anonymise_study(
     out_files: list[tuple[str, bytes]] = []
     violations: set[str] = set()
     modality: str | None = None
+    pixel_regions = 0
+    pixel_ran = False
 
     for raw in raw_files:
         anon_bytes, phi = anonymise(
@@ -96,6 +133,16 @@ def anonymise_study(
         )
         if phi_first is None:
             phi_first = phi
+
+        # Burnt-in pixel PHI redaction (destructive, non-recoverable). ON by
+        # default — runs whenever the optional OCR deps are importable (a Python
+        # env with the 'pixel' extra); a clean no-op otherwise (e.g. the frozen
+        # binary, where OCR can't run). Uses this file's known identifiers for
+        # matching. Fail-safe: any problem ⇒ study still ships metadata-anonymised.
+        anon_bytes, ran, n = _maybe_redact_pixels(anon_bytes, phi)
+        pixel_ran = pixel_ran or ran
+        pixel_regions += n
+
         for v in validate_phi_removed(anon_bytes):
             violations.add(v)
         ds = pydicom.dcmread(io.BytesIO(anon_bytes), stop_before_pixels=True)
@@ -121,6 +168,8 @@ def anonymise_study(
         source_ae=source_ae,
         profile_name=profile.name,
         compliance_codes=compliance_codes(profile.tag_actions, profile.base_profile),
+        pixel_regions_redacted=pixel_regions,
+        pixel_pass_ran=pixel_ran,
     )
     if not result.clean:
         logger.warning(

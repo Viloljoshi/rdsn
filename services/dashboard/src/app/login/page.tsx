@@ -59,26 +59,26 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen flex bg-[#060a13]">
+    <div className="min-h-screen flex bg-gradient-to-br from-slate-50 via-white to-teal-50">
       {/* Left panel: branding */}
-      <div className="hidden lg:flex lg:w-[480px] flex-col justify-between bg-gradient-to-br from-[#0c1322] to-[#0a0f1a] border-r border-white/[0.06] p-10">
+      <div className="hidden lg:flex lg:w-[480px] flex-col justify-between bg-white border-r border-slate-200 p-10">
         <div>
           <div className="flex items-center gap-3 mb-12">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 shadow-lg shadow-indigo-500/25">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-teal-500 to-cyan-500 shadow-lg shadow-teal-500/25">
               <Shield className="h-6 w-6 text-white" />
             </div>
             <div>
-              <span className="text-lg font-bold text-white tracking-tight">RadiantShield</span>
-              <span className="block text-[10px] font-semibold uppercase tracking-[0.15em] text-indigo-400/70">
+              <span className="text-lg font-bold text-slate-900 tracking-tight">RadiantShield</span>
+              <span className="block text-[10px] font-semibold uppercase tracking-[0.15em] text-teal-600">
                 DICOM Security Platform
               </span>
             </div>
           </div>
 
-          <h2 className="text-2xl font-bold text-white leading-tight mb-4">
+          <h2 className="text-2xl font-bold text-slate-900 leading-tight mb-4">
             Enterprise-Grade DICOM<br />PHI Anonymisation
           </h2>
-          <p className="text-[14px] text-slate-400 leading-relaxed max-w-sm">
+          <p className="text-[14px] text-slate-600 leading-relaxed max-w-sm">
             Secure, compliant, and auditable de-identification of Protected Health Information
             from medical imaging studies. Built for healthcare institutions that demand
             zero-compromise data privacy.
@@ -93,13 +93,13 @@ export default function LoginPage() {
               { label: 'PACS Integration', desc: 'Native DICOM C-STORE SCP/SCU protocol support' },
             ].map(({ label, desc }) => (
               <div key={label} className="flex items-start gap-3">
-                <div className="flex h-6 w-6 items-center justify-center rounded-md bg-indigo-500/10 ring-1 ring-inset ring-indigo-500/20 mt-0.5 flex-shrink-0">
-                  <svg className="w-3 h-3 text-indigo-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
+                <div className="flex h-6 w-6 items-center justify-center rounded-md bg-teal-500/10 ring-1 ring-inset ring-teal-500/20 mt-0.5 flex-shrink-0">
+                  <svg className="w-3 h-3 text-teal-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
                   </svg>
                 </div>
                 <div>
-                  <p className="text-[13px] font-medium text-slate-200">{label}</p>
+                  <p className="text-[13px] font-medium text-slate-800">{label}</p>
                   <p className="text-[11px] text-slate-500 mt-0.5">{desc}</p>
                 </div>
               </div>
@@ -108,14 +108,14 @@ export default function LoginPage() {
         </div>
 
         {/* Compliance footer */}
-        <div className="pt-6 border-t border-white/[0.04]">
-          <p className="text-[10px] uppercase tracking-[0.1em] text-slate-600 font-semibold mb-3">
+        <div className="pt-6 border-t border-slate-200">
+          <p className="text-[10px] uppercase tracking-[0.1em] text-slate-500 font-semibold mb-3">
             Compliance Certifications
           </p>
           <div className="flex flex-wrap gap-2">
             {COMPLIANCE_BADGES.map(({ label, desc }) => (
-              <div key={label} className="rounded-md bg-white/[0.03] ring-1 ring-inset ring-white/[0.06] px-3 py-1.5" title={desc}>
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">{label}</span>
+              <div key={label} className="rounded-md bg-slate-50 ring-1 ring-inset ring-slate-200 px-3 py-1.5" title={desc}>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-600">{label}</span>
               </div>
             ))}
           </div>
@@ -123,39 +123,39 @@ export default function LoginPage() {
       </div>
 
       {/* Right panel: login form */}
-      <div className="flex-1 flex items-center justify-center px-6">
+      <div className="flex-1 flex items-center justify-center px-4 py-8">
         {/* Ambient glow */}
         <div className="pointer-events-none fixed inset-0">
-          <div className="absolute left-1/2 top-1/3 -translate-x-1/2 -translate-y-1/2 h-[500px] w-[500px] rounded-full bg-indigo-600/[0.04] blur-[120px]" />
+          <div className="absolute left-1/2 top-1/3 -translate-x-1/2 -translate-y-1/2 h-[500px] w-[500px] rounded-full bg-teal-400/[0.07] blur-[120px]" />
         </div>
 
-        <div className="relative w-full max-w-[400px]">
+        <div className="relative w-full max-w-md">
           {/* Mobile brand (hidden on lg) */}
           <div className="flex flex-col items-center mb-10 lg:hidden">
-            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 shadow-xl shadow-indigo-500/25 mb-5">
+            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-500 to-cyan-500 shadow-xl shadow-teal-500/25 mb-5">
               <Shield className="h-7 w-7 text-white" />
             </div>
-            <h1 className="text-2xl font-bold text-white tracking-tight">RadiantShield</h1>
+            <h1 className="text-2xl font-bold text-slate-900 tracking-tight">RadiantShield</h1>
             <p className="text-[13px] text-slate-500 mt-1">DICOM PHI Anonymisation Platform</p>
           </div>
 
           {/* Card */}
           <form
             onSubmit={handleSubmit}
-            className="enterprise-card bg-gradient-to-br from-slate-900/80 to-slate-800/40 p-8"
+            className="enterprise-card p-8"
           >
             <div className="flex items-center gap-3 mb-6">
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/[0.04] ring-1 ring-inset ring-white/[0.06]">
-                <Lock className="h-4 w-4 text-slate-400" />
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-teal-50 ring-1 ring-inset ring-teal-600/20">
+                <Lock className="h-4 w-4 text-teal-600" />
               </div>
               <div>
-                <h2 className="text-[15px] font-semibold text-white">Sign In</h2>
+                <h2 className="text-[15px] font-semibold text-slate-900">Sign In</h2>
                 <p className="text-[11px] text-slate-500">Authenticate to access the dashboard</p>
               </div>
             </div>
 
             {error && (
-              <div className="mb-5 rounded-lg bg-rose-500/[0.08] border border-rose-500/20 px-4 py-3 text-[13px] text-rose-300 flex items-center gap-2">
+              <div className="mb-5 rounded-lg bg-rose-50 border border-rose-200 px-4 py-3 text-[13px] text-rose-700 flex items-center gap-2">
                 <AlertTriangle className="h-4 w-4 flex-shrink-0" />
                 <span>{error}</span>
               </div>
@@ -164,7 +164,7 @@ export default function LoginPage() {
             <div className="space-y-4">
               <div>
                 <label className="block text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500 mb-1.5" htmlFor="username">
-                  Username
+                  Email
                 </label>
                 <input
                   id="username"
@@ -173,8 +173,8 @@ export default function LoginPage() {
                   onChange={(e) => setUsername(e.target.value)}
                   autoComplete="username"
                   required
-                  className="w-full rounded-lg bg-white/[0.04] border border-white/[0.08] px-4 py-2.5 text-[13px] text-slate-200 placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500/30 transition-all"
-                  placeholder="Enter your username"
+                  className="w-full rounded-lg bg-white border border-slate-300 px-4 py-2.5 text-[13px] text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 transition-all"
+                  placeholder="you@hospital.org"
                 />
               </div>
               <div>
@@ -189,13 +189,13 @@ export default function LoginPage() {
                     onChange={(e) => setPassword(e.target.value)}
                     autoComplete="current-password"
                     required
-                    className="w-full rounded-lg bg-white/[0.04] border border-white/[0.08] px-4 py-2.5 pr-10 text-[13px] text-slate-200 placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500/30 transition-all"
+                    className="w-full rounded-lg bg-white border border-slate-300 px-4 py-2.5 pr-10 text-[13px] text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 transition-all"
                     placeholder="Enter your password"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 transition-colors"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 transition-colors"
                     aria-label={showPassword ? 'Hide password' : 'Show password'}
                   >
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -207,7 +207,7 @@ export default function LoginPage() {
             <button
               type="submit"
               disabled={loading || !username || !password}
-              className="mt-6 w-full flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white text-[13px] font-semibold py-2.5 transition-all duration-200 shadow-lg shadow-indigo-500/20 disabled:opacity-40 disabled:shadow-none disabled:cursor-not-allowed"
+              className="mt-6 w-full flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-teal-600 to-cyan-600 hover:from-teal-500 hover:to-cyan-500 text-white text-[13px] font-semibold py-2.5 transition-all duration-200 shadow-lg shadow-teal-500/25 disabled:opacity-40 disabled:shadow-none disabled:cursor-not-allowed"
             >
               {loading ? (
                 <><Loader2 className="h-4 w-4 animate-spin" /> Authenticating...</>
@@ -217,9 +217,9 @@ export default function LoginPage() {
             </button>
 
             {/* Security notice */}
-            <div className="mt-5 pt-4 border-t border-white/[0.04]">
-              <div className="flex items-start gap-2 text-[10px] text-slate-600">
-                <Shield className="h-3 w-3 flex-shrink-0 mt-0.5 text-slate-600" />
+            <div className="mt-5 pt-4 border-t border-slate-200">
+              <div className="flex items-start gap-2 text-[10px] text-slate-500">
+                <Shield className="h-3 w-3 flex-shrink-0 mt-0.5 text-slate-400" />
                 <p>
                   This is a protected medical system. All access attempts are logged and audited.
                   Unauthorised access is prohibited and may be subject to legal action.
@@ -231,7 +231,7 @@ export default function LoginPage() {
           {/* Mobile compliance strip */}
           <div className="flex items-center justify-center gap-3 mt-6 lg:hidden">
             {COMPLIANCE_BADGES.map(({ label }) => (
-              <span key={label} className="text-[10px] font-bold uppercase tracking-wider text-slate-600">
+              <span key={label} className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                 {label}
               </span>
             ))}

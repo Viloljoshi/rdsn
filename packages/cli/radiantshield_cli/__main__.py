@@ -65,12 +65,17 @@ gate_app = typer.Typer(
     help="Assurance Gate — verify already-anonymised DICOM contains no PHI.",
     no_args_is_help=True,
 )
+agent_app = typer.Typer(
+    help="Edge relay agent — anonymise locally, relay to AI (long-running).",
+    invoke_without_command=True,
+)
 app.add_typer(import_app, name="import")
 app.add_typer(export_app, name="export")
 app.add_typer(provision_app, name="provision")
 app.add_typer(profiles_app, name="profiles")
 app.add_typer(ledger_app, name="ledger")
 app.add_typer(gate_app, name="gate")
+app.add_typer(agent_app, name="agent")
 
 
 def _job_id(prefix: str) -> str:
@@ -158,21 +163,16 @@ def version() -> None:
 
 # ── profiles ──────────────────────────────────────────────────────────────────
 _ACTION_STYLE = {
+    # operator vocabulary (profile overrides)
     "keep": "green",
     "remove": "red",
     "replace": "yellow",
     "offset": "cyan",
+    # PS3.15 baseline vocabulary (inherited from the base profile)
+    "blank": "yellow",
+    "dummy": "magenta",
+    "remap_uid": "blue",
 }
-
-
-def _tag_keyword(tag_hex: str) -> str:
-    """Best-effort DICOM keyword for a 8-hex-digit tag, e.g. 00100010 → PatientName."""
-    try:
-        from pydicom.datadict import keyword_for_tag
-
-        return keyword_for_tag(int(tag_hex, 16)) or "—"
-    except Exception:
-        return "—"
 
 
 @profiles_app.callback(invoke_without_command=True)
@@ -215,32 +215,101 @@ def profiles_list(ctx: typer.Context) -> None:
     profiles_root(ctx)
 
 
+# Well-known PHI tags surfaced in the default (non --all) `profiles show` view.
+_RECOGNISABLE_PHI = [
+    "00100010",  # PatientName
+    "00100020",  # PatientID
+    "00100030",  # PatientBirthDate
+    "00100040",  # PatientSex
+    "00101010",  # PatientAge
+    "00080050",  # AccessionNumber
+    "00080020",  # StudyDate
+    "00080090",  # ReferringPhysicianName
+    "00080080",  # InstitutionName
+    "00081070",  # OperatorsName
+    "00104000",  # PatientComments
+]
+
+
 @profiles_app.command("show")
 def profiles_show(
     name: str = typer.Argument(..., help="Profile name (e.g. Strict, AI-Friendly, Research)"),
+    show_all: bool = typer.Option(False, "--all", help="Show every resolved PS3.15 tag, not just the sample"),
 ) -> None:
-    """Show the full per-DICOM-tag actions for one profile."""
+    """Show what a profile does to each DICOM tag (resolved effective ruleset).
+
+    The effective action per tag is the profile's explicit override if set,
+    otherwise the PS3.15 Table E.1-1 baseline. A profile with no overrides still
+    shows the full inherited baseline — it is not "no rules".
+    """
+    from radiantshield_anonymiser import resolve_effective_actions
+
     cfg = load_config()
     ps = load_profiles(cfg.profiles_path)
     if name not in ps.profiles:
         _err(f"profile {name!r} not found. Available: {', '.join(ps.profiles) or '(none)'}")
     prof = ps.profiles[name]
+    base = prof.base_profile or "strict"
     is_default = " · applied to every study" if name == ps.default_name else ""
-    console.print(f"[bold]{name}[/]  (base: {prof.base_profile or 'strict'}){is_default}")
-    if not prof.tag_actions:
-        console.print(
-            "[dim]No explicit tag actions — inherits the base profile "
-            "(Strict = remove all PS3.15 PHI tags).[/]"
+
+    resolved = resolve_effective_actions(prof.tag_actions)
+    n_overrides = sum(1 for r in resolved if r.overridden)
+    n_conditional = sum(1 for r in resolved if r.conditional)
+
+    console.print(f"[bold]{name}[/]  base: [cyan]{base}[/]{is_default}")
+    if n_overrides:
+        console.print(f"[dim]{n_overrides} per-tag override(s) on top of the {base} base. Effective rules:[/]")
+    else:
+        console.print(f"[dim]Inherits the {base} base, no per-tag overrides. Effective rules:[/]")
+
+    # ── Summary: counts by action (most common first) + a few example keywords ─
+    by_action: dict[str, list[str]] = {}
+    for r in resolved:
+        by_action.setdefault(r.action, []).append(r.keyword)
+
+    summary = Table.grid(padding=(0, 2))
+    summary.add_column(justify="left")
+    summary.add_column(justify="right", style="dim")
+    summary.add_column()
+    for action, kws in sorted(by_action.items(), key=lambda kv: -len(kv[1])):
+        style = _ACTION_STYLE.get(action, "white")
+        examples = ", ".join(kws[:3])
+        more = "…" if len(kws) > 3 else ""
+        summary.add_row(f"[{style}]{action}[/]", str(len(kws)), f"[dim]{examples}{more}[/]")
+    console.print(summary)
+    if n_conditional:
+        console.print(f"[dim]· {n_conditional} conditional (a retain option may soften the action)[/]")
+    if base == "research":
+        console.print("[dim]· research base also retains safe non-identifying private tags[/]")
+
+    # ── Detail table: full (--all) or a recognizable-PHI sample ───────────────
+    if show_all:
+        rows = resolved
+    else:
+        wanted = {h: i for i, h in enumerate(_RECOGNISABLE_PHI)}
+        rows = sorted(
+            (r for r in resolved if r.tag_hex in wanted),
+            key=lambda r: wanted[r.tag_hex],
         )
-        return
+
     table = Table()
     table.add_column("Tag", style="dim")
     table.add_column("Keyword")
     table.add_column("Action")
-    for tag_hex, action in sorted(prof.tag_actions.items()):
-        style = _ACTION_STYLE.get(action, "white")
-        table.add_row(tag_hex, _tag_keyword(tag_hex), f"[{style}]{action}[/]")
+    table.add_column("", style="dim")  # markers
+    for r in rows:
+        style = _ACTION_STYLE.get(r.action, "white")
+        markers = []
+        if r.overridden:
+            markers.append("override")
+        if r.conditional:
+            markers.append("conditional")
+        formatted_tag = f"({r.tag_hex[:4]},{r.tag_hex[4:]})"
+        table.add_row(formatted_tag, r.keyword, f"[{style}]{r.action}[/]", " · ".join(markers))
     console.print(table)
+
+    if not show_all:
+        console.print(f"[dim]… +{len(resolved) - len(rows)} more — rshield profiles show {name} --all[/]")
 
 
 @profiles_app.command("edit")
@@ -262,6 +331,54 @@ def profiles_edit(
             "no profiles.toml on this box — nothing to edit. Re-generate the edge "
             "package from the dashboard to bake profiles in."
         )
+    from .profile_editor import run_editor
+
+    run_editor(cfg.profiles_path, ps, name)
+
+
+_VALID_BASES = ("strict", "ai_friendly", "research")
+
+
+@profiles_app.command("add")
+def profiles_add(
+    name: str = typer.Argument(..., help="New profile name (e.g. MyVendor)"),
+    base: str = typer.Option("strict", "--base", help=f"Base profile: {', '.join(_VALID_BASES)}"),
+    make_default: bool = typer.Option(False, "--default", help="Apply this profile to every study"),
+    no_edit: bool = typer.Option(False, "--no-edit", help="Just create it; skip the interactive editor"),
+) -> None:
+    """Create a new LOCAL anonymisation profile, then open the editor.
+
+    Writes a new profile (chosen base + no per-tag overrides) into
+    ~/.radiantshield/profiles.toml on THIS box only — the platform's record is
+    not changed. Adjust per-tag rules in the editor, or later with
+    `rshield profiles edit`.
+    """
+    from .profiles import Profile, save_profiles
+
+    cfg = load_config()
+    if not name.strip():
+        _err("profile name must not be empty")
+    if base not in _VALID_BASES:
+        _err(f"invalid base {base!r}. Choose one of: {', '.join(_VALID_BASES)}")
+
+    ps = load_profiles(cfg.profiles_path)
+    if name in ps.profiles:
+        _err(f"profile {name!r} already exists — use `rshield profiles edit {name}`.")
+
+    ps.profiles[name] = Profile(name=name, base_profile=base, tag_actions={})
+    if make_default:
+        ps.default_name = name
+
+    save_profiles(cfg.profiles_path, ps)
+    console.print(
+        f"[green]✓[/] created profile [bold]{name}[/] (base: [cyan]{base}[/])"
+        + ("  ·  now the applied default" if ps.default_name == name else "")
+    )
+
+    if no_edit:
+        console.print(f"[dim]edit per-tag rules: rshield profiles edit {name}[/]")
+        return
+
     from .profile_editor import run_editor
 
     run_editor(cfg.profiles_path, ps, name)
@@ -587,15 +704,14 @@ def _run_export(mode, *, status, since, out, concurrency, rate, resume) -> None:
 
 
 # ── agent ─────────────────────────────────────────────────────────────────────
-@app.command()
-def agent(
-    listen_port: int = typer.Option(DEFAULT_EDGE_LISTEN_PORT, help="C-STORE SCP listen port"),
-    ae: str = typer.Option(DEFAULT_EDGE_AE, help="Edge AE title"),
-    stow_port: Optional[int] = typer.Option(None, help=f"Enable STOW-RS on this port (e.g. {DEFAULT_STOW_PORT})"),
-    relay_results: bool = typer.Option(False, "--relay-results", help="Poll + push results back to PACS"),
-    verbose: bool = typer.Option(False, "--verbose", "-v", help="Show full DICOM/HTTP protocol logs"),
+def _run_agent(
+    listen_port: int = DEFAULT_EDGE_LISTEN_PORT,
+    ae: str = DEFAULT_EDGE_AE,
+    stow_port: Optional[int] = None,
+    relay_results: bool = False,
+    verbose: bool = False,
 ) -> None:
-    """Run the resident relay agent (Ctrl-C to stop)."""
+    """Start the resident relay agent and block until Ctrl-C."""
     cfg = load_config()
     _configure_agent_logging(verbose)
     with console.status("[dim]Starting edge agent…[/]", spinner="arc"):
@@ -628,12 +744,12 @@ def agent(
     )
     if relay_results:
         info.add_row("result-relay", "[green]ON[/]")
+    info.add_row("stop", "[dim]Ctrl-C[/]")
     console.print(Panel(
         info,
         title="[bold green]●[/] [bold]RadiantShield edge agent[/]",
-        subtitle="[dim]anonymise locally · PHI-free upload · Ctrl-C to stop[/]",
         border_style="green",
-        expand=False,
+        expand=True,
         padding=(1, 2),
     ))
     from .keystore import PassphraseError
@@ -652,6 +768,29 @@ def agent(
                 f"blocked [yellow]{s['blocked']}[/] · failed [red]{s['failed']}[/]  ·  "
                 f"results out [green]{s['relayed_out']}[/]/[red]{s['relayed_out_failed']}[/]"
             )
+
+
+@agent_app.callback(invoke_without_command=True)
+def agent_default(ctx: typer.Context) -> None:
+    """Edge relay agent — anonymise locally, relay to AI (long-running)."""
+    # Back-compat: bare `rshield agent` still launches the agent with defaults.
+    # The canonical form is `rshield agent start` (mirrors `gate start`); pass
+    # flags there. A subcommand (start) bypasses this and runs on its own.
+    if ctx.invoked_subcommand is None:
+        console.print("[dim]tip: prefer [bold]rshield agent start[/] (bare `agent` still works)[/]")
+        _run_agent()
+
+
+@agent_app.command("start")
+def agent_start(
+    listen_port: int = typer.Option(DEFAULT_EDGE_LISTEN_PORT, help="C-STORE SCP listen port"),
+    ae: str = typer.Option(DEFAULT_EDGE_AE, help="Edge AE title"),
+    stow_port: Optional[int] = typer.Option(None, help=f"Enable STOW-RS on this port (e.g. {DEFAULT_STOW_PORT})"),
+    relay_results: bool = typer.Option(False, "--relay-results", help="Poll + push results back to PACS"),
+    verbose: bool = typer.Option(False, "--verbose", "-v", help="Show full DICOM/HTTP protocol logs"),
+) -> None:
+    """Run the resident relay agent (Ctrl-C to stop)."""
+    _run_agent(listen_port, ae, stow_port, relay_results, verbose)
 
 
 # ── gate ──────────────────────────────────────────────────────────────────────
@@ -696,12 +835,12 @@ def gate_start(
     info.add_column()
     info.add_row("listening", f"[bold]0.0.0.0:{gate_port}[/]  ·  AE [bold cyan]{gate_ae}[/]")
     info.add_row("reports to", f"[dim]{cfg.gateway_url.rstrip('/')}/cli/gate/result[/]")
+    info.add_row("stop", "[dim]Ctrl-C[/]")
     console.print(Panel(
         info,
         title="[bold violet]●[/] [bold]RadiantShield Assurance Gate[/]",
-        subtitle="[dim]verify anonymised DICOM · report pass/fail · Ctrl-C to stop[/]",
         border_style="violet",
-        expand=False,
+        expand=True,
         padding=(1, 2),
     ))
 

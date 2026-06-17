@@ -74,6 +74,8 @@ def _study_row(
         "source_ae_title": "HOROS",
         "anon_profile": "Strict",
         "compliance_codes": ["113100"],
+        "pixel_pass_ran": True,
+        "pixel_regions_redacted": 2,
     }
 
 

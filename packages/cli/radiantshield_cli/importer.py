@@ -206,7 +206,7 @@ def run_import(
             try:
                 # Anonymise locally → PHI to the local ledger → upload PHI-free study.
                 result = pipeline.anonymise_study(
-                    raw_files, profile=profile, ledger=led, org_id=cfg.org_id
+                    raw_files, profile=profile, ledger=led, org_id=cfg.org_id,
                 )
                 uploader.upload_study(client, result)
                 if result.clean:

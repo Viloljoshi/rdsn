@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field
 
 from .. import db
 from ..config import GatewaySettings
-from ..dependencies import get_current_user, require_admin
+from ..dependencies import get_current_user, require_permission
 
 logger = logging.getLogger(__name__)
 
@@ -216,7 +216,7 @@ async def list_routing_rules(
 @router.post("", status_code=201)
 async def create_routing_rule(
     body: RuleCreate,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_permission("routing:create")),
     pool: asyncpg.Pool = Depends(db.get_pool),
 ) -> JSONResponse:
     """Create a routing rule (admin only).
@@ -326,7 +326,7 @@ async def get_routing_rule(
 async def update_routing_rule(
     rule_id: int,
     body: RulePatch,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_permission("routing:edit")),
     pool: asyncpg.Pool = Depends(db.get_pool),
 ) -> JSONResponse:
     """Update a routing rule (admin only). Only supplied fields are changed."""
@@ -461,7 +461,7 @@ async def update_routing_rule(
 @router.delete("/{rule_id}", status_code=204)
 async def delete_routing_rule(
     rule_id: int,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_permission("routing:delete")),
     pool: asyncpg.Pool = Depends(db.get_pool),
 ) -> JSONResponse:
     """Delete a routing rule (admin only)."""
@@ -484,7 +484,7 @@ async def delete_routing_rule(
 async def swap_priority(
     rule_id: int,
     body: PrioritySwapBody,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_permission("routing:edit")),
     pool: asyncpg.Pool = Depends(db.get_pool),
 ) -> JSONResponse:
     """Swap priorities between two routing rules (admin only).

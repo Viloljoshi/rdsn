@@ -45,7 +45,7 @@ RadiantShield edge — connectivity
 └────────────────┴────────┴────────────────────────────────────┘
 
 Install complete.
-To start the agent:  ~/.radiantshield/rshield agent
+To start the agent:  ~/.radiantshield/rshield agent start
 To add to PATH, add this to ~/.zshrc or ~/.bashrc:
   export PATH="$HOME/.radiantshield:$PATH"
 ```
@@ -89,9 +89,9 @@ After this you can type `rshield` from any directory instead of `~/.radiantshiel
 Once `doctor` shows all real checks passing, start the agent:
 
 ```bash
-~/.radiantshield/rshield agent
+~/.radiantshield/rshield agent start
 # or, after adding to PATH:
-rshield agent
+rshield agent start
 ```
 
 You will see a panel like this:
@@ -126,7 +126,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=$USER
-ExecStart=$HOME/.radiantshield/rshield agent
+ExecStart=$HOME/.radiantshield/rshield agent start
 Restart=on-failure
 RestartSec=10
 StandardOutput=journal
@@ -146,6 +146,38 @@ sudo systemctl status rshield
 # Follow live logs
 sudo journalctl -u rshield -f
 ```
+
+---
+
+## What gets anonymised
+
+For every study the agent receives, **two** layers of de-identification run
+locally on this machine — patient data never leaves the box:
+
+1. **Metadata (DICOM tags).** The full **PS3.15 Basic Confidentiality Profile**
+   (~600 attributes) is applied — patient name, ID, dates, institution,
+   physicians and so on are removed, blanked, dummied, or UID-remapped per the
+   standard, plus any per-tag overrides from your profile.
+
+2. **Burnt-in pixels (text painted into the image).** Some images — ultrasound
+   banners, scanned forms, secondary-capture screenshots — have patient
+   identifiers *drawn into the picture itself*, which metadata anonymisation
+   cannot touch. The agent detects this text with on-device OCR and **blacks it
+   out**. This is **built into the binary and runs automatically, fully offline**
+   — no extra install, no internet needed. A GPU speeds it up but is not
+   required. When it runs you'll see a line like:
+
+   ```
+   Pixel redaction: blacked out 2 burnt-in region(s)
+   ```
+
+   The pixel pass is **destructive and not recoverable** (the original always
+   remains in the hospital PACS). The first study after startup takes a little
+   longer while the OCR engine loads, then it's fast.
+
+> The dashboard's study detail page shows a **"Burnt-in PHI redacted · N"** badge
+> when the pixel pass removed any regions, or **"Pixels scanned · clean"** when it
+> ran and found none — a non-PHI audit count only (never the content).
 
 ---
 
@@ -173,7 +205,7 @@ Everything lives in one folder — `~/.radiantshield/`:
 
 ```bash
 rshield doctor                    # connectivity check
-rshield agent                     # start live relay
+rshield agent start               # start live relay
 rshield import dir ~/path/dicoms  # bulk import a folder
 rshield ledger list               # view anonymised study log
 rshield profiles                  # view anonymisation profiles
@@ -226,7 +258,7 @@ After that, paste a fresh install command from the dashboard to start clean.
 | `command not found: rshield` | Either use `~/.radiantshield/rshield`, or complete Step 3 to add it to PATH |
 | `doctor` shows keystore warning | Normal on headless Linux — falls back to `~/.radiantshield/ledger.key` automatically |
 | Studies show `blocked` on dashboard | A PHI tag survived anonymisation — contact your admin to review the profile |
-| Agent crashes immediately | Run `~/.radiantshield/rshield agent --verbose` for full logs, or check `journalctl -u rshield` if using systemd |
+| Agent crashes immediately | Run `~/.radiantshield/rshield agent start --verbose` for full logs, or check `journalctl -u rshield` if using systemd |
 
 ---
 

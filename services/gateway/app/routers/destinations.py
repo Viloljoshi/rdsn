@@ -32,7 +32,7 @@ from shared.crypto import decrypt_phi, encrypt_phi
 
 from .. import db
 from ..config import GatewaySettings
-from ..dependencies import get_current_user, require_admin
+from ..dependencies import get_current_user, require_permission
 
 logger = logging.getLogger(__name__)
 
@@ -233,7 +233,7 @@ async def list_destinations(
 @router.post("", status_code=201)
 async def create_destination(
     body: DestinationCreate,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_permission("destinations:create")),
     pool: asyncpg.Pool = Depends(db.get_pool),
 ) -> JSONResponse:
     """Create a new AI destination (admin only).
@@ -344,7 +344,7 @@ async def get_destination(
 async def update_destination(
     destination_id: int,
     body: DestinationPatch,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_permission("destinations:edit")),
     pool: asyncpg.Pool = Depends(db.get_pool),
 ) -> JSONResponse:
     """Update a destination (admin only). Only supplied fields are changed."""
@@ -484,7 +484,7 @@ async def update_destination(
 @router.delete("/{destination_id}", status_code=204)
 async def delete_destination(
     destination_id: int,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_permission("destinations:delete")),
     pool: asyncpg.Pool = Depends(db.get_pool),
 ) -> JSONResponse:
     """Delete a destination (admin only).
@@ -510,7 +510,7 @@ async def delete_destination(
 @router.post("/{destination_id}/test")
 async def test_destination(
     destination_id: int,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_permission("destinations:edit")),
     pool: asyncpg.Pool = Depends(db.get_pool),
 ) -> JSONResponse:
     """Attempt a lightweight connectivity check against the configured endpoint.

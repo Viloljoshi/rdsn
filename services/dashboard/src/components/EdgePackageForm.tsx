@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import useSWR from 'swr';
 import Link from 'next/link';
 import { apiFetch, fetcher } from '@/lib/api-client';
@@ -31,8 +31,8 @@ const OS_TABS: { value: OsTab; label: string }[] = [
   { value: 'windows',   label: 'Windows' },
 ];
 
-const inputCls = 'w-full rounded-lg bg-white/[0.03] border border-white/[0.06] px-3 py-2 text-[13px] text-slate-200';
-const labelCls = 'block text-[12px] font-medium text-slate-400 mb-1';
+const inputCls = 'w-full rounded-lg bg-white border border-slate-300 px-3 py-2 text-[13px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-500/30';
+const labelCls = 'block text-[12px] font-medium text-slate-600 mb-1';
 const sectionHeadCls = 'flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500';
 
 /**
@@ -91,6 +91,21 @@ export function EdgePackageForm() {
   const [commands, setCommands] = useState<{ mac_arm64: string; mac_intel: string; linux: string; windows: string } | null>(null);
   const [activeTab, setActiveTab] = useState<OsTab>('mac_arm64');
   const [copied, setCopied] = useState(false);
+  const commandsRef = useRef<HTMLDivElement>(null);
+
+  // After commands are generated, the result panel renders below the button —
+  // if it landed below the fold, smooth-scroll the minimal amount to bring the
+  // whole section into view. No-op when it's already fully visible.
+  useEffect(() => {
+    if (!commands) return;
+    const el = commandsRef.current;
+    if (!el) return;
+    const { top, bottom } = el.getBoundingClientRect();
+    const fullyVisible = top >= 0 && bottom <= window.innerHeight;
+    if (!fullyVisible) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [commands]);
 
   async function generate() {
     setStatus('building');
@@ -168,11 +183,11 @@ export function EdgePackageForm() {
   return (
     <section className="mb-10">
       <div className="flex items-center gap-3 mb-4">
-        <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-500/10 ring-1 ring-inset ring-indigo-500/20">
-          <Package className="h-4 w-4 text-indigo-400" />
+        <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-50 ring-1 ring-inset ring-indigo-600/15">
+          <Package className="h-4 w-4 text-indigo-600" />
         </div>
         <div>
-          <h2 className="text-[15px] font-semibold text-white">Edge CLI Setup</h2>
+          <h2 className="text-[15px] font-semibold text-slate-900">Edge CLI Setup</h2>
           <p className="text-[12px] text-slate-500">
             Configure a hospital edge and generate a one-liner install command. Paste it into a
             terminal — it downloads the CLI, writes config, and verifies connectivity automatically.
@@ -189,14 +204,14 @@ export function EdgePackageForm() {
           </p>
           <div className="grid grid-cols-2 gap-3">
             <label className={`flex items-start gap-3 rounded-xl border px-4 py-3 cursor-pointer transition-colors ${
-              modeAnon ? 'border-indigo-500/40 bg-indigo-500/10' : 'border-white/[0.06] bg-white/[0.02] hover:border-white/[0.12]'
+              modeAnon ? 'border-indigo-500/40 bg-indigo-50' : 'border-slate-200 bg-white hover:border-slate-300'
             }`}>
               <input
                 type="checkbox" className="mt-0.5"
                 checked={modeAnon} onChange={(e) => setModeAnon(e.target.checked)}
               />
               <div>
-                <p className="text-[13px] font-medium text-slate-200">Anonymisation Engine</p>
+                <p className="text-[13px] font-medium text-slate-900">Anonymisation Engine</p>
                 <p className="text-[11px] text-slate-500 mt-0.5">
                   Receives DICOM from PACS, anonymises PHI, forwards to AI destination.
                 </p>
@@ -204,14 +219,14 @@ export function EdgePackageForm() {
             </label>
 
             <label className={`flex items-start gap-3 rounded-xl border px-4 py-3 cursor-pointer transition-colors ${
-              modeGate ? 'border-violet-500/40 bg-violet-500/10' : 'border-white/[0.06] bg-white/[0.02] hover:border-white/[0.12]'
+              modeGate ? 'border-violet-500/40 bg-violet-50' : 'border-slate-200 bg-white hover:border-slate-300'
             }`}>
               <input
                 type="checkbox" className="mt-0.5"
                 checked={modeGate} onChange={(e) => setModeGate(e.target.checked)}
               />
               <div>
-                <p className="text-[13px] font-medium text-slate-200">Assurance Gate</p>
+                <p className="text-[13px] font-medium text-slate-900">Assurance Gate</p>
                 <p className="text-[11px] text-slate-500 mt-0.5">
                   Receives already-anonymised DICOM and verifies no PHI remains.
                 </p>
@@ -245,14 +260,14 @@ export function EdgePackageForm() {
                   placeholder="https://radiantshield.example.com:8000"
                   className={inputCls}
                 />
-                <p className="mt-1 text-[11px] text-slate-600">The edge will phone home to this URL.</p>
+                <p className="mt-1 text-[11px] text-slate-500">The edge will phone home to this URL.</p>
               </div>
             </div>
 
             {/* Anonymisation section */}
             {modeAnon && (
-              <div className="space-y-4 rounded-xl border border-indigo-500/20 bg-indigo-500/[0.04] p-4">
-                <div className={sectionHeadCls + ' text-indigo-400/80'}>
+              <div className="space-y-4 rounded-xl border border-indigo-200 bg-indigo-50/40 p-4">
+                <div className={sectionHeadCls + ' text-indigo-600'}>
                   <ShieldCheck className="h-3.5 w-3.5" /> Anonymisation Engine
                 </div>
 
@@ -279,7 +294,7 @@ export function EdgePackageForm() {
                       value={edgeAe} onChange={(e) => setEdgeAe(e.target.value)} maxLength={16}
                       className={inputCls}
                     />
-                    <p className="mt-1 text-[11px] text-slate-600">Max 16 chars (DICOM limit)</p>
+                    <p className="mt-1 text-[11px] text-slate-500">Max 16 chars (DICOM limit)</p>
                   </div>
                   <div>
                     <label className={labelCls}>Edge listen port</label>
@@ -299,7 +314,7 @@ export function EdgePackageForm() {
                     </div>
                     <Link
                       href="/ai-routing/profiles"
-                      className="flex items-center gap-1 text-[11px] font-medium text-indigo-400 hover:text-indigo-300 transition-colors"
+                      className="flex items-center gap-1 text-[11px] font-medium text-indigo-600 hover:text-indigo-500 transition-colors"
                     >
                       <Plus className="h-3 w-3" />
                       Add Profile
@@ -309,18 +324,18 @@ export function EdgePackageForm() {
                     {profiles.map((p) => (
                       <label
                         key={p.id}
-                        className="flex items-center gap-3 rounded-lg bg-white/[0.02] px-3 py-2 ring-1 ring-inset ring-white/[0.05] cursor-pointer"
+                        className="flex items-center gap-3 rounded-lg bg-white px-3 py-2 ring-1 ring-inset ring-slate-200 cursor-pointer hover:ring-slate-300 transition-colors"
                       >
                         <input
                           type="radio" name="profile"
                           checked={selectedProfile === p.name}
                           onChange={() => setSelectedProfile(p.name)}
                         />
-                        <span className="text-[13px] text-slate-200">{p.name}</span>
+                        <span className="text-[13px] text-slate-800">{p.name}</span>
                       </label>
                     ))}
                     {profiles.length === 0 && (
-                      <p className="text-[12px] text-slate-600">No profiles configured yet.</p>
+                      <p className="text-[12px] text-slate-500">No profiles configured yet.</p>
                     )}
                   </div>
                 </div>
@@ -329,7 +344,7 @@ export function EdgePackageForm() {
                 <div>
                   <div className={sectionHeadCls + ' mb-2'}>
                     <Cpu className="h-3 w-3" /> AI destination{' '}
-                    <span className="text-slate-600 normal-case font-normal">(optional)</span>
+                    <span className="text-slate-400 normal-case font-normal">(optional)</span>
                   </div>
                   <div className="space-y-3">
                     <div className="grid grid-cols-2 gap-3">
@@ -342,7 +357,7 @@ export function EdgePackageForm() {
                           {AI_TRANSPORTS.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
                         </select>
                       </div>
-                      <label className="flex items-end gap-2 pb-2 text-[12px] text-slate-300">
+                      <label className="flex items-end gap-2 pb-2 text-[12px] text-slate-700">
                         <input
                           type="checkbox" checked={reviewRequired}
                           onChange={(e) => setReviewRequired(e.target.checked)}
@@ -373,7 +388,7 @@ export function EdgePackageForm() {
                   <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                     Ledger security
                   </p>
-                  <label className="flex items-start gap-2 text-[13px] text-slate-300">
+                  <label className="flex items-start gap-2 text-[13px] text-slate-700">
                     <input
                       type="checkbox" className="mt-0.5"
                       checked={ledgerPassphraseRequired}
@@ -381,24 +396,25 @@ export function EdgePackageForm() {
                     />
                     <span>
                       Require an operator PIN to open the local PHI ledger
-                      <span className="block text-[11px] text-slate-600">
+                      <span className="block text-[11px] text-slate-500">
                         Envelope-encrypts the ledger key with a numeric PIN (min 4 digits) set at the edge on
                         first run. The PIN is never in this package.
                       </span>
-                      <span className="block text-[11px] text-amber-500/80 mt-1">
+                      <span className="block text-[11px] text-amber-600 mt-1">
                         Leave on for attended edges. Turn off only for fully-unattended servers (supply{' '}
                         <code>RS_LEDGER_PASSPHRASE</code> env var instead).
                       </span>
                     </span>
                   </label>
                 </div>
+
               </div>
             )}
 
             {/* Assurance Gate section */}
             {modeGate && (
-              <div className="space-y-4 rounded-xl border border-violet-500/20 bg-violet-500/[0.04] p-4">
-                <div className={sectionHeadCls + ' text-violet-400/80'}>
+              <div className="space-y-4 rounded-xl border border-violet-200 bg-violet-50/40 p-4">
+                <div className={sectionHeadCls + ' text-violet-600'}>
                   <Shield className="h-3.5 w-3.5" /> Assurance Gate
                 </div>
                 <p className="text-[12px] text-slate-500">
@@ -412,7 +428,7 @@ export function EdgePackageForm() {
                       value={gateAe} onChange={(e) => setGateAe(e.target.value)} maxLength={16}
                       className={inputCls}
                     />
-                    <p className="mt-1 text-[11px] text-slate-600">Max 16 chars (DICOM limit)</p>
+                    <p className="mt-1 text-[11px] text-slate-500">Max 16 chars (DICOM limit)</p>
                   </div>
                   <div>
                     <label className={labelCls}>Gate listen port</label>
@@ -423,7 +439,7 @@ export function EdgePackageForm() {
                     />
                   </div>
                 </div>
-                <div className="rounded-lg bg-violet-500/10 border border-violet-500/20 px-3 py-2.5 text-[11px] text-violet-300/80 leading-relaxed">
+                <div className="rounded-lg bg-violet-50 border border-violet-200 px-3 py-2.5 text-[11px] text-violet-700 leading-relaxed">
                   After install, start the gate with:{' '}
                   <code className="font-mono">rshield gate start</code>. It runs independently of the
                   anonymisation agent on the port above.
@@ -453,24 +469,24 @@ export function EdgePackageForm() {
 
             {/* Generated commands panel */}
             {commands && (
-              <div className="mt-4 rounded-xl border border-white/[0.08] overflow-hidden">
-                <div className="flex items-center gap-2 px-4 py-2.5 bg-amber-500/10 border-b border-amber-500/20">
-                  <Clock className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-                  <p className="text-[12px] text-amber-300">
+              <div ref={commandsRef} className="mt-4 scroll-mt-6 rounded-xl border border-slate-200 overflow-hidden">
+                <div className="flex items-center gap-2 px-4 py-2.5 bg-amber-50 border-b border-amber-200">
+                  <Clock className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                  <p className="text-[12px] text-amber-700">
                     Commands expire in <span className="font-semibold">15 minutes</span> and are{' '}
                     <span className="font-semibold">single-use</span>. Generate fresh ones before each install.
                   </p>
                 </div>
 
-                <div className="flex border-b border-white/[0.06] bg-white/[0.02]">
+                <div className="flex border-b border-slate-200 bg-slate-50">
                   {OS_TABS.map((tab) => (
                     <button
                       key={tab.value}
                       onClick={() => { setActiveTab(tab.value); setCopied(false); }}
                       className={`px-4 py-2 text-[12px] font-medium transition-colors ${
                         activeTab === tab.value
-                          ? 'text-indigo-300 border-b-2 border-indigo-400 bg-white/[0.03]'
-                          : 'text-slate-500 hover:text-slate-300'
+                          ? 'text-indigo-600 border-b-2 border-indigo-500 bg-white'
+                          : 'text-slate-500 hover:text-slate-700'
                       }`}
                     >
                       {tab.label}
@@ -478,7 +494,7 @@ export function EdgePackageForm() {
                   ))}
                 </div>
 
-                <div className="relative p-4 bg-black/30">
+                <div className="relative p-4 bg-slate-900">
                   <pre className="text-[12px] text-emerald-300 font-mono whitespace-pre-wrap break-all leading-relaxed pr-10">
                     {commands[activeTab]}
                   </pre>
@@ -494,10 +510,10 @@ export function EdgePackageForm() {
                   </button>
                 </div>
 
-                <div className="px-4 py-3 bg-white/[0.01] border-t border-white/[0.04]">
+                <div className="px-4 py-3 bg-slate-50 border-t border-slate-200">
                   <p className="text-[11px] text-slate-500 leading-relaxed">
                     {activeTab === 'windows'
-                      ? 'Open PowerShell as your regular user (not Administrator) and paste the command above.'
+                      ? 'Open Command Prompt or PowerShell as your regular user (not Administrator) and paste the command above.'
                       : activeTab === 'mac_arm64'
                       ? 'For Apple Silicon Macs (M1/M2/M3/M4). Open Terminal and paste the command above.'
                       : activeTab === 'mac_intel'
@@ -519,7 +535,7 @@ export function EdgePackageForm() {
 
         {/* Placeholder when nothing is selected */}
         {!modeAnon && !modeGate && (
-          <p className="text-[12px] text-slate-600 text-center py-4">
+          <p className="text-[12px] text-slate-500 text-center py-4">
             Select at least one mode above to configure and generate an install command.
           </p>
         )}

@@ -34,11 +34,11 @@ interface Ps315Tag {
 const ACTIONS: TagAction[] = ['keep', 'remove', 'blank', 'replace', 'offset'];
 
 const ACTION_COLORS: Record<TagAction, string> = {
-  keep:    'text-amber-400 bg-amber-500/10 border-amber-500/20',
-  remove:  'text-slate-400 bg-slate-500/10 border-slate-500/20',
-  blank:   'text-rose-400 bg-rose-500/10 border-rose-500/20',
-  replace: 'text-indigo-400 bg-indigo-500/10 border-indigo-500/20',
-  offset:  'text-emerald-400 bg-emerald-500/10 border-emerald-500/20',
+  keep:    'text-amber-700 bg-amber-50 border-amber-200',
+  remove:  'text-slate-700 bg-slate-100 border-slate-200',
+  blank:   'text-rose-700 bg-rose-50 border-rose-200',
+  replace: 'text-teal-700 bg-teal-50 border-teal-600/20',
+  offset:  'text-emerald-700 bg-emerald-50 border-emerald-200',
 };
 
 const ACTION_LABELS: Record<TagAction, string> = {
@@ -155,8 +155,8 @@ export function ProfileEditor({ initial, onSubmit, onCancel, submitLabel = 'Save
     }
   }
 
-  const inputCls = 'w-full rounded-xl bg-white/[0.04] border border-white/[0.08] px-4 py-2.5 text-[13px] text-white placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-indigo-500/60';
-  const labelCls = 'block text-[12px] font-medium text-slate-400 mb-1.5';
+  const inputCls = 'w-full rounded-xl bg-white border border-slate-300 px-4 py-2.5 text-[13px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-500/30';
+  const labelCls = 'block text-[12px] font-medium text-slate-600 mb-1.5';
 
   // Render a row of action buttons for one tag.
   const actionRow = (hex: string, friendly: string, baseline?: string) => {
@@ -203,7 +203,7 @@ export function ProfileEditor({ initial, onSubmit, onCancel, submitLabel = 'Save
   return (
     <form onSubmit={handleSubmit} data-testid="profile-editor" className="space-y-5">
       {error && (
-        <div className="rounded-lg bg-rose-500/10 border border-rose-500/20 px-4 py-2.5 text-[13px] text-rose-400">
+        <div className="rounded-lg bg-rose-50 border border-rose-200 px-4 py-2.5 text-[13px] text-rose-700">
           {error}
         </div>
       )}
@@ -242,7 +242,7 @@ export function ProfileEditor({ initial, onSubmit, onCancel, submitLabel = 'Save
         <div>
           <label className={labelCls}>Search & Override Another Tag</label>
           <div className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500" />
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
             <input
               className={`${inputCls} pl-9`}
               placeholder="Type a tag name, e.g. 'physician', 'date', 'uid'…"
@@ -251,19 +251,19 @@ export function ProfileEditor({ initial, onSubmit, onCancel, submitLabel = 'Save
               data-testid="tag-search"
             />
             {suggestions.length > 0 && (
-              <ul className="absolute z-10 mt-1 w-full rounded-xl bg-[#15161c] border border-white/[0.1] shadow-xl overflow-hidden"
+              <ul className="absolute z-10 mt-1 w-full rounded-xl bg-white border border-slate-200 shadow-xl overflow-hidden"
                   data-testid="tag-suggestions">
                 {suggestions.map((t) => (
                   <li key={t.tag}>
                     <button
                       type="button"
                       onClick={() => stageTag(t)}
-                      className="w-full text-left px-4 py-2 hover:bg-white/[0.04] flex items-center justify-between gap-3"
+                      className="w-full text-left px-4 py-2 hover:bg-slate-50 flex items-center justify-between gap-3"
                       data-testid={`suggestion-${t.tag.toLowerCase()}`}
                     >
-                      <span className="text-[13px] text-slate-200">{t.keyword || t.tag}</span>
+                      <span className="text-[13px] text-slate-800">{t.keyword || t.tag}</span>
                       <span className="text-[11px] font-mono text-slate-500">
-                        {t.tag} · <span className="text-slate-600">default: {t.action}</span>
+                        {t.tag} · <span className="text-slate-400">default: {t.action}</span>
                       </span>
                     </button>
                   </li>
@@ -274,7 +274,7 @@ export function ProfileEditor({ initial, onSubmit, onCancel, submitLabel = 'Save
 
           {/* Staged tags — appear below the bar with an editable rule */}
           {staged.length > 0 && (
-            <div className="mt-3 space-y-1.5 rounded-xl bg-white/[0.02] border border-white/[0.06] p-3">
+            <div className="mt-3 space-y-1.5 rounded-xl bg-slate-50 border border-slate-200 p-3">
               {staged.map((hex) => {
                 const t = tableByHex.get(hex);
                 return actionRow(hex, t?.keyword || hex, t?.action);
@@ -286,13 +286,19 @@ export function ProfileEditor({ initial, onSubmit, onCancel, submitLabel = 'Save
 
       {/* Actions */}
       {!readOnly && (
-        <div className="flex items-center justify-end gap-3 pt-2">
-          <button type="button" onClick={onCancel}
-            className="px-4 py-2.5 rounded-xl text-[13px] font-medium text-slate-400 hover:text-slate-200 transition-colors">
+        <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 sm:gap-3 pt-2">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="w-full sm:w-auto px-4 py-2.5 rounded-xl text-[13px] font-medium text-slate-600 hover:text-slate-900 transition-colors"
+          >
             Cancel
           </button>
-          <button type="submit" disabled={submitting}
-            className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 text-[13px] font-semibold text-white shadow-lg shadow-indigo-500/20 hover:from-indigo-500 hover:to-violet-500 disabled:opacity-50 transition-all">
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-teal-600 to-cyan-600 text-[13px] font-semibold text-white shadow-md shadow-teal-500/20 hover:from-teal-500 hover:to-cyan-500 disabled:opacity-50 transition-all"
+          >
             {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
             {submitLabel}
           </button>

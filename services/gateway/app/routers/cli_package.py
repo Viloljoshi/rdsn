@@ -243,6 +243,18 @@ def _binary_sha256(path: Path) -> str:
 
 # ── Install script generators ─────────────────────────────────────────────────
 
+def _pixel_hint() -> str:
+    """One-line note: burnt-in pixel redaction (RapidOCR) is bundled in the binary
+    and runs automatically, offline — no extra install needed."""
+    return (
+        "\n"
+        'echo ""\n'
+        'echo "Burnt-in pixel redaction (blacks out PHI painted into the image — e.g."\n'
+        'echo "ultrasound banners) is built into the binary and runs automatically,"\n'
+        'echo "offline. No extra install needed."\n'
+    )
+
+
 def _bash_script(
     os_name: str,
     gateway_url: str,
@@ -305,10 +317,20 @@ echo "Running connectivity check..."
 
 echo ""
 echo "Install complete."
-echo "To start the agent:  ~/.radiantshield/rshield agent"
+echo "To start the agent:  ~/.radiantshield/rshield agent start"
 echo "To add to PATH, add this to ~/.zshrc or ~/.bashrc:"
 echo '  export PATH="$HOME/.radiantshield:$PATH"'
-"""
+{_pixel_hint()}"""
+
+
+def _pixel_hint_ps() -> str:
+    """PowerShell variant of :func:`_pixel_hint`."""
+    return (
+        '\nWrite-Host ""\n'
+        'Write-Host "Burnt-in pixel redaction (blacks out PHI painted into the image"\n'
+        'Write-Host "— e.g. ultrasound banners) is built into the .exe and runs"\n'
+        'Write-Host "automatically, offline. No extra install needed."\n'
+    )
 
 
 def _powershell_script(
@@ -363,7 +385,7 @@ Write-Host "Running connectivity check..."
 
 Write-Host ""
 Write-Host "Install complete. To start the agent: rshield.exe agent"
-"""
+{_pixel_hint_ps()}"""
 
 
 # ── PS3.15 tag table ──────────────────────────────────────────────────────────
@@ -374,7 +396,6 @@ Write-Host "Install complete. To start the agent: rshield.exe agent"
 def _load_ps315_table() -> dict:
     try:
         # Preferred: resolve via the installed package location (works in Docker).
-        import importlib.resources as ir
         import radiantshield_anonymiser as _pkg
         pkg_path = Path(_pkg.__file__).parent / "ps315_table.json"
         with pkg_path.open() as fh:
@@ -429,7 +450,11 @@ def build_package(
         "mac_arm64": f"curl -fsSL '{gw}/cli/install/{install_id}?os=mac-arm64' | bash",
         "mac_intel": f"curl -fsSL '{gw}/cli/install/{install_id}?os=mac-intel' | bash",
         "linux":     f"curl -fsSL '{gw}/cli/install/{install_id}?os=linux' | bash",
-        "windows":   f"irm '{gw}/cli/install/{install_id}?os=windows' | iex",
+        # curl.exe (not the PowerShell `curl` alias) piped into `powershell -Command -`,
+        # which reads the script from stdin — the Windows analog of `curl ... | bash`.
+        # Works identically from Command Prompt and PowerShell. Double quotes round the
+        # URL because cmd.exe treats single quotes literally.
+        "windows":   f'curl.exe -fsSL "{gw}/cli/install/{install_id}?os=windows" | powershell -NoProfile -ExecutionPolicy Bypass -Command -',
         "expires_in_minutes": _INSTALL_TTL_MINUTES,
     }
 
@@ -476,9 +501,7 @@ def install_script(
     edge_token   = payload["etk"]
 
     try:
-        gateway_url = tomllib.loads(
-            base64.b64decode(config_b64).decode()
-        ).get("gateway_url", "")
+        gateway_url = tomllib.loads(base64.b64decode(config_b64).decode()).get("gateway_url", "")
     except Exception:
         gateway_url = ""
 

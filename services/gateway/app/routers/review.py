@@ -21,7 +21,7 @@ from shared.queue_names import FORWARD_JOBS
 from shared.study_status import StudyStatus
 
 from .. import db, redis_client
-from ..dependencies import get_current_user, require_admin
+from ..dependencies import get_current_user, require_permission
 
 logger = logging.getLogger(__name__)
 
@@ -86,7 +86,7 @@ async def list_pending_review(
 @router.post("/{alias_id}/approve", status_code=200)
 async def approve_review(
     alias_id: str,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_permission("studies:review")),
     pool: asyncpg.Pool = Depends(db.get_pool),
     rdb: redis.Redis = Depends(redis_client.get_client),
 ):
@@ -170,7 +170,7 @@ async def approve_review(
 @router.post("/{alias_id}/reject", status_code=200)
 async def reject_review(
     alias_id: str,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_permission("studies:review")),
     pool: asyncpg.Pool = Depends(db.get_pool),
 ):
     """Reject a pending_review study: transition to blocked (terminal).

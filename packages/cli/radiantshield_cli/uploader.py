@@ -40,6 +40,9 @@ def upload_study(client: GatewayClient, result: StudyResult, *, status: str = "a
         "source_ae": result.source_ae,
         "profile": result.profile_name or None,
         "compliance_codes": result.compliance_codes or None,
+        # Burnt-in pixel redaction audit — a count, never any content.
+        "pixel_pass_ran": result.pixel_pass_ran,
+        "pixel_regions_redacted": result.pixel_regions_redacted,
     }
     if not result.clean:
         client.report_status({

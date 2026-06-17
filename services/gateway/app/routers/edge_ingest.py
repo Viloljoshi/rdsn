@@ -55,6 +55,9 @@ class StatusEvent(BaseModel):
     source_ae: str | None = None
     profile: str | None = None
     compliance_codes: list[str] | None = None
+    # Burnt-in pixel-redaction audit (non-PHI: a count + whether the pass ran).
+    pixel_pass_ran: bool | None = None
+    pixel_regions_redacted: int | None = None
 
 
 @router.post("/studies/status")
@@ -77,9 +80,10 @@ async def report_status(
             INSERT INTO studies (
                 org_id, study_instance_uid, alias_id, alias_study_uid, status,
                 files_received, sha256_anonymised, modality, source_ae_title,
-                anon_profile, compliance_codes, created_at, updated_at
+                anon_profile, compliance_codes, pixel_pass_ran, pixel_regions_redacted,
+                created_at, updated_at
             )
-            VALUES ($1, $2, $3::uuid, $2, $4, $5, $6, $7, $8, $9, $10, now(), now())
+            VALUES ($1, $2, $3::uuid, $2, $4, $5, $6, $7, $8, $9, $10, $11, $12, now(), now())
             ON CONFLICT (org_id, study_instance_uid) DO UPDATE SET
                 status            = EXCLUDED.status,
                 files_received    = EXCLUDED.files_received,
@@ -89,11 +93,13 @@ async def report_status(
                 source_ae_title   = COALESCE(EXCLUDED.source_ae_title, studies.source_ae_title),
                 anon_profile      = COALESCE(EXCLUDED.anon_profile, studies.anon_profile),
                 compliance_codes  = COALESCE(EXCLUDED.compliance_codes, studies.compliance_codes),
+                pixel_pass_ran    = COALESCE(EXCLUDED.pixel_pass_ran, studies.pixel_pass_ran),
+                pixel_regions_redacted = COALESCE(EXCLUDED.pixel_regions_redacted, studies.pixel_regions_redacted),
                 updated_at        = now()
             """,
             org_id, body.alias_study_uid, body.alias_id, body.status,
             body.files_received, body.sha256_anonymised, body.modality, body.source_ae,
-            body.profile, body.compliance_codes,
+            body.profile, body.compliance_codes, body.pixel_pass_ran, body.pixel_regions_redacted,
         )
 
     # alias_study_uid is an anonymised UID — safe to pass to the webhook.

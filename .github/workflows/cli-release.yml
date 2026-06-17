@@ -43,11 +43,19 @@ jobs:
 
       - name: Build the single-file binary
         shell: bash
+        env:
+          # spaCy English model wheel (Presidio PII NER) — bundled for offline use.
+          SPACY_MODEL_WHEEL: https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
         run: |
           uv sync --package radiantshield_cli
-          uv run --package radiantshield_cli --with pyinstaller pyinstaller \
+          # Burnt-in pixel redaction (RapidOCR + Presidio + OpenCV + spaCy model)
+          # is bundled INTO the binary so it works offline with no pip install.
+          uv run --package radiantshield_cli --with pyinstaller \
+            --with rapidocr-onnxruntime --with presidio-analyzer --with opencv-python-headless \
+            --with "$SPACY_MODEL_WHEEL" pyinstaller \
             --onefile --clean --name "${{ matrix.artifact }}" \
             --collect-all pydicom --collect-all pynetdicom --collect-all keyring --collect-all textual --collect-all shellingham \
+            --collect-all rapidocr_onnxruntime --collect-all onnxruntime --collect-all presidio_analyzer --collect-all en_core_web_sm --collect-all cv2 \
             --distpath dist \
             packages/cli/packaging/rshield_launcher.py
 

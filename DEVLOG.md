@@ -31,7 +31,41 @@ PACS → [dicom_scp] → anon_jobs queue → [anon_engine]
 ---
 <!-- Entries below, newest first -->
 
-## 2026-06-03 | Enterprise AI Routing — intelligent study routing with vendor selection
+## 2026-06-17 | Burnt-in pixel PHI redaction: PaddleOCR → RapidOCR, bundled into the edge binary
+
+**Scope:** Cross-cutting — `packages/anonymiser` (engine), `Makefile` + `.github/workflows/cli-release.yml` (binary build), `services/gateway` (install scripts)
+**Files:** `packages/anonymiser/radiantshield_anonymiser/pixel_redact.py`, `packages/anonymiser/pyproject.toml`, `packages/anonymiser/tests/test_pixel_redact.py`, `Makefile`, `.github/workflows/cli-release.yml`, `services/gateway/app/routers/cli_package.py`
+**Commit/PR:** uncommitted (branch `manas/cli-windows-bake-(req,-pls-DO-NOT-DELETE)`)
+
+### Why
+
+The edge CLI redacts PHI burned into image **pixels** (ultrasound banners, scanned forms, secondary-capture screenshots) — text metadata anonymisation can't touch because it lives in `PixelData`, not a DICOM tag. The pipeline (OCR → match → black-out with OpenCV) initially used **PaddleOCR**, but a live agent run proved PaddleOCR **cannot run inside the PyInstaller `rshield` binary** (`The pipeline (OCR) does not exist!` — paddle's paddlex config/model data files aren't bundleable, and it downloads model weights at runtime to `~/.paddlex`). That meant the downloadable binary did metadata-only redaction, and burnt-in PHI was only stripped if the hospital separately `pip install`ed a heavy ~70-package ML extra — a non-starter for firewalled, often offline, hospital edge boxes. Goal: make burnt-in pixel redaction work **out of the box, fully offline, inside the single downloadable binary**, while keeping PHI on the edge.
+
+### What Was Considered
+
+- **Option A (chosen): RapidOCR (`rapidocr-onnxruntime`), bundled into the binary** — ONNX-based; the det/rec/cls models (~15MB) ship *inside* the wheel, onnxruntime is PyInstaller-friendly, runs on CPU, Apache-2.0. Verified (Step-0 spike) it runs with networking hard-disabled. `--collect-all` pulls the `.onnx` models into the frozen binary. Chosen because it's the only path that keeps the "one self-contained file, runs offline" promise *and* delivers real OCR.
+- **Option B: Keep PaddleOCR, force it into PyInstaller** — rejected: paddle downloads models at runtime, ships giant C++ native libs that mis-collect, and would push the binary to ~2–3GB and break per-OS/per-release.
+- **Option C: Docker image carrying OCR** — rejected as the default: many hospital edge boxes don't permit Docker; loses the simple binary-download UX. Kept as a mental fallback only.
+- **Option D: localhost sidecar OCR service** — rejected: introduces a second process + the "is localhost a leak?" confusion (it isn't, but in-process is cleaner). In-process RapidOCR sidesteps it entirely.
+- **Option E: cloud/platform-side OCR** — hard-rejected: the pixels ARE PHI, so OCR off the edge violates the core "PHI never leaves the box" invariant.
+- **PII judge:** kept the dual matcher — **ledger-PHI fuzzy match** (catches this study's known PatientName/ID/dates, even OCR-mangled) **plus Presidio** (generic third-party PII: referring physician, phones). Presidio + spaCy `en_core_web_sm` (12MB, NOT the 382MB `lg`) bundled too; both MIT, offline. Chose `sm` over `lg` because the 370MB size delta isn't worth marginally better NER in a downloadable binary.
+
+### Trade-offs Accepted
+
+- **Download size ~188MB** (binary, barely compressible — ONNX models + onnxruntime native lib are already compressed). Acceptable; notably it's actually *smaller* than the prior metadata-only binary (~213MB) because RapidOCR's ONNX stack is far leaner than what was there. config/profiles/token add <10KB.
+- **First-OCR latency ~40s** on the first study (onnxruntime + model load), then fast. Visible as `Using device of type: cpu`. Fine for a resident agent; would be jarring for a one-shot CLI call.
+- **Lean-core discipline is now load-bearing.** The heavy OCR deps must stay *lazily imported inside functions* in `pixel_redact.py` so importing `radiantshield_anonymiser` (which the gateway/anon_engine depend on) never pulls them. A subprocess test (`test_importing_package_does_not_pull_heavy_ocr_deps`) guards this — an in-process check gave a false pass because a prior test had already imported OCR.
+- **Selective redaction can still miss.** We redact regions matching ledger-PHI OR Presidio PII and *preserve* other text (per product choice to keep clinically-useful burnt-in text). A blanket "redact all detected text" would be strictly safer but over-redacts; the `_ocr_disabled_reason` latch + fail-safe (any OCR hiccup → ship metadata-only, never drop the study) bound the risk.
+- **`strings` is a false-negative test for bundling** — collected data files (the `.onnx` models) aren't plaintext strings in the binary; had to verify via the PyInstaller archive TOC instead (714 OCR entries incl. the model `.onnx` files).
+
+### Follow-ups / Known Issues
+
+- **Only the mac binary is rebuilt + verified** (in-binary, offline: agent logged "blacked out 2 burnt-in region(s)"). Linux (`make cli-dist-linux`) and the Windows CI binary still need building + re-baking into the gateway image so the dashboard's per-OS downloads all carry OCR.
+- **PyInstaller + spaCy/onnxruntime data-file fragility** — `--collect-all` handled it here, but spaCy's model registry or an onnxruntime data file can need a `--collect-data` hook on a future version bump; watch the first-run OCR for missing-file errors (the latch keeps any failure a clean skip).
+- **First-run latency** could be hidden behind a warm-up at agent start (load the OCR engine once on boot, not on first study).
+- The pixel-redaction audit count (`pixel_pass_ran` / `pixel_regions_redacted`) flows edge → gateway → study-detail badge (migration 009) and is engine-agnostic — unaffected by this swap.
+
+
 
 **Scope:** Cross-cutting — `services/anon_engine`, `services/forward_engine`, `services/gateway`, `services/dashboard`
 **Files:** `anon_engine/main.py`, `forward_engine/main.py`, `gateway/app/routers/studies.py`, `services/dashboard/src/components/ProfileEditor.tsx`

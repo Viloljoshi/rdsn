@@ -15,10 +15,10 @@ Windows machine. No technical background is required. Follow each step in order.
 
 ## Step 1 — Paste the install command
 
-Open PowerShell, paste the command from the dashboard, and press Enter. It looks like this:
+Open **Command Prompt or PowerShell**, paste the command from the dashboard, and press Enter. It looks like this:
 
 ```powershell
-irm 'https://your-platform-url/cli/install/a3f1c8d2e9b04765?os=windows' | iex
+curl.exe -fsSL "https://your-platform-url/cli/install/a3f1c8d2e9b04765?os=windows" | powershell -NoProfile -ExecutionPolicy Bypass -Command -
 ```
 
 The command is unique to your site and expires after **15 minutes**. If it has
@@ -45,7 +45,7 @@ RadiantShield edge — connectivity
 │ AI destination │ ● fail │ AI_VENDOR@... unreachable          │
 └────────────────┴────────┴────────────────────────────────────┘
 
-Install complete. To start the agent: rshield.exe agent
+Install complete. To start the agent: rshield.exe agent start
 ```
 
 > **If PowerShell blocks the command with "running scripts is disabled":**
@@ -79,7 +79,7 @@ The installer adds `rshield.exe` to your PATH. Open a **new** PowerShell window
 (so the PATH change takes effect) and run:
 
 ```powershell
-rshield.exe agent
+rshield.exe agent start
 ```
 
 You will see a panel like this:
@@ -96,6 +96,38 @@ You will see a panel like this:
 ```
 
 Press **Ctrl + C** to stop the agent.
+
+---
+
+## What gets anonymised
+
+For every study the agent receives, **two** layers of de-identification run
+locally on this machine — patient data never leaves the box:
+
+1. **Metadata (DICOM tags).** The full **PS3.15 Basic Confidentiality Profile**
+   (~600 attributes) is applied — patient name, ID, dates, institution,
+   physicians and so on are removed, blanked, dummied, or UID-remapped per the
+   standard, plus any per-tag overrides from your profile.
+
+2. **Burnt-in pixels (text painted into the image).** Some images — ultrasound
+   banners, scanned forms, secondary-capture screenshots — have patient
+   identifiers *drawn into the picture itself*, which metadata anonymisation
+   cannot touch. The agent detects this text with on-device OCR and **blacks it
+   out**. This is **built into the `.exe` and runs automatically, fully offline**
+   — no extra install, no internet needed. A GPU speeds it up but is not
+   required. When it runs you'll see a line like:
+
+   ```
+   Pixel redaction: blacked out 2 burnt-in region(s)
+   ```
+
+   The pixel pass is **destructive and not recoverable** (the original always
+   remains in the hospital PACS). The first study after startup takes a little
+   longer while the OCR engine loads, then it's fast.
+
+> The dashboard's study detail page shows a **"Burnt-in PHI redacted · N"** badge
+> when the pixel pass removed any regions, or **"Pixels scanned · clean"** when it
+> ran and found none — a non-PHI audit count only (never the content).
 
 ---
 
@@ -122,7 +154,7 @@ Everything lives in one folder — `%USERPROFILE%\.radiantshield\`
 
 ```powershell
 rshield.exe doctor                        # connectivity check
-rshield.exe agent                         # start live relay
+rshield.exe agent start                   # start live relay
 rshield.exe import dir C:\path\to\dicoms  # bulk import a folder
 rshield.exe ledger list                   # view anonymised study log
 rshield.exe profiles                      # view anonymisation profiles
