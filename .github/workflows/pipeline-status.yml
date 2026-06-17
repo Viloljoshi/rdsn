@@ -1,0 +1,94 @@
+name: Pipeline Status
+
+on:
+  push:
+    branches: [production]
+
+permissions:
+  id-token: write   # required for OIDC
+  contents: read
+  statuses: write   # allows posting commit status checks
+
+jobs:
+  check-backend:
+    name: Backend (CodePipeline → CodeDeploy)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::474560118046:role/radiant-shield-github-actions-reader
+          aws-region: ap-south-1
+
+      - name: Wait for CodePipeline to complete
+        id: pipeline
+        run: |
+          echo "Waiting for pipeline to pick up this commit..."
+          sleep 20
+
+          for i in $(seq 1 30); do
+            EXEC=$(aws codepipeline list-pipeline-executions \
+              --pipeline-name radiant-shield-backend \
+              --max-results 1 \
+              --query 'pipelineExecutionSummaries[0].{id:pipelineExecutionId,status:status}' \
+              --output json)
+
+            STATUS=$(echo "$EXEC" | jq -r '.status')
+            EXEC_ID=$(echo "$EXEC" | jq -r '.id')
+            echo "Execution $EXEC_ID: $STATUS"
+
+            if [[ "$STATUS" == "Succeeded" ]]; then
+              echo "result=success" >> $GITHUB_OUTPUT
+              echo "exec_id=$EXEC_ID" >> $GITHUB_OUTPUT
+              exit 0
+            elif [[ "$STATUS" == "Failed" || "$STATUS" == "Stopped" ]]; then
+              echo "result=failure" >> $GITHUB_OUTPUT
+              echo "exec_id=$EXEC_ID" >> $GITHUB_OUTPUT
+              exit 1
+            fi
+            sleep 20
+          done
+
+          echo "result=timeout" >> $GITHUB_OUTPUT
+          exit 1
+
+  check-frontend:
+    name: Frontend (Amplify)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::474560118046:role/radiant-shield-github-actions-reader
+          aws-region: ap-south-1
+
+      - name: Wait for Amplify build to complete
+        id: amplify
+        run: |
+          echo "Waiting for Amplify to start build..."
+          sleep 30
+
+          for i in $(seq 1 40); do
+            JOB=$(aws amplify list-jobs \
+              --app-id d2mwxorz2pxwjn \
+              --branch-name production \
+              --max-results 1 \
+              --query 'jobSummaries[0].{id:jobId,status:status}' \
+              --output json)
+
+            STATUS=$(echo "$JOB" | jq -r '.status')
+            JOB_ID=$(echo "$JOB" | jq -r '.id')
+            echo "Amplify job $JOB_ID: $STATUS"
+
+            if [[ "$STATUS" == "SUCCEED" ]]; then
+              echo "result=success" >> $GITHUB_OUTPUT
+              exit 0
+            elif [[ "$STATUS" == "FAILED" || "$STATUS" == "CANCELLED" ]]; then
+              echo "result=failure" >> $GITHUB_OUTPUT
+              exit 1
+            fi
+            sleep 20
+          done
+
+          echo "result=timeout" >> $GITHUB_OUTPUT
+          exit 1
