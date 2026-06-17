@@ -31,6 +31,57 @@ PACS → [dicom_scp] → anon_jobs queue → [anon_engine]
 ---
 <!-- Entries below, newest first -->
 
+## 2026-06-17 | Merge CLI-dev → production: deploy-time migrations + edge-binary baking
+
+**Scope:** Cross-cutting — `infra/postgres/ledger/migrations`, `deploy/`, `services/gateway/Dockerfile`, `.github/workflows/cli-release.yml`
+**Files:** `deploy/migrate.sh` (new), `deploy/start.sh`, `services/gateway/Dockerfile`, `.github/workflows/cli-release.yml`, migrations `008`–`012` (renumbered), `docs/adr/0002-deploy-time-migrations-and-binary-baking.md`
+**Commit/PR:** branch `manas/CLI-dev` → PR into `production`
+
+### Why
+
+`production` is now live on AWS (CodePipeline → CodeDeploy → EC2 `docker compose up
+--build`; dashboard on Amplify). Merging the large `manas/CLI-dev` branch in was
+conflict-free at the git level (disjoint file sets — verified by dry-run merge) but
+two things would have silently broken the deployed box: (1) five new ledger
+migrations don't auto-apply on an existing volume (CLAUDE.md gotcha #8), and a
+new `users` table is now required by auth; plus two branches both numbered
+migrations `008`/`009`, an ordering collision. (2) The edge binaries are
+git-ignored, so the CodeDeploy git revision carries none and the gateway bakes an
+empty `cli-dist/` — the dashboard can't serve a downloadable `rshield`.
+
+### What Was Considered
+
+- **Migrations:** manual psql (forgettable, and now load-bearing) vs. naive
+  run-all-`*.sql` (re-runs destructive statements, wrong order under the collision)
+  vs. **a tracked/ordered/idempotent runner with `001`–`007` backfilled as applied**
+  (chosen). Renumbered to a linear `008`–`012` as the root-cause fix.
+- **Binary baking:** Git LFS for all four (~600MB pulled per deploy — rejected) vs.
+  Linux-only in the Dockerfile (incomplete) vs. **hybrid** (chosen): build
+  `rshield-linux` in a gateway-Dockerfile stage at build time (always in-sync), CI
+  builds mac/Windows → S3, `start.sh` syncs them in. Full detail in ADR 0002.
+- **Auto-rebuild CLIs:** added a `paths`-filtered `push` trigger to `cli-release.yml`
+  (scoped to `packages/cli|anonymiser|shared`, Makefile, specs) so the slow
+  multi-OS build only fires when CLI-relevant code on production/CLI-dev changes.
+
+### Trade-offs Accepted
+
+- Every gateway image build now runs PyInstaller + the OCR stack (~3–5 min),
+  mitigated by Docker layer caching keyed on the CLI/anonymiser/lock inputs only.
+- mac/Windows baking needs one-time AWS wiring (S3 bucket + OIDC write role + three
+  repo vars). Until configured, both the CI upload job and the `start.sh` sync skip
+  cleanly and the dashboard serves the Linux binary only (mac/Win → graceful 503).
+- The migration runner targets the `db-ledger` container via `docker compose exec`;
+  it assumes the compose service name stays `db-ledger`.
+- `start.sh` now sources `.env` (to read the bucket name). Values never leave the box.
+
+### Follow-ups / Known Issues
+
+- **Manual once:** create the S3 bucket + OIDC write role, set `CLI_BINARIES_S3_BUCKET`
+  / `CLI_BINARIES_S3_ROLE` / `AWS_REGION` (repo vars), and the SMTP_* / DASHBOARD_BASE_URL
+  / NEXT_PUBLIC_API_URL env on the EC2 `.env` (see the PR's deploy checklist).
+- The gateway CI `bake-gateway-image` job still builds an image it doesn't push to a
+  registry; the EC2 deploy rebuilds locally. Unifying these is a later infra call.
+
 ## 2026-06-17 | Burnt-in pixel PHI redaction: PaddleOCR → RapidOCR, bundled into the edge binary
 
 **Scope:** Cross-cutting — `packages/anonymiser` (engine), `Makefile` + `.github/workflows/cli-release.yml` (binary build), `services/gateway` (install scripts)

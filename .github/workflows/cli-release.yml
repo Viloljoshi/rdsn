@@ -4,10 +4,24 @@ name: cli-release
 # (PyInstaller cannot cross-compile), then bakes all three into the gateway image
 # so the dashboard's Edge Package builder can bundle the matching one per OS.
 #
-# Trigger on a version tag, or manually.
+# Triggers:
+#   * a version tag (v*)                       — cuts a release with attached binaries
+#   * manual workflow_dispatch                 — on-demand rebuild of any branch
+#   * a push to production/CLI-dev that touches CLI-relevant code (paths below)
+#     — auto-rebuilds the binaries so the baked ones never drift from the source.
+#     Scoped to those branches + paths so unrelated commits (docs, dashboard,
+#     other services) don't kick off the slow multi-OS build.
 on:
   push:
     tags: ["v*"]
+    branches: ["production", "manas/CLI-dev"]
+    paths:
+      - "packages/cli/**"
+      - "packages/anonymiser/**"   # the anonymisation engine the binary bundles
+      - "packages/shared/**"        # shared lib the CLI imports
+      - "Makefile"                  # the cli-dist / cli-binary build flags
+      - "*.spec"                    # PyInstaller spec files
+      - ".github/workflows/cli-release.yml"
   workflow_dispatch: {}
 
 jobs:
@@ -67,6 +81,45 @@ jobs:
           name: ${{ matrix.artifact }}
           # PyInstaller appends .exe on Windows automatically.
           path: dist/${{ matrix.artifact }}*
+
+  publish-mac-win-to-s3:
+    name: upload mac/Windows binaries to S3 (for the deploy to bake)
+    needs: build-binaries
+    runs-on: ubuntu-latest
+    # Only meaningful once the S3 bucket + write role are configured. Guarded on
+    # the CLI_BINARIES_S3_BUCKET var so forks / unconfigured repos skip it cleanly.
+    if: ${{ vars.CLI_BINARIES_S3_BUCKET != '' }}
+    permissions:
+      id-token: write   # OIDC, to assume the AWS upload role
+      contents: read
+    steps:
+      # Linux is built inside the gateway Dockerfile at deploy time, so it is NOT
+      # uploaded here — only the binaries the deploy box can't build itself.
+      - name: Download mac-arm64 binary
+        uses: actions/download-artifact@v4
+        with: { name: rshield-mac-arm64, path: cli-bin }
+      - name: Download mac-intel binary
+        uses: actions/download-artifact@v4
+        with: { name: rshield-mac-intel, path: cli-bin }
+      - name: Download windows binary
+        uses: actions/download-artifact@v4
+        with: { name: rshield-windows, path: cli-bin }
+
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          # Set these repo Variables (Settings → Secrets and variables → Actions → Variables):
+          #   CLI_BINARIES_S3_ROLE   — an IAM role ARN with PutObject on the bucket/prefix
+          #   AWS_REGION             — e.g. ap-south-1
+          role-to-assume: ${{ vars.CLI_BINARIES_S3_ROLE }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Upload to s3://<bucket>/cli-bin/
+        run: |
+          aws s3 cp cli-bin/ "s3://${{ vars.CLI_BINARIES_S3_BUCKET }}/cli-bin/" \
+            --recursive --exclude "*" \
+            --include "rshield-mac-arm64" --include "rshield-mac-intel" --include "rshield-windows.exe"
+          echo "Uploaded mac/Windows binaries. The deploy's start.sh syncs them into cli-dist/."
 
   bake-gateway-image:
     name: bake binaries into the gateway image
