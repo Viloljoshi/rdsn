@@ -13,7 +13,7 @@ import {
   XCircle,
   Info,
   Lock,
-  Server,
+
 } from 'lucide-react';
 
 type AutoSendMode = 'off' | 'same_pacs' | 'custom_pacs';
@@ -279,41 +279,6 @@ export default function SettingsPage() {
         </div>
       </div>
 
-      {/* ── System Information ── */}
-      <div className="enterprise-card p-5 mt-5">
-        <div className="flex items-center gap-3 mb-4">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 ring-1 ring-inset ring-slate-200">
-            <Server className="h-3.5 w-3.5 text-slate-500" />
-          </div>
-          <h2 className="text-[13px] font-semibold text-slate-800">System Information</h2>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-y-3 gap-x-8 text-[12px]">
-          <div className="flex justify-between">
-            <span className="text-slate-500">Platform Version</span>
-            <span className="font-mono text-slate-700">v2.1.0</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-slate-500">Dashboard</span>
-            <span className="font-mono text-slate-700">Next.js 15</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-slate-500">DICOM Protocol</span>
-            <span className="font-mono text-slate-700">C-STORE SCU/SCP</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-slate-500">Encryption</span>
-            <span className="font-mono text-slate-700">AES-256-GCM</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-slate-500">Audit Ledger</span>
-            <span className="font-mono text-slate-700">Append-only</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-slate-500">Compliance</span>
-            <span className="font-mono text-slate-700">HIPAA / GDPR</span>
-          </div>
-        </div>
-      </div>
     </div>
   );
 }
