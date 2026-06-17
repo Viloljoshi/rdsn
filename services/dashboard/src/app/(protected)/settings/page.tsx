@@ -7,20 +7,14 @@ import { useAuth } from '@/contexts/auth-context';
 import { apiFetch, fetcher } from '@/lib/api-client';
 import { EdgePackageForm } from '@/components/EdgePackageForm';
 import {
-  Globe,
   Radio,
   CheckCircle2,
   AlertTriangle,
   XCircle,
   Info,
-  Shield,
   Lock,
   Server,
 } from 'lucide-react';
-
-interface WebhookUrlResponse {
-  webhook_url: string;
-}
 
 type AutoSendMode = 'off' | 'same_pacs' | 'custom_pacs';
 
@@ -35,54 +29,6 @@ export default function SettingsPage() {
   const { logout, can } = useAuth();
   const canEditConfig = can('config:edit');
   const router = useRouter();
-
-  // ── Webhook URL section ──────────────────────────────────────────────────
-  const { data, error, isLoading, mutate } = useSWR<WebhookUrlResponse>(
-    '/config/webhook-url',
-    fetcher,
-    {
-      onError: (err) => {
-        if (err?.status === 401) {
-          logout();
-          router.replace('/login');
-        }
-      },
-    },
-  );
-
-  const [editValue, setEditValue] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
-  const [saveSuccess, setSaveSuccess] = useState(false);
-
-  const currentUrl = data?.webhook_url ?? '';
-  const inputValue = editValue ?? currentUrl;
-
-  async function handleSave() {
-    setSaving(true);
-    setSaveError(null);
-    setSaveSuccess(false);
-    try {
-      const res = await apiFetch('/config/webhook-url', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ webhook_url: inputValue }),
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        setSaveError(body?.detail ?? `Save failed (${res.status})`);
-      } else {
-        setSaveSuccess(true);
-        setEditValue(null);
-        mutate();
-        setTimeout(() => setSaveSuccess(false), 3000);
-      }
-    } catch (err) {
-      setSaveError(String(err));
-    } finally {
-      setSaving(false);
-    }
-  }
 
   // ── Auto-send config section ─────────────────────────────────────────────
   const {
@@ -188,78 +134,8 @@ export default function SettingsPage() {
       {/* ── Primary: Edge CLI Package (download with conditions) ── */}
       <EdgePackageForm />
 
-      {/* ── Section 1: Webhook Configuration ── */}
+      {/* ── Auto-Send Configuration ── */}
       <div className="enterprise-card p-6">
-        <div className="flex items-center gap-3 mb-2">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-teal-50 ring-1 ring-inset ring-teal-600/15">
-            <Globe className="h-4 w-4 text-teal-600" />
-          </div>
-          <div>
-            <h2 className="text-[14px] font-semibold text-slate-900">Webhook Endpoint</h2>
-            <p className="text-[11px] text-slate-500">Status event delivery URL</p>
-          </div>
-        </div>
-
-        <p className="text-[13px] text-slate-600 mb-5 leading-relaxed">
-          Backend services POST study status events to this URL when pipeline state changes.
-          This is typically the PACS Simulator webhook receiver.
-        </p>
-
-        {/* Toasts */}
-        {error && error?.status !== 401 && (
-          <div className="mb-4 flex items-center gap-2 rounded-lg bg-amber-50 border border-amber-200 px-4 py-2.5 text-[13px] text-amber-800">
-            <AlertTriangle className="h-4 w-4 flex-shrink-0" />
-            <span>Unable to load current webhook URL &mdash; retrying automatically.</span>
-          </div>
-        )}
-        {saveError && (
-          <div className="mb-4 flex items-center gap-2 rounded-lg bg-rose-50 border border-rose-200 px-4 py-2.5 text-[13px] text-rose-700">
-            <XCircle className="h-4 w-4 flex-shrink-0" /> {saveError}
-          </div>
-        )}
-        {saveSuccess && (
-          <div className="mb-4 flex items-center gap-2 rounded-lg bg-emerald-50 border border-emerald-200 px-4 py-2.5 text-[13px] text-emerald-700">
-            <CheckCircle2 className="h-4 w-4 flex-shrink-0" /> Webhook URL updated successfully.
-          </div>
-        )}
-
-        {/* Input */}
-        <div>
-          <label className="block text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500 mb-1.5">
-            Webhook URL
-          </label>
-          <div className="flex flex-col sm:flex-row gap-2.5">
-            <input
-              type="url"
-              className="flex-1 rounded-lg bg-white border border-slate-200 px-4 py-2.5 text-[13px] font-mono text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 disabled:opacity-40 transition-all"
-              placeholder={isLoading ? 'Loading...' : 'http://pacs-simulator:3002/api/webhook'}
-              value={inputValue}
-              onChange={(e) => setEditValue(e.target.value)}
-              disabled={isLoading || saving}
-            />
-            <button
-              onClick={handleSave}
-              disabled={saving || isLoading || inputValue === currentUrl || !canEditConfig}
-              className="px-5 py-2.5 rounded-lg bg-gradient-to-r from-teal-600 to-cyan-600 hover:from-teal-500 hover:to-cyan-500 text-white text-[13px] font-semibold transition-all duration-200 shadow-md shadow-teal-500/20 disabled:opacity-40 disabled:shadow-none disabled:cursor-not-allowed"
-            >
-              {saving ? 'Saving...' : 'Save'}
-            </button>
-          </div>
-          <p className="field-hint mt-2">
-            {!isLoading && currentUrl && (
-              <>Current: <span className="font-mono text-slate-500">{currentUrl}</span></>
-            )}
-            {!isLoading && !currentUrl && !error && (
-              <span className="text-amber-600">
-                No webhook URL configured &mdash; status events will not be delivered.
-              </span>
-            )}
-          </p>
-        </div>
-      </div>
-
-      {/* ── Section 2: Auto-Send Configuration ── */}
-      <div className="enterprise-card p-6 mt-5">
         <div className="flex items-center gap-3 mb-2">
           <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-cyan-50 ring-1 ring-inset ring-cyan-600/15">
             <Radio className="h-4 w-4 text-cyan-600" />
