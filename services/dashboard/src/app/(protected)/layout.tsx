@@ -258,7 +258,7 @@ export default function ProtectedLayout({ children }: { children: React.ReactNod
 
       {/* ── Sidebar ── */}
       <aside
-        className={`no-scrollbar fixed inset-y-0 left-0 z-40 w-[280px] max-w-[85vw] flex flex-col overflow-y-auto border-r border-slate-200 bg-white transition-transform duration-300 ease-in-out lg:static lg:z-auto lg:w-[272px] lg:flex-shrink-0 lg:translate-x-0 ${
+        className={`no-scrollbar fixed inset-y-0 left-0 z-40 w-[280px] max-w-[85vw] flex flex-col overflow-hidden border-r border-slate-200 bg-white transition-transform duration-300 ease-in-out lg:static lg:z-auto lg:w-[272px] lg:flex-shrink-0 lg:translate-x-0 ${
           mobileOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full'
         }`}
       >
@@ -271,17 +271,21 @@ export default function ProtectedLayout({ children }: { children: React.ReactNod
           <X className="h-4 w-4" />
         </button>
 
-        <SidebarContent pathname={pathname} onNavigate={() => setMobileOpen(false)} role={role} permissions={permissions} />
-
-        {/* Footer: Compliance + account + logout */}
-        <div className="mt-4 border-t border-slate-200 px-4 py-4 space-y-3">
-          <div>
+        {/* Brand + nav + compliance: the scrollable region. Compliance Standards
+            scrolls with the nav and is NOT pinned — only the account card below is. */}
+        <div className="no-scrollbar flex-1 overflow-y-auto">
+          <SidebarContent pathname={pathname} onNavigate={() => setMobileOpen(false)} role={role} permissions={permissions} />
+          <div className="mt-4 border-t border-slate-200 px-4 py-4">
             <p className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-400 mb-2 px-1">
               Compliance Standards
             </p>
             <ComplianceBadgeStrip />
           </div>
+        </div>
 
+        {/* Footer: account + logout ONLY — pinned to the bottom (mt-auto +
+            flex-shrink-0 so it never scrolls away or collapses). */}
+        <div className="mt-auto flex-shrink-0 border-t border-slate-200 px-4 py-4 bg-white">
           {/* Signed-in account + role + sign out (one card) */}
           {(() => {
             const meta = accessMeta(role, permissions);
