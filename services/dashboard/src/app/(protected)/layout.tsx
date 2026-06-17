@@ -100,7 +100,13 @@ const BREADCRUMB_MAP: Record<string, string> = {
 };
 
 function getBreadcrumbs(pathname: string) {
-  const crumbs: { label: string; href?: string }[] = [{ label: 'Dashboard' }];
+  // "Dashboard" links to the home route (/), which redirects to the studies
+  // list. Drop its href when we're already on the dashboard home so the current
+  // page isn't a link to itself.
+  const onHome = pathname === '/' || pathname === '/studies';
+  const crumbs: { label: string; href?: string }[] = [
+    { label: 'Dashboard', href: onHome ? undefined : '/' },
+  ];
   if (pathname.startsWith('/studies/')) {
     crumbs.push({ label: 'Study Management', href: '/studies' });
     crumbs.push({ label: 'Study Detail' });
