@@ -321,9 +321,9 @@ export function EdgePackageForm() {
                     </div>
                     <Link
                       href="/ai-routing/profiles"
-                      className="flex-shrink-0 flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-teal-600 to-cyan-600 text-[13px] font-semibold text-white shadow-md shadow-teal-500/20 hover:from-teal-500 hover:to-cyan-500 transition-all"
+                      className="flex items-center gap-1 text-[11px] font-medium text-indigo-600 hover:text-indigo-500 transition-colors"
                     >
-                      <Plus className="h-4 w-4" />
+                      <Plus className="h-3 w-3" />
                       Add Profile
                     </Link>
                   </div>
