@@ -234,8 +234,8 @@ export function EdgePackageForm() {
   return (
     <section className="mb-10">
       <div className="flex items-center gap-3 mb-4">
-        <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-50 ring-1 ring-inset ring-indigo-600/15">
-          <Package className="h-4 w-4 text-indigo-600" />
+        <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-teal-50 ring-1 ring-inset ring-teal-600/15">
+          <Package className="h-4 w-4 text-teal-600" />
         </div>
         <div>
           <h2 className="text-[15px] font-semibold text-slate-900">Edge CLI Setup</h2>
@@ -255,7 +255,7 @@ export function EdgePackageForm() {
           </p>
           <div className="grid grid-cols-2 gap-3">
             <label className={`flex items-start gap-3 rounded-xl border px-4 py-3 cursor-pointer transition-colors ${
-              modeAnon ? 'border-indigo-500/40 bg-indigo-50' : 'border-slate-200 bg-white hover:border-slate-300'
+              modeAnon ? 'border-teal-500/40 bg-teal-50' : 'border-slate-200 bg-white hover:border-slate-300'
             }`}>
               <input
                 type="checkbox" className="mt-0.5"
@@ -270,7 +270,7 @@ export function EdgePackageForm() {
             </label>
 
             <label className={`flex items-start gap-3 rounded-xl border px-4 py-3 cursor-pointer transition-colors ${
-              modeGate ? 'border-violet-500/40 bg-violet-50' : 'border-slate-200 bg-white hover:border-slate-300'
+              modeGate ? 'border-teal-500/40 bg-teal-50' : 'border-slate-200 bg-white hover:border-slate-300'
             }`}>
               <input
                 type="checkbox" className="mt-0.5"
@@ -320,8 +320,8 @@ export function EdgePackageForm() {
 
             {/* Anonymisation section */}
             {modeAnon && (
-              <div className="space-y-4 rounded-xl border border-indigo-200 bg-indigo-50/40 p-4">
-                <div className={sectionHeadCls + ' text-indigo-600'}>
+              <div className="space-y-4 rounded-xl border border-teal-200 bg-teal-50/40 p-4">
+                <div className={sectionHeadCls + ' text-teal-600'}>
                   <ShieldCheck className="h-3.5 w-3.5" /> Anonymisation Engine
                 </div>
 
@@ -368,7 +368,7 @@ export function EdgePackageForm() {
                     </div>
                     <Link
                       href="/ai-routing/profiles"
-                      className="flex items-center gap-1 text-[11px] font-medium text-indigo-600 hover:text-indigo-500 transition-colors"
+                      className="flex items-center gap-1 text-[11px] font-medium text-teal-600 hover:text-teal-500 transition-colors"
                     >
                       <Plus className="h-3 w-3" />
                       Add Profile
@@ -403,7 +403,7 @@ export function EdgePackageForm() {
                     </div>
                     <Link
                       href="/ai-routing/destinations"
-                      className="flex items-center gap-1 text-[11px] font-medium text-indigo-600 hover:text-indigo-500 transition-colors"
+                      className="flex items-center gap-1 text-[11px] font-medium text-teal-600 hover:text-teal-500 transition-colors"
                     >
                       <Plus className="h-3 w-3" />
                       Add Destination
@@ -505,8 +505,8 @@ export function EdgePackageForm() {
 
             {/* Assurance Gate section */}
             {modeGate && (
-              <div className="space-y-4 rounded-xl border border-violet-200 bg-violet-50/40 p-4">
-                <div className={sectionHeadCls + ' text-violet-600'}>
+              <div className="space-y-4 rounded-xl border border-teal-200 bg-teal-50/40 p-4">
+                <div className={sectionHeadCls + ' text-teal-600'}>
                   <Shield className="h-3.5 w-3.5" /> Assurance Gate
                 </div>
                 <p className="text-[12px] text-slate-500">
@@ -531,7 +531,7 @@ export function EdgePackageForm() {
                     />
                   </div>
                 </div>
-                <div className="rounded-lg bg-violet-50 border border-violet-200 px-3 py-2.5 text-[11px] text-violet-700 leading-relaxed">
+                <div className="rounded-lg bg-teal-50 border border-teal-200 px-3 py-2.5 text-[11px] text-teal-700 leading-relaxed">
                   After install, start the gate with:{' '}
                   <code className="font-mono">rshield gate start</code>. It runs independently of the
                   anonymisation agent on the port above.
@@ -544,7 +544,7 @@ export function EdgePackageForm() {
               <button
                 onClick={generate}
                 disabled={!canBuild || status === 'building'}
-                className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-[13px] font-medium text-white disabled:opacity-40 hover:bg-indigo-500 transition-colors"
+                className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-teal-600 to-cyan-600 px-4 py-2 text-[13px] font-medium text-white shadow-md shadow-teal-500/20 disabled:opacity-40 disabled:shadow-none hover:from-teal-500 hover:to-cyan-500 transition-all"
               >
                 {status === 'building'
                   ? <Loader2 className="h-4 w-4 animate-spin" />
@@ -577,7 +577,7 @@ export function EdgePackageForm() {
                       onClick={() => { setActiveTab(tab.value); setCopied(false); }}
                       className={`px-4 py-2 text-[12px] font-medium transition-colors ${
                         activeTab === tab.value
-                          ? 'text-indigo-600 border-b-2 border-indigo-500 bg-white'
+                          ? 'text-teal-600 border-b-2 border-teal-500 bg-white'
                           : 'text-slate-500 hover:text-slate-700'
                       }`}
                     >
