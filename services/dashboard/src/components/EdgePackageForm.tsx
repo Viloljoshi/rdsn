@@ -22,6 +22,20 @@ interface ProfileRow {
   tag_actions: Record<string, string>;
 }
 
+interface DestinationRow {
+  id: number;
+  name: string;
+  protocol: string;           // 'cstore' | 'dicomweb' | 'rest'
+  endpoint_url: string | null;
+  ae_title: string | null;
+  host: string | null;
+  port: number | null;
+  enabled: boolean;
+}
+
+// Sentinel value for the "type it manually" choice in the destination picker.
+const MANUAL_DEST = '__manual__';
+
 type OsTab = 'mac_arm64' | 'mac_intel' | 'linux' | 'windows';
 
 const OS_TABS: { value: OsTab; label: string }[] = [
@@ -45,6 +59,13 @@ const sectionHeadCls = 'flex items-center gap-2 text-[11px] font-semibold upperc
 export function EdgePackageForm() {
   const { data: profilesData } = useSWR<{ profiles: ProfileRow[] }>('/profiles', fetcher);
   const profiles = profilesData?.profiles ?? [];
+
+  const { data: destinationsData } = useSWR<{ destinations: DestinationRow[] }>('/destinations', fetcher);
+  // Only destinations the edge CLI can forward to: enabled, and a protocol the
+  // CLI supports (C-STORE → cstore, DICOMweb → stow). REST is not a CLI transport.
+  const destinations = (destinationsData?.destinations ?? []).filter(
+    (d) => d.enabled && (d.protocol === 'cstore' || d.protocol === 'dicomweb'),
+  );
 
   // ── Mode selection ────────────────────────────────────────────────────────
   const [modeAnon, setModeAnon]   = useState(false);
@@ -77,12 +98,38 @@ export function EdgePackageForm() {
 
   const isLocal = typeof window !== 'undefined' && window.location.hostname === 'localhost';
 
+  // '__manual__' = type the AI destination by hand; otherwise the id (as a
+  // string) of a saved destination from the AI Destinations tab.
+  const [selectedDest, setSelectedDest] = useState<string>(MANUAL_DEST);
   const [aiTransport, setAiTransport]   = useState('cstore');
   const [aiAe, setAiAe]                 = useState('AI_VENDOR');
   const [aiHost, setAiHost]             = useState(isLocal ? 'localhost' : '');
   const [aiPort, setAiPort]             = useState('11115');
   const [aiUrl, setAiUrl]               = useState('');
   const [reviewRequired, setReviewRequired]                     = useState(false);
+
+  // When a saved destination is picked, mirror its fields into the AI inputs so
+  // the same generate() payload logic works unchanged. Manual entry leaves the
+  // fields editable as before.
+  function applyDestination(value: string) {
+    setSelectedDest(value);
+    if (value === MANUAL_DEST) return;
+    const dest = destinations.find((d) => String(d.id) === value);
+    if (!dest) return;
+    if (dest.protocol === 'dicomweb') {
+      setAiTransport('stow');
+      setAiUrl(dest.endpoint_url ?? '');
+    } else {
+      setAiTransport('cstore');
+      setAiAe(dest.ae_title ?? '');
+      setAiHost(dest.host ?? '');
+      setAiPort(dest.port != null ? String(dest.port) : '');
+    }
+  }
+
+  // Whether the AI transport/detail fields are driven by a saved destination
+  // (read-only) vs. manual entry (editable).
+  const destLocked = selectedDest !== MANUAL_DEST;
   const [ledgerPassphraseRequired, setLedgerPassphraseRequired] = useState(true);
 
   // ── Assurance Gate fields ─────────────────────────────────────────────────
@@ -349,17 +396,50 @@ export function EdgePackageForm() {
 
                 {/* AI destination */}
                 <div>
-                  <div className={sectionHeadCls + ' mb-2'}>
-                    <Cpu className="h-3 w-3" /> AI destination{' '}
-                    <span className="text-slate-400 normal-case font-normal">(optional)</span>
+                  <div className="flex items-center justify-between mb-2">
+                    <div className={sectionHeadCls}>
+                      <Cpu className="h-3 w-3" /> AI destination{' '}
+                      <span className="text-slate-400 normal-case font-normal">(optional)</span>
+                    </div>
+                    <Link
+                      href="/ai-routing/destinations"
+                      className="flex items-center gap-1 text-[11px] font-medium text-indigo-600 hover:text-indigo-500 transition-colors"
+                    >
+                      <Plus className="h-3 w-3" />
+                      Add Destination
+                    </Link>
                   </div>
                   <div className="space-y-3">
+                    {/* Pick a saved destination (from the AI Destinations tab) or
+                        enter one manually. Picking one fills the fields below. */}
+                    <div>
+                      <label className={labelCls}>Use a saved destination</label>
+                      <select
+                        value={selectedDest}
+                        onChange={(e) => applyDestination(e.target.value)}
+                        className={inputCls}
+                      >
+                        <option value={MANUAL_DEST}>Enter manually…</option>
+                        {destinations.map((d) => (
+                          <option key={d.id} value={String(d.id)}>
+                            {d.name} ({d.protocol === 'dicomweb' ? 'STOW-RS' : 'C-STORE'})
+                          </option>
+                        ))}
+                      </select>
+                      {destinations.length === 0 && (
+                        <p className="mt-1 text-[11px] text-slate-500">
+                          No saved destinations yet — add one in the AI Destinations tab, or enter details manually below.
+                        </p>
+                      )}
+                    </div>
+
                     <div className="grid grid-cols-2 gap-3">
                       <div>
                         <label className={labelCls}>Forward transport</label>
                         <select
                           value={aiTransport} onChange={(e) => setAiTransport(e.target.value)}
-                          className={inputCls}
+                          disabled={destLocked}
+                          className={inputCls + (destLocked ? ' opacity-60 cursor-not-allowed' : '')}
                         >
                           {AI_TRANSPORTS.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
                         </select>
@@ -375,17 +455,22 @@ export function EdgePackageForm() {
                     {aiTransport === 'cstore' && (
                       <div className="grid grid-cols-3 gap-3">
                         <input value={aiAe}   onChange={(e) => setAiAe(e.target.value)}   placeholder="AI AE title"
-                          className={inputCls} />
+                          disabled={destLocked} className={inputCls + (destLocked ? ' opacity-60 cursor-not-allowed' : '')} />
                         <input value={aiHost} onChange={(e) => setAiHost(e.target.value)} placeholder="host / IP"
-                          className={inputCls} />
+                          disabled={destLocked} className={inputCls + (destLocked ? ' opacity-60 cursor-not-allowed' : '')} />
                         <input value={aiPort} onChange={(e) => setAiPort(e.target.value)} placeholder="port"
-                          className={inputCls} />
+                          disabled={destLocked} className={inputCls + (destLocked ? ' opacity-60 cursor-not-allowed' : '')} />
                       </div>
                     )}
                     {aiTransport === 'stow' && (
                       <input value={aiUrl} onChange={(e) => setAiUrl(e.target.value)}
                         placeholder="https://ai-vendor/dicomweb"
-                        className={inputCls} />
+                        disabled={destLocked} className={inputCls + (destLocked ? ' opacity-60 cursor-not-allowed' : '')} />
+                    )}
+                    {destLocked && (
+                      <p className="text-[11px] text-slate-500">
+                        Fields are populated from the saved destination. Choose “Enter manually…” to override.
+                      </p>
                     )}
                   </div>
                 </div>
