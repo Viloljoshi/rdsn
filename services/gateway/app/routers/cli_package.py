@@ -371,12 +371,15 @@ Write-Host "Checksum OK"
 
 Unblock-File $binary
 
-$profileLine = "`n`$env:PATH += `";$dir`""
-if (-not (Test-Path $PROFILE)) {{ New-Item -ItemType File -Force -Path $PROFILE | Out-Null }}
-if (-not (Select-String -Path $PROFILE -SimpleMatch $dir -Quiet)) {{
-    Add-Content $PROFILE $profileLine
-    Write-Host "Added $dir to PATH in $PROFILE"
+# Add to the PERSISTENT user PATH (registry) so `rshield.exe` works in BOTH cmd.exe
+# and PowerShell, and in every future terminal — not just the PowerShell profile
+# (which cmd.exe never reads, and which only applies to new PowerShell sessions).
+$userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+if ($userPath -notlike "*$dir*") {{
+    [Environment]::SetEnvironmentVariable('Path', "$userPath;$dir", 'User')
+    Write-Host "Added $dir to your user PATH."
 }}
+# Also update THIS session so the doctor check below can call the binary by name.
 $env:PATH += ";$dir"
 
 Write-Host ""
@@ -384,7 +387,13 @@ Write-Host "Running connectivity check..."
 & $binary doctor
 
 Write-Host ""
-Write-Host "Install complete. To start the agent: rshield.exe agent"
+Write-Host "Install complete."
+Write-Host "To start the agent now (works in THIS window):"
+Write-Host "  Command Prompt:  %USERPROFILE%\\.radiantshield\\rshield.exe agent start"
+Write-Host "  PowerShell:      & '$binary' agent start"
+Write-Host ""
+Write-Host "rshield.exe was added to your PATH. In any NEW cmd or PowerShell window, just run:"
+Write-Host "  rshield.exe agent start"
 {_pixel_hint_ps()}"""
 
 
