@@ -188,3 +188,51 @@ def test_reidentify_skips_none_values():
     # PatientID is blanked (Z) by anonymise; a None re-id value is skipped, so it
     # stays empty rather than being written as the literal "None".
     assert str(ds.PatientID) == ""
+
+
+def test_reidentify_preserves_result_identity_uids():
+    """An AI result (SR) is a NEW object — reidentify must NOT overwrite its own
+    SOPInstanceUID/SeriesInstanceUID/SOPClassUID/Modality with the source study's
+    values, or the PACS drops it as a duplicate of the original instance. But it
+    MUST re-inject StudyInstanceUID (to attach the result to the original study)
+    and the patient PHI. Regression test for the AI round-trip 'instance already
+    stored' bug.
+    """
+    from pydicom.uid import BasicTextSRStorage, generate_uid
+
+    # A result SR with its OWN fresh identity (as the AI vendor produces).
+    sr_sop, sr_series, anon_study = generate_uid(), generate_uid(), generate_uid()
+    meta = FileMetaDataset()
+    meta.MediaStorageSOPClassUID = BasicTextSRStorage
+    meta.MediaStorageSOPInstanceUID = sr_sop
+    meta.TransferSyntaxUID = ExplicitVRLittleEndian
+    sr = FileDataset(None, {}, file_meta=meta, preamble=b"\x00" * 128)
+    sr.SOPClassUID = BasicTextSRStorage
+    sr.SOPInstanceUID = sr_sop
+    sr.SeriesInstanceUID = sr_series
+    sr.StudyInstanceUID = anon_study
+    sr.Modality = "SR"
+    buf = io.BytesIO()
+    sr.save_as(buf, enforce_file_format=True)
+
+    # Ledger PHI map captures the original instance's UIDs (they're in _PHI_TAGS).
+    orig_ct_sop, orig_ct_series = generate_uid(), generate_uid()
+    phi = {
+        "PatientName": "Doe^Jane",
+        "PatientID": "MRN-1",
+        "StudyInstanceUID": "1.2.840.113619.2.55.3.99",  # original study
+        "SOPInstanceUID": orig_ct_sop,        # original CT instance — must NOT clobber the SR
+        "SeriesInstanceUID": orig_ct_series,  # original CT series — must NOT clobber the SR
+        "Modality": "CT",
+        "SOPClassUID": "1.2.840.10008.5.1.4.1.1.2",  # CT Image Storage
+    }
+
+    out = pydicom.dcmread(io.BytesIO(reidentify_dicom(buf.getvalue(), phi)))
+    # The SR keeps its OWN identity (no collision with the source instance).
+    assert str(out.SOPInstanceUID) == sr_sop
+    assert str(out.SeriesInstanceUID) == sr_series
+    assert str(out.SOPClassUID) == BasicTextSRStorage
+    assert str(out.Modality) == "SR"
+    # StudyInstanceUID IS re-attached to the original study, and PHI re-injected.
+    assert str(out.StudyInstanceUID) == "1.2.840.113619.2.55.3.99"
+    assert str(out.PatientName) == "Doe^Jane"
