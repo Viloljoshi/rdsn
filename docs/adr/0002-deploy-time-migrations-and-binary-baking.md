@@ -109,7 +109,9 @@ but ECR was net-new infra. The accepted fix keeps the change minimal **and** sto
 no secret:
 
 - **CI uploads the mac/Windows binaries to a private S3 bucket** (`s3://<bucket>/cli-bin/`)
-  using the existing **GitHub OIDC role** — no stored secret.
+  using an **IAM user's access keys**, stored as GitHub **Secrets** (encrypted, off
+  the server). (An OIDC role would avoid even this; the IAM user was the chosen
+  setup — the key lives only in GitHub Secrets, never in the server `.env`.)
 - **The EC2 deploy `aws s3 sync`s them** into `cli-dist/` before the gateway build,
   authenticated by the **EC2 instance role** — no token, no credentials in `.env`.
   `start.sh` reads only the bucket *name* from `.env` (a name, not a secret).
@@ -119,8 +121,10 @@ no secret:
 - CI also still publishes the binaries to the `cli-latest` GitHub pre-release as a
   human-facing download; the deploy does not depend on it.
 
-This supersedes the `GITHUB_TOKEN` step. One-time setup (AWS): a private S3 bucket,
-`s3:PutObject` on the CI OIDC role, `s3:GetObject`+`s3:ListBucket` on the EC2 instance
-role; repo Variables `CLI_BINARIES_S3_BUCKET` / `CLI_BINARIES_S3_ROLE` / `AWS_REGION`;
-and `CLI_BINARIES_S3_BUCKET` in the EC2 `.env`. No secret anywhere — both ends use
-IAM roles.
+This supersedes the `GITHUB_TOKEN` step. One-time setup (AWS): a private S3 bucket
+(`radiant-cli-store`); `s3:PutObject` on the IAM user used by CI; `s3:GetObject` +
+`s3:ListBucket` on the EC2 instance role. Repo **Secrets** `AWS_ACCESS_KEY_ID` /
+`AWS_SECRET_ACCESS_KEY` (the IAM user's key); repo **Variables**
+`CLI_BINARIES_S3_BUCKET` / `AWS_REGION`; and `CLI_BINARIES_S3_BUCKET` in the EC2
+`.env`. The only stored credential is the CI key in GitHub Secrets — the server
+stays secret-free (instance role).

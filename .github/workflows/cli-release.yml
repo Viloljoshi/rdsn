@@ -88,7 +88,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write   # create/update the GitHub Release
-      id-token: write   # OIDC → assume the AWS S3-upload role (no stored secret)
     steps:
       # Linux is built inside the gateway Dockerfile at deploy time, so it is NOT
       # published here — only the binaries the deploy box can't build itself.
@@ -102,18 +101,21 @@ jobs:
         uses: actions/download-artifact@v4
         with: { name: rshield-windows, path: cli-bin }
 
-      # PRIMARY (deploy): upload to S3. The EC2 deploy's start.sh syncs from here
-      # via the instance role — no token, no secret. Gated on the bucket repo var
-      # so an unconfigured repo / feature branch skips cleanly.
-      - name: Configure AWS credentials via OIDC
+      # PRIMARY (deploy): upload to S3. CI authenticates with an IAM user's access
+      # keys (GitHub Secrets); the EC2 deploy's start.sh later reads from this
+      # bucket via its INSTANCE ROLE (no keys on the box). Gated on the bucket repo
+      # var so an unconfigured repo / feature branch skips cleanly.
+      - name: Configure AWS credentials (IAM user access keys)
         if: ${{ vars.CLI_BINARIES_S3_BUCKET != '' }}
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          # Repo Variables (Settings → Secrets and variables → Actions → Variables):
-          #   CLI_BINARIES_S3_BUCKET — the bucket name
-          #   CLI_BINARIES_S3_ROLE   — IAM role ARN with s3:PutObject on the bucket
+          # Repo Variables (Settings → … → Actions → Variables):
+          #   CLI_BINARIES_S3_BUCKET — the bucket name (e.g. radiant-cli-store)
           #   AWS_REGION             — e.g. ap-south-1
-          role-to-assume: ${{ vars.CLI_BINARIES_S3_ROLE }}
+          # Repo Secrets (Settings → … → Actions → Secrets):
+          #   AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY — the IAM user's key
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ vars.AWS_REGION }}
       - name: Upload to s3://<bucket>/cli-bin/
         if: ${{ vars.CLI_BINARIES_S3_BUCKET != '' }}
