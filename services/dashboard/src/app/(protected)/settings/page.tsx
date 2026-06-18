@@ -114,7 +114,7 @@ export default function SettingsPage() {
   ];
 
   return (
-    <div className="max-w-3xl">
+    <div>
       {/* Page Header */}
       <div className="mb-8">
         <h1 className="page-title">Configuration</h1>
