@@ -780,6 +780,21 @@ def _run_agent(
         expand=True,
         padding=(1, 2),
     ))
+
+    # Warm the OCR + Presidio engines in the background so the FIRST study isn't
+    # delayed by the ~90s model cold-start. Non-blocking; any failure is ignored
+    # (redaction still initialises lazily on first use). Engine logging is quieted
+    # in the anonymiser, so this stays silent.
+    try:
+        import threading
+
+        from radiantshield_anonymiser import pixel_redaction_warm_up
+        threading.Thread(
+            target=pixel_redaction_warm_up, name="pixel-warmup", daemon=True
+        ).start()
+    except Exception:  # noqa: BLE001 — warm-up is best-effort, never block startup
+        pass
+
     from .keystore import PassphraseError
 
     try:

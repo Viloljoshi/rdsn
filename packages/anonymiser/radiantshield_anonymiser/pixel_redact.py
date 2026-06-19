@@ -33,6 +33,7 @@ from __future__ import annotations
 import io
 import logging
 import re
+import threading
 from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
@@ -125,6 +126,10 @@ def _pixel_import_report() -> str:
 
 _ocr = None
 _analyzer = None
+# Guards so the singletons construct exactly once even if a background warm-up
+# thread and a study thread race on first use (double-checked locking below).
+_ocr_lock = threading.Lock()
+_analyzer_lock = threading.Lock()
 # Set once if the OCR engine can't initialise. Latches the pass OFF so we don't
 # retry — and spam a traceback — for every subsequent file/study.
 _ocr_disabled_reason: str | None = None
@@ -139,29 +144,54 @@ def _get_ocr():
     frozen binary (no runtime model download — verified)."""
     global _ocr
     if _ocr is None:
-        from rapidocr_onnxruntime import RapidOCR
-        _ocr = RapidOCR()
+        with _ocr_lock:
+            if _ocr is None:
+                from rapidocr_onnxruntime import RapidOCR
+                _ocr = RapidOCR()
     return _ocr
 
 
 def _get_analyzer():
     global _analyzer
     if _analyzer is None:
-        from presidio_analyzer import AnalyzerEngine
-        from presidio_analyzer.nlp_engine import NlpEngineProvider
+        with _analyzer_lock:
+            if _analyzer is None:
+                # Presidio logs a wall of INFO/WARNING on init — the device line,
+                # every loaded recognizer, and "language not supported" skips —
+                # all on the 'presidio-analyzer' logger. Quiet it to ERROR BEFORE
+                # importing presidio so even import-time logging is suppressed.
+                # (Logging only; no behaviour change.)
+                logging.getLogger("presidio-analyzer").setLevel(logging.ERROR)
 
-        # A bare AnalyzerEngine() defaults to spaCy's LARGE model (en_core_web_lg)
-        # and tries to DOWNLOAD it on first use — which fails in the frozen binary
-        # ("No virtual environment found") and crashes the study. Pin it to the
-        # SMALL model we actually bundle (en_core_web_sm) so it loads offline.
-        provider = NlpEngineProvider(nlp_configuration={
-            "nlp_engine_name": "spacy",
-            "models": [{"lang_code": "en", "model_name": "en_core_web_sm"}],
-        })
-        _analyzer = AnalyzerEngine(
-            nlp_engine=provider.create_engine(), supported_languages=["en"]
-        )
+                from presidio_analyzer import AnalyzerEngine
+                from presidio_analyzer.nlp_engine import NlpEngineProvider
+
+                # A bare AnalyzerEngine() defaults to spaCy's LARGE model
+                # (en_core_web_lg) and tries to DOWNLOAD it on first use — which
+                # fails in the frozen binary ("No virtual environment found") and
+                # crashes the study. Pin it to the SMALL model we bundle
+                # (en_core_web_sm) so it loads offline.
+                provider = NlpEngineProvider(nlp_configuration={
+                    "nlp_engine_name": "spacy",
+                    "models": [{"lang_code": "en", "model_name": "en_core_web_sm"}],
+                })
+                _analyzer = AnalyzerEngine(
+                    nlp_engine=provider.create_engine(), supported_languages=["en"]
+                )
     return _analyzer
+
+
+def warm_up() -> None:
+    """Eagerly construct the OCR + Presidio singletons so the FIRST study doesn't
+    pay the model cold-start (~90s). Best-effort and thread-safe — intended to run
+    in a background thread at agent startup. Never raises."""
+    try:
+        if not is_available():
+            return
+        _get_ocr()
+        _get_analyzer()
+    except Exception:  # noqa: BLE001 — warm-up must never crash the caller
+        logger.debug("pixel-redaction warm-up failed", exc_info=True)
 
 
 # ── Matching helpers ──────────────────────────────────────────────────────────
