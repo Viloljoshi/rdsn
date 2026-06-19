@@ -30,7 +30,6 @@ from .manifest import compute_manifest_hash
 from .pixel_redact import PixelAssessment, RedactionResult, is_available as pixel_redaction_available
 from .pixel_redact import assess_pixel_phi, redact_burned_in_phi
 from .pixel_redact import selftest as pixel_redaction_selftest
-from .pixel_redact import warm_up as pixel_redaction_warm_up
 from .reidentify import reidentify_dicom
 from .tags import (
     _PHI_TAGS,
@@ -61,7 +60,6 @@ __all__ = [
     "assess_pixel_phi",
     "pixel_redaction_available",
     "pixel_redaction_selftest",
-    "pixel_redaction_warm_up",
     "RedactionResult",
     "PixelAssessment",
     "_PHI_TAGS",

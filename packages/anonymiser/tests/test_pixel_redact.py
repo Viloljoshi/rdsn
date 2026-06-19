@@ -267,28 +267,7 @@ def test_selftest_passes_end_to_end():
     assert res.regions_redacted >= 1
 
 
-# ── warm-up + log quieting ────────────────────────────────────────────────────
-
-def test_warm_up_safe_when_deps_absent(monkeypatch):
-    """warm_up() must never raise and must not construct anything when the pixel
-    deps aren't importable (it runs in a background thread at agent startup)."""
-    monkeypatch.setattr(pixel_redact, "is_available", lambda: False)
-    monkeypatch.setattr(pixel_redact, "_ocr", None)
-    monkeypatch.setattr(pixel_redact, "_analyzer", None)
-    pixel_redact.warm_up()  # must not raise
-    assert pixel_redact._ocr is None
-    assert pixel_redact._analyzer is None
-
-
-@pytest.mark.skipif(not pixel_redact.is_available(),
-                    reason="pixel-redaction extra (rapidocr/presidio/cv2) not installed")
-def test_warm_up_constructs_engines():
-    """With deps present, warm_up() eagerly builds both singletons so the first
-    study doesn't pay the cold-start."""
-    pixel_redact.warm_up()
-    assert pixel_redact._ocr is not None
-    assert pixel_redact._analyzer is not None
-
+# ── log quieting ──────────────────────────────────────────────────────────────
 
 @pytest.mark.skipif(not pixel_redact.is_available(),
                     reason="pixel-redaction extra (rapidocr/presidio/cv2) not installed")

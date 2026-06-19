@@ -126,8 +126,8 @@ def _pixel_import_report() -> str:
 
 _ocr = None
 _analyzer = None
-# Guards so the singletons construct exactly once even if a background warm-up
-# thread and a study thread race on first use (double-checked locking below).
+# Guards so the singletons construct exactly once even if two study threads race
+# on first use (double-checked locking below).
 _ocr_lock = threading.Lock()
 _analyzer_lock = threading.Lock()
 # Set once if the OCR engine can't initialise. Latches the pass OFF so we don't
@@ -181,17 +181,6 @@ def _get_analyzer():
     return _analyzer
 
 
-def warm_up() -> None:
-    """Eagerly construct the OCR + Presidio singletons so the FIRST study doesn't
-    pay the model cold-start (~90s). Best-effort and thread-safe — intended to run
-    in a background thread at agent startup. Never raises."""
-    try:
-        if not is_available():
-            return
-        _get_ocr()
-        _get_analyzer()
-    except Exception:  # noqa: BLE001 — warm-up must never crash the caller
-        logger.debug("pixel-redaction warm-up failed", exc_info=True)
 
 
 # ── Matching helpers ──────────────────────────────────────────────────────────

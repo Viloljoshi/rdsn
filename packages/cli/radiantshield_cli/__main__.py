@@ -565,7 +565,7 @@ def doctor() -> None:
     any_fail = False
     any_warn = False
     # Spinner covers the heavy import (pynetdicom) + the network C-ECHO probes.
-    with console.status("[dim]Checking connectivity…[/]", spinner="arc"):
+    with console.status("[dim]Checking connectivity…[/]", spinner="dots", refresh_per_second=20):
         from . import provision
 
         results = provision.doctor(cfg)
@@ -738,7 +738,7 @@ def _run_agent(
     """Start the resident relay agent and block until Ctrl-C."""
     cfg = load_config()
     _configure_agent_logging(verbose)
-    with console.status("[dim]Starting edge agent…[/]", spinner="arc"):
+    with console.status("[dim]Starting edge agent…[/]", spinner="dots", refresh_per_second=20):
         from . import agent as agent_mod
 
         a = agent_mod.Agent(
@@ -780,20 +780,6 @@ def _run_agent(
         expand=True,
         padding=(1, 2),
     ))
-
-    # Warm the OCR + Presidio engines in the background so the FIRST study isn't
-    # delayed by the ~90s model cold-start. Non-blocking; any failure is ignored
-    # (redaction still initialises lazily on first use). Engine logging is quieted
-    # in the anonymiser, so this stays silent.
-    try:
-        import threading
-
-        from radiantshield_anonymiser import pixel_redaction_warm_up
-        threading.Thread(
-            target=pixel_redaction_warm_up, name="pixel-warmup", daemon=True
-        ).start()
-    except Exception:  # noqa: BLE001 — warm-up is best-effort, never block startup
-        pass
 
     from .keystore import PassphraseError
 

@@ -65,8 +65,10 @@ class StudyResult:
         return not self.phi_violations
 
 
-# One-time guard so the "OCR unavailable" warning is loud but not spammed per file.
+# One-time guards: the "OCR unavailable" warning and the "loading models" notice
+# each fire at most once, not per file.
 _PIXEL_DEPS_WARNED = False
+_PIXEL_LOAD_NOTED = False
 
 
 def _maybe_redact_pixels(anon_bytes: bytes, phi: dict) -> tuple[bytes, bool, int]:
@@ -77,11 +79,11 @@ def _maybe_redact_pixels(anon_bytes: bytes, phi: dict) -> tuple[bytes, bool, int
     wrong, the original bytes are returned unchanged and did_the_pass_run=False —
     the study is never dropped over a pixel hiccup.
 
-    Note: the edge agent runs a startup self-test and refuses to start if the OCR
-    stack is non-functional, so on a healthy edge this never silently no-ops. The
-    warning below is the backstop for any other entry point (bulk import, etc.).
+    Note: the OCR/Presidio models load lazily on the FIRST study (one-time,
+    ~1-2 min). A notice is logged just before that load so the gap is explained
+    rather than looking like a hang.
     """
-    global _PIXEL_DEPS_WARNED
+    global _PIXEL_DEPS_WARNED, _PIXEL_LOAD_NOTED
     try:
         from radiantshield_anonymiser import pixel_redaction_available, redact_burned_in_phi
     except Exception:  # noqa: BLE001
@@ -98,6 +100,12 @@ def _maybe_redact_pixels(anon_bytes: bytes, phi: dict) -> tuple[bytes, bool, int
                            "metadata-anonymised, but a build with the pixel stack is required for "
                            "full anonymisation.")
         return anon_bytes, False, 0
+    if not _PIXEL_LOAD_NOTED:
+        # The first study triggers the one-time OCR + Presidio model load (~1-2 min).
+        # Announce it so the gap between "received" and "anonymised" is explained.
+        _PIXEL_LOAD_NOTED = True
+        logger.info("First study: loading burnt-in redaction models (OCR + PII) — "
+                    "one-time, this can take ~1-2 min...")
     try:
         res = redact_burned_in_phi(anon_bytes, phi)
     except Exception:  # noqa: BLE001 — fail-safe: keep metadata-only output

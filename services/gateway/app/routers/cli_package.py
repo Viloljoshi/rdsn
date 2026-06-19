@@ -295,8 +295,10 @@ printf '%s' "$PROFILES_B64" | base64 -d > "$HOME/.radiantshield/profiles.toml"
 printf '%s' "$EDGE_TOKEN"          > "$HOME/.radiantshield/token"
 chmod 600 "$HOME/.radiantshield/token" "$HOME/.radiantshield/config.toml"
 
-echo "Downloading rshield binary..."
-curl -fsSL "$BINARY_URL" -o "$HOME/.radiantshield/rshield"
+echo "Downloading rshield binary (~180 MB)..."
+# --progress-bar shows a live download bar (drop -s/silent, keep -fSL for
+# fail-on-error + follow-redirects).
+curl -fSL --progress-bar "$BINARY_URL" -o "$HOME/.radiantshield/rshield"
 chmod +x "$HOME/.radiantshield/rshield"
 
 echo "Verifying checksum..."
@@ -357,8 +359,11 @@ New-Item -ItemType Directory -Force -Path $dir | Out-Null
 [System.Convert]::FromBase64String('{profiles_b64}') | Set-Content "$dir\\profiles.toml" -Encoding Byte
 [System.Text.Encoding]::ASCII.GetBytes('{edge_token}') | Set-Content "$dir\\token" -Encoding Byte
 
-Write-Host "Downloading rshield.exe..."
-Invoke-WebRequest '{binary_url}' -OutFile $binary
+Write-Host "Downloading rshield.exe (~180 MB)..."
+# curl.exe --progress-bar = fast download + a live bar. (Invoke-WebRequest's
+# default progress UI throttles large downloads badly.) curl.exe ships with Win10+
+# and is already used by the install one-liner, so it's present.
+curl.exe -fSL --progress-bar '{binary_url}' -o "$binary"
 
 Write-Host "Verifying checksum..."
 $hash     = (Get-FileHash $binary -Algorithm SHA256).Hash.ToLower()
