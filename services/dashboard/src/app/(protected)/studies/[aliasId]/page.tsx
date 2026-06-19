@@ -156,9 +156,14 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
     'ai_result_received', 'ai_result_available', 'ai_result_delivered', 'ai_result_failed',
   ]);
 
-  // Anonymised file exists for all statuses that come after anonymisation completes.
+  // The anonymised ZIP is uploaded the moment anonymisation completes and persists
+  // through every later status, so download is allowed for all of them. Only
+  // pre-anonymisation states (receiving/anonymising) and `blocked` (PHI found →
+  // nothing uploaded) are excluded.
   const DOWNLOAD_ALLOWED_STATUSES = new Set([
     'anonymised', 'delivered',
+    'pending_review', 'forwarding', 'forwarded', 'forwarding_failed',
+    'results_received', 'reidentifying', 'ai_completed',
     'restoring', 'restored',
     'ai_result_received', 'ai_result_available', 'ai_result_delivered', 'ai_result_failed',
   ]);
@@ -548,7 +553,7 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
                   <p className="text-[11px] text-slate-500 mt-0.5">
                     {canDownload
                       ? 'Anonymised study file is ready for download.'
-                      : 'Available once the study reaches \u201canonymised\u201d or \u201cdelivered\u201d status.'}
+                      : 'Available once anonymisation completes.'}
                   </p>
                 </div>
                 <button
