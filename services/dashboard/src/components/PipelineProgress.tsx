@@ -33,34 +33,40 @@ export const AI_ROUTING_STATUSES = new Set([
   'ai_result_received', 'ai_result_available', 'ai_result_delivered', 'ai_result_failed',
 ]);
 
+// Single concise end-to-end row for the AI-routing journey. Received + Anonymised
+// are always already done by the time a study is in this branch, so they lead in
+// as completed context before the AI-specific stages.
 const AI_STEPS = [
-  { key: 'pending_review',   label: 'Review',     icon: '04' },
-  { key: 'forwarding',       label: 'Forwarding', icon: '05' },
-  { key: 'forwarded',        label: 'Forwarded',  icon: '06' },
-  { key: 'results_received', label: 'Results',    icon: '07' },
-  { key: 'reidentifying',    label: 'Re-id',      icon: '08' },
-  { key: 'ai_completed',     label: 'Complete',   icon: '09' },
+  { key: 'received',     label: 'Received',         icon: '01' },
+  { key: 'anonymised',   label: 'Anonymised',       icon: '02' },
+  { key: 'forwarded_ai', label: 'Forwarded to AI',  icon: '03' },
+  { key: 'ai_results',   label: 'AI Results',       icon: '04' },
+  { key: 'reidentified', label: 'Re-identified',    icon: '05' },
+  { key: 'returned',     label: 'Returned to PACS', icon: '06' },
 ];
 
+// Maps a backend status to the index of the step that is currently *active*.
+// Earlier steps render complete; later steps render as future.
 const AI_STEP_ORDER: Record<string, number> = {
-  pending_review: 0,
-  forwarding: 1,
-  forwarded: 2,
-  results_received: 3,
-  reidentifying: 4,
-  ai_completed: 5,
-  // Terminal failure — shows at step 1 (forwarding) as error
-  forwarding_failed: 1,
-  blocked: 0,
-  // AI result statuses — full assurance pipeline is complete; all steps shown as complete
+  pending_review: 2,    // held before forwarding → "Forwarded to AI" pending
+  forwarding: 2,        // forwarding to AI
+  forwarded: 3,         // sent; awaiting AI results
+  results_received: 4,  // results in; re-identifying next
+  reidentifying: 4,     // re-identifying locally
+  // Fully done — map past the last index so every step shows complete.
+  ai_completed: 6,
   ai_result_received: 6,
   ai_result_available: 6,
   ai_result_delivered: 6,
-  ai_result_failed: 6,
+  // Terminal failures — shown as an error on the relevant step.
+  forwarding_failed: 2, // failed to forward → error on "Forwarded to AI"
+  ai_result_failed: 5,  // failed on return → error on "Returned to PACS"
+  blocked: 1,           // residual PHI → error on "Anonymised"
 };
 
-const AI_IN_PROGRESS = new Set(['pending_review', 'forwarding', 'reidentifying']);
-const AI_FAILED = new Set(['forwarding_failed', 'blocked']);
+// Step keys that show a spinner while they are the active step (waiting stages).
+const AI_IN_PROGRESS = new Set(['forwarded_ai', 'ai_results', 'reidentified']);
+const AI_FAILED = new Set(['forwarding_failed', 'blocked', 'ai_result_failed']);
 
 interface PipelineProgressProps {
   status: string;
@@ -182,31 +188,6 @@ function AiPipelineProgress({ status }: PipelineProgressProps) {
 
   return (
     <div className="w-full" aria-label="AI routing pipeline progress" data-testid="ai-pipeline-progress">
-      {/* First 3 steps are the standard prefix (received → assuring → assured) */}
-      <div className="flex items-center mb-2">
-        {['Received', 'Assuring', 'Assured'].map((label, idx) => (
-          <div key={label} className="flex-1 flex flex-col items-center">
-            <div className="w-full flex items-center">
-              <div className={`flex-1 h-[2px] ${idx === 0 ? 'invisible' : 'bg-gradient-to-r from-teal-500 to-cyan-500'}`} />
-              <div className="relative w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center text-[11px] font-bold flex-shrink-0 bg-gradient-to-br from-teal-500 to-cyan-600 text-white shadow-md shadow-teal-500/25" data-testid={`step-ai-prefix-${idx}`}>
-                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                </svg>
-              </div>
-              <div className={`flex-1 h-[2px] bg-gradient-to-r from-cyan-500 to-teal-500`} />
-            </div>
-            <span className="mt-2.5 text-[10px] sm:text-[11px] font-semibold tracking-wide text-slate-700">{label}</span>
-          </div>
-        ))}
-      </div>
-
-      {/* AI branch label */}
-      <div className="flex items-center gap-2 mb-2 px-1">
-        <div className="flex-1 h-px bg-slate-200" />
-        <span className="text-[10px] font-semibold uppercase tracking-[0.15em] text-teal-600/80 px-2">AI Routing</span>
-        <div className="flex-1 h-px bg-slate-200" />
-      </div>
-
       <div className="flex items-start">
         {AI_STEPS.map((step, idx) => {
           const isComplete = !isFailed && idx < currentIdx;
@@ -257,13 +238,11 @@ function AiPipelineProgress({ status }: PipelineProgressProps) {
                   {step.label}
                 </span>
                 {isError && (
-                  <span className="block text-[10px] text-rose-600 font-bold mt-0.5 uppercase tracking-wider" data-testid="failed-label">
-                    Failed
-                  </span>
-                )}
-                {status === 'blocked' && idx === 0 && (
-                  <span className="block text-[10px] text-rose-600 font-bold mt-0.5 uppercase tracking-wider" data-testid="blocked-label">
-                    Blocked
+                  <span
+                    className="block text-[10px] text-rose-600 font-bold mt-0.5 uppercase tracking-wider"
+                    data-testid={status === 'blocked' ? 'blocked-label' : 'failed-label'}
+                  >
+                    {status === 'blocked' ? 'Blocked' : 'Failed'}
                   </span>
                 )}
               </div>

@@ -69,17 +69,22 @@ describe('PipelineProgress', () => {
     expect(screen.getByText('Anonymised')).toBeInTheDocument();
   });
 
-  // AI routing studies — assurance labels
-  it('shows "Assuring" and "Assured" prefix labels for pending_review status', () => {
+  // AI routing studies — concise single-row end-to-end stepper
+  it('renders the concise AI stepper for pending_review status', () => {
     render(<PipelineProgress status="pending_review" />);
-    expect(screen.getByText('Assuring')).toBeInTheDocument();
-    expect(screen.getByText('Assured')).toBeInTheDocument();
+    expect(screen.getByText('Received')).toBeInTheDocument();
+    expect(screen.getByText('Forwarded to AI')).toBeInTheDocument();
+    expect(screen.getByText('Returned to PACS')).toBeInTheDocument();
+    expect(screen.queryByText('Assuring')).toBeNull();
+    expect(screen.queryByText('Assured')).toBeNull();
   });
 
-  it('shows "Assuring" and "Assured" prefix labels for forwarding status', () => {
+  it('renders the concise AI stepper for forwarding status', () => {
     render(<PipelineProgress status="forwarding" />);
-    expect(screen.getByText('Assuring')).toBeInTheDocument();
-    expect(screen.getByText('Assured')).toBeInTheDocument();
+    expect(screen.getByText('Forwarded to AI')).toBeInTheDocument();
+    expect(screen.getByText('AI Results')).toBeInTheDocument();
+    expect(screen.queryByText('Assuring')).toBeNull();
+    expect(screen.queryByText('Assured')).toBeNull();
   });
 
   // ai_result_* statuses — must render AI pipeline, not standard
@@ -105,10 +110,11 @@ describe('PipelineProgress', () => {
     expect(screen.getByTestId('ai-pipeline-progress')).toBeInTheDocument();
   });
 
-  it('shows "Assuring"/"Assured" prefix labels for ai_result_received', () => {
+  it('renders the concise AI stepper (no Assuring/Assured prefix) for ai_result_received', () => {
     render(<PipelineProgress status="ai_result_received" />);
-    expect(screen.getByText('Assuring')).toBeInTheDocument();
-    expect(screen.getByText('Assured')).toBeInTheDocument();
+    expect(screen.getByText('Returned to PACS')).toBeInTheDocument();
+    expect(screen.queryByText('Assuring')).toBeNull();
+    expect(screen.queryByText('Assured')).toBeNull();
   });
 
   // forwarding_failed regression — must still show error state (not all-complete)
