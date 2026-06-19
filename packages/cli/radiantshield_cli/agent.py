@@ -92,6 +92,45 @@ class Agent:
     def _is_result(ds: pydicom.Dataset) -> bool:
         return str(getattr(ds, "SOPClassUID", "")) in RESULT_SOP_CLASSES
 
+    def _report_status(
+        self, *, alias_id: str, alias_study_uid: str, status: str,
+        files: int = 0, modality: str | None = None,
+    ) -> None:
+        """Best-effort study-status push so the dashboard pipeline tracks each AI
+        stage. Failures here must never break anonymise/forward/return — the study
+        has already been handled; only the dashboard's progress bar would lag."""
+        if self._client is None:
+            return
+        try:
+            self._client.report_status({
+                "alias_id": alias_id,
+                "alias_study_uid": alias_study_uid,
+                "status": status,
+                "files_received": files,
+                "modality": modality,
+            })
+        except Exception:  # noqa: BLE001
+            logger.debug("status report %r failed for %s", status, alias_id[:8], exc_info=True)
+
+    def _result_aliases(self, datasets: list[pydicom.Dataset]) -> dict[str, str]:
+        """Map each result study's anonymised UID → public alias_id (deduped).
+
+        Results carry ``alias_study_uid`` as their StudyInstanceUID; the dashboard
+        keys studies by ``alias_id``, so we resolve it via the local ledger. Studies
+        with no ledger entry are skipped (they can't be re-identified anyway)."""
+        out: dict[str, str] = {}
+        if self._ledger is None:
+            return out
+        for ds in datasets:
+            study_uid = str(getattr(ds, "StudyInstanceUID", "") or "")
+            if not study_uid or study_uid in out:
+                continue
+            try:
+                out[study_uid] = self._ledger.alias_id_by_study_uid(self.cfg.org_id, study_uid)
+            except ledger_mod.LedgerNotFound:
+                continue
+        return out
+
     def _process_study(self, datasets: list[pydicom.Dataset], source_ae: str | None) -> None:
         # Route: an AI result (SR/SEG/GSPS) → re-identify + return; otherwise an
         # image study from the PACS → anonymise + upload + forward to AI.
@@ -132,14 +171,22 @@ class Agent:
                  "  ·  alias [yellow]%s[/]", result.file_count, result.alias_id[:8])
 
         # Forward the anonymised study to the AI vendor (Phase 2), unless held.
+        report = lambda status: self._report_status(  # noqa: E731 — local status shim
+            alias_id=result.alias_id, alias_study_uid=result.alias_study_uid,
+            status=status, files=result.file_count, modality=result.modality,
+        )
         if self.cfg.review_required:
+            report("pending_review")
             log.info("[yellow]⏸[/] [yellow]%s[/] held for review [dim]— not forwarded to AI[/]",
                      result.alias_id[:8])
         elif self.cfg.ai_transport != "none":
+            report("forwarding")
             if forwarder.forward_to_ai(self.cfg, result.files):
+                report("forwarded")
                 log.info("[green]✓[/] forwarded [yellow]%s[/] [green]→ AI[/] [dim](%s)[/]",
                          result.alias_id[:8], self.cfg.ai_transport)
             else:
+                report("forwarding_failed")
                 log.error("[red]✗[/] forward to AI failed for [yellow]%s[/]", result.alias_id[:8])
 
     # ── result return (AI → re-identify locally → hospital PACS) ──────────────
@@ -151,9 +198,22 @@ class Agent:
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Could not serialise AI result instance: %s", exc)
         log.info("[cyan]◂[/] AI result received from [magenta]%s[/]", source_ae or "?")
+
+        # Surface the inbound AI-result stages on the dashboard. Keyed per study by
+        # alias_id (resolved from the result's anonymised StudyInstanceUID).
+        aliases = self._result_aliases(datasets)
+        for study_uid, alias_id in aliases.items():
+            self._report_status(alias_id=alias_id, alias_study_uid=study_uid, status="results_received")
+        for study_uid, alias_id in aliases.items():
+            self._report_status(alias_id=alias_id, alias_study_uid=study_uid, status="reidentifying")
+
         delivered, failed = returner.reidentify_and_return(self.cfg, self._ledger, raw)
         self.stats["relayed_out"] += delivered
         self.stats["relayed_out_failed"] += failed
+
+        final = "ai_completed" if failed == 0 else "ai_result_failed"
+        for study_uid, alias_id in aliases.items():
+            self._report_status(alias_id=alias_id, alias_study_uid=study_uid, status=final)
         marker = "[green]✓[/]" if failed == 0 else "[yellow]![/]"
         log.info("%s re-identified [green]→ returned to PACS[/]  ·  "
                  "[bold]%d[/] delivered, %d failed", marker, delivered, failed)
