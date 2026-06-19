@@ -6,8 +6,42 @@ import Link from 'next/link';
 import { apiFetch, fetcher } from '@/lib/api-client';
 import {
   Terminal, Server, ShieldCheck, Loader2, AlertTriangle,
-  Cpu, Package, Copy, Check, Clock, Plus, Shield,
+  Cpu, Package, Copy, Check, Clock, Plus, Shield, Info,
 } from 'lucide-react';
+
+/**
+ * Info icon with a custom, instant hover/focus tooltip.
+ *
+ * Uses CSS group-hover (and focus-within for keyboard/touch) instead of the
+ * browser's native `title` attribute, which has a ~1s delay and no styling.
+ * The popover appears immediately and is themed to match the dashboard.
+ */
+function InfoTip({ text }: { text: string }) {
+  return (
+    <span className="group relative inline-flex align-middle">
+      <button
+        type="button"
+        aria-label={text}
+        className="inline-flex cursor-help text-slate-400 hover:text-teal-600 focus:text-teal-600 focus:outline-none transition-colors"
+      >
+        <Info className="h-3.5 w-3.5" />
+      </button>
+      <span
+        role="tooltip"
+        className="pointer-events-none absolute left-1/2 bottom-full z-20 mb-2 w-56 -translate-x-1/2
+                   rounded-lg bg-slate-800 px-3 py-2 text-[11px] font-normal normal-case tracking-normal
+                   leading-relaxed text-white shadow-lg opacity-0 invisible
+                   transition-opacity duration-100
+                   group-hover:opacity-100 group-hover:visible
+                   group-focus-within:opacity-100 group-focus-within:visible"
+      >
+        {text}
+        {/* little arrow */}
+        <span className="absolute left-1/2 top-full -translate-x-1/2 -mt-px border-4 border-transparent border-t-slate-800" />
+      </span>
+    </span>
+  );
+}
 
 const AI_TRANSPORTS = [
   { value: 'none', label: "None — don't forward" },
@@ -36,6 +70,34 @@ interface DestinationRow {
 // Sentinel value for the "type it manually" choice in the destination picker.
 const MANUAL_DEST = '__manual__';
 
+// ─────────────────────────────────────────────────────────────────────────────
+// ⚠️ TEMPORARY TEST DEFAULTS — REMOVE BEFORE PRODUCTION RELEASE ⚠️
+//
+// These prefill the form with the team's shared Tailscale/Orthanc test pipeline
+// (see llm-dicom-vendor/GUIDE-orthanc-and-ai-vendor.md) so testers don't retype
+// the same values for every edge build. They are NOT sensible production
+// defaults — a real hospital sets its own PACS/AI endpoints.
+//
+//   • PACS   → shared Orthanc test PACS (re-identified results return here)
+//   • AI     → LLM AI vendor over Tailscale (anonymised studies forwarded here).
+//              ai.host is the vendor host's `tailscale ip -4` and changes if the
+//              vendor moves machines — update it here when that happens.
+//
+// To remove later: delete this block and restore the original empty/neutral
+// useState initialisers (siteName '', pacs '', aiHost localhost-or-empty, etc.).
+// ─────────────────────────────────────────────────────────────────────────────
+// Typed as plain strings (no `as const`) so the useState setters that also
+// receive arbitrary user/destination values type-check cleanly.
+const TEST_DEFAULTS: {
+  siteName: string;
+  pacs: { ae: string; host: string; port: string };
+  ai: { transport: string; ae: string; host: string; port: string };
+} = {
+  siteName: 'general-hospital',
+  pacs: { ae: 'ORTHANC', host: '43.204.219.199', port: '4242' },
+  ai:   { transport: 'cstore', ae: 'LLM_VENDOR', host: '100.102.159.70', port: '11120' },
+};
+
 type OsTab = 'mac_arm64' | 'mac_intel' | 'linux' | 'windows';
 
 const OS_TABS: { value: OsTab; label: string }[] = [
@@ -44,6 +106,26 @@ const OS_TABS: { value: OsTab; label: string }[] = [
   { value: 'linux',     label: 'Linux' },
   { value: 'windows',   label: 'Windows' },
 ];
+
+/**
+ * Best-effort guess of the visitor's OS from the browser, used to pre-select the
+ * matching install-command tab. The user can always switch tabs manually.
+ *
+ * Caveat: browsers can't reliably tell Apple Silicon from Intel Macs (both report
+ * "MacIntel"), so any Mac defaults to Apple Silicon — the common case for recent
+ * hardware. Returns null when undetectable (SSR / unknown UA) so the caller keeps
+ * its existing default.
+ */
+function detectOsTab(): OsTab | null {
+  if (typeof navigator === 'undefined') return null;
+  const ua = `${navigator.userAgent} ${navigator.platform ?? ''}`.toLowerCase();
+  if (ua.includes('win')) return 'windows';
+  // Check Mac before Linux: "X11; Linux" never matches mac, but iPadOS reports
+  // as Mac — treating it as macOS arm64 is the closest sensible mapping.
+  if (ua.includes('mac') || ua.includes('iphone') || ua.includes('ipad')) return 'mac_arm64';
+  if (ua.includes('linux') || ua.includes('x11')) return 'linux';
+  return null;
+}
 
 const inputCls = 'w-full rounded-lg bg-white border border-slate-300 px-3 py-2 text-[13px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-500/30';
 const labelCls = 'block text-[12px] font-medium text-slate-600 mb-1';
@@ -72,7 +154,8 @@ export function EdgePackageForm() {
   const [modeGate, setModeGate]   = useState(false);
 
   // ── Connection (always required) ──────────────────────────────────────────
-  const [siteName, setSiteName]     = useState('');
+  // NOTE: siteName seeded from TEST_DEFAULTS (temporary — see block at top).
+  const [siteName, setSiteName]     = useState(TEST_DEFAULTS.siteName);
   // Default to the platform's configured public gateway URL — the same one the
   // rest of the dashboard uses for every API call (baked in at build time from
   // NEXT_PUBLIC_API_URL). On deploy, set NEXT_PUBLIC_API_URL in .env and this is
@@ -82,9 +165,10 @@ export function EdgePackageForm() {
   );
 
   // ── Anonymisation fields ──────────────────────────────────────────────────
-  const [pacsAe, setPacsAe]         = useState('');
-  const [pacsHost, setPacsHost]     = useState('');
-  const [pacsPort, setPacsPort]     = useState('11112');
+  // NOTE: PACS seeded from TEST_DEFAULTS (temporary — see block at top).
+  const [pacsAe, setPacsAe]         = useState(TEST_DEFAULTS.pacs.ae);
+  const [pacsHost, setPacsHost]     = useState(TEST_DEFAULTS.pacs.host);
+  const [pacsPort, setPacsPort]     = useState(TEST_DEFAULTS.pacs.port);
   const [edgeAe, setEdgeAe]         = useState('RS_EDGE');
   const [edgePort, setEdgePort]     = useState('11119');
   const [selectedProfile, setSelectedProfile] = useState<string>('');
@@ -96,15 +180,15 @@ export function EdgePackageForm() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profiles]);
 
-  const isLocal = typeof window !== 'undefined' && window.location.hostname === 'localhost';
-
   // '__manual__' = type the AI destination by hand; otherwise the id (as a
   // string) of a saved destination from the AI Destinations tab.
   const [selectedDest, setSelectedDest] = useState<string>(MANUAL_DEST);
-  const [aiTransport, setAiTransport]   = useState('cstore');
-  const [aiAe, setAiAe]                 = useState('AI_VENDOR');
-  const [aiHost, setAiHost]             = useState(isLocal ? 'localhost' : '');
-  const [aiPort, setAiPort]             = useState('11115');
+  // NOTE: AI destination seeded from TEST_DEFAULTS (temporary — see block at top).
+  // ai.host is the vendor's Tailscale IP and may need updating per host machine.
+  const [aiTransport, setAiTransport]   = useState<string>(TEST_DEFAULTS.ai.transport);
+  const [aiAe, setAiAe]                 = useState(TEST_DEFAULTS.ai.ae);
+  const [aiHost, setAiHost]             = useState(TEST_DEFAULTS.ai.host);
+  const [aiPort, setAiPort]             = useState(TEST_DEFAULTS.ai.port);
   const [aiUrl, setAiUrl]               = useState('');
   const [reviewRequired, setReviewRequired]                     = useState(false);
 
@@ -134,7 +218,9 @@ export function EdgePackageForm() {
 
   // ── Assurance Gate fields ─────────────────────────────────────────────────
   const [gateAe, setGateAe]     = useState('RS_GATE');
-  const [gatePort, setGatePort] = useState('11120');
+  // 11121 (not 11120) so it never collides with the Edge listen port (11119) or
+  // the AI vendor port (11120) when the gate runs on the same host.
+  const [gatePort, setGatePort] = useState('11121');
 
   // ── UI state ──────────────────────────────────────────────────────────────
   const [status, setStatus] = useState<'idle' | 'building' | 'done' | 'error'>('idle');
@@ -208,6 +294,10 @@ export function EdgePackageForm() {
 
       const data = await res.json();
       setCommands({ mac_arm64: data.mac_arm64, mac_intel: data.mac_intel, linux: data.linux, windows: data.windows });
+      // Auto-select the tab matching the visitor's OS so they don't have to hunt
+      // for it; falls back to the current tab when the OS can't be detected.
+      const detected = detectOsTab();
+      if (detected) setActiveTab(detected);
       setStatus('done');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unknown error');
@@ -296,16 +386,22 @@ export function EdgePackageForm() {
               </div>
 
               <div>
-                <label className={labelCls}>Site name</label>
+                <label className={labelCls + ' inline-flex items-center gap-1.5'}>
+                  Site name
+                  <InfoTip text="A short identifier for this hospital/edge (e.g. general-hospital). Used to label the edge in the dashboard; lowercase, no spaces." />
+                </label>
                 <input
                   value={siteName} onChange={(e) => setSiteName(e.target.value)}
-                  placeholder="general-hospital"
+                  placeholder="e.g. general-hospital"
                   className={inputCls}
                 />
               </div>
 
               <div>
-                <label className={labelCls}>Platform gateway URL</label>
+                <label className={labelCls + ' inline-flex items-center gap-1.5'}>
+                  Platform gateway URL
+                  <InfoTip text="The public address of the RadiantShield platform the edge phones home to. Defaults to this dashboard's configured gateway; change only for a non-standard endpoint." />
+                </label>
                 <input
                   value={gatewayUrl} onChange={(e) => setGatewayUrl(e.target.value)}
                   placeholder="https://radiantshield.example.com:8000"
@@ -329,21 +425,43 @@ export function EdgePackageForm() {
                 <div>
                   <div className={sectionHeadCls + ' mb-2'}>
                     <Server className="h-3 w-3" /> Hospital PACS (for return-to-PACS)
+                    <InfoTip text="The hospital PACS that re-identified results are sent back to via DICOM C-STORE. Enter its AE title, host/IP, and port. Leave blank if the edge should not return studies to a PACS." />
                   </div>
                   <div className="grid grid-cols-3 gap-3">
-                    <input value={pacsAe}   onChange={(e) => setPacsAe(e.target.value)}   placeholder="AE title (HOROS)"
-                      className={inputCls} />
-                    <input value={pacsHost} onChange={(e) => setPacsHost(e.target.value)} placeholder="host / IP"
-                      className={inputCls} />
-                    <input value={pacsPort} onChange={(e) => setPacsPort(e.target.value)} placeholder="port"
-                      className={inputCls} />
+                    <div>
+                      <label className={labelCls + ' inline-flex items-center gap-1.5'}>
+                        AE title
+                        <InfoTip text="The DICOM Application Entity title of the hospital PACS that results return to (e.g. ORTHANC)." />
+                      </label>
+                      <input value={pacsAe}   onChange={(e) => setPacsAe(e.target.value)}   placeholder="e.g. ORTHANC"
+                        className={inputCls} />
+                    </div>
+                    <div>
+                      <label className={labelCls + ' inline-flex items-center gap-1.5'}>
+                        Host / IP
+                        <InfoTip text="Hostname or IP address of the hospital PACS server." />
+                      </label>
+                      <input value={pacsHost} onChange={(e) => setPacsHost(e.target.value)} placeholder="e.g. 43.204.219.199"
+                        className={inputCls} />
+                    </div>
+                    <div>
+                      <label className={labelCls + ' inline-flex items-center gap-1.5'}>
+                        Port
+                        <InfoTip text="DICOM port the PACS listens on (Orthanc default: 4242)." />
+                      </label>
+                      <input value={pacsPort} onChange={(e) => setPacsPort(e.target.value)} placeholder="e.g. 4242"
+                        className={inputCls} />
+                    </div>
                   </div>
                 </div>
 
                 {/* Edge AE */}
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className={labelCls}>Edge AE title</label>
+                    <label className={labelCls + ' inline-flex items-center gap-1.5'}>
+                      Edge AE title
+                      <InfoTip text="The DICOM Application Entity title the edge listens as. Your PACS uses this to send studies to the edge. Max 16 characters." />
+                    </label>
                     <input
                       value={edgeAe} onChange={(e) => setEdgeAe(e.target.value)} maxLength={16}
                       className={inputCls}
@@ -351,10 +469,13 @@ export function EdgePackageForm() {
                     <p className="mt-1 text-[11px] text-slate-500">Max 16 chars (DICOM limit)</p>
                   </div>
                   <div>
-                    <label className={labelCls}>Edge listen port</label>
+                    <label className={labelCls + ' inline-flex items-center gap-1.5'}>
+                      Edge listen port
+                      <InfoTip text="The TCP port the edge's C-STORE listener binds to (also where AI results return). Must be open on the edge machine and reachable by your PACS." />
+                    </label>
                     <input
                       value={edgePort} onChange={(e) => setEdgePort(e.target.value)}
-                      placeholder="11119"
+                      placeholder="e.g. 11119"
                       className={inputCls}
                     />
                   </div>
@@ -365,6 +486,7 @@ export function EdgePackageForm() {
                   <div className="flex items-center justify-between mb-2">
                     <div className={sectionHeadCls}>
                       <ShieldCheck className="h-3 w-3" /> Anonymisation profile to bake
+                      <InfoTip text="The de-identification ruleset baked into this edge. Studies are anonymised per this profile before leaving the hospital. Manage profiles in the Profiles tab." />
                     </div>
                     <Link
                       href="/ai-routing/profiles"
@@ -400,6 +522,7 @@ export function EdgePackageForm() {
                     <div className={sectionHeadCls}>
                       <Cpu className="h-3 w-3" /> AI destination{' '}
                       <span className="text-slate-400 normal-case font-normal">(optional)</span>
+                      <InfoTip text="Where anonymised studies are forwarded for AI analysis. Pick a saved destination or enter one manually. Leave transport as 'None' to skip forwarding." />
                     </div>
                     <Link
                       href="/ai-routing/destinations"
@@ -413,7 +536,10 @@ export function EdgePackageForm() {
                     {/* Pick a saved destination (from the AI Destinations tab) or
                         enter one manually. Picking one fills the fields below. */}
                     <div>
-                      <label className={labelCls}>Use a saved destination</label>
+                      <label className={labelCls + ' inline-flex items-center gap-1.5'}>
+                        Use a saved destination
+                        <InfoTip text="Pick a destination saved in the AI Destinations tab to auto-fill the fields below, or choose 'Enter manually…' to type them here." />
+                      </label>
                       <select
                         value={selectedDest}
                         onChange={(e) => applyDestination(e.target.value)}
@@ -435,7 +561,10 @@ export function EdgePackageForm() {
 
                     <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <label className={labelCls}>Forward transport</label>
+                        <label className={labelCls + ' inline-flex items-center gap-1.5'}>
+                          Forward transport
+                          <InfoTip text="How anonymised studies reach the AI vendor: DICOM C-STORE (AE/host/port) or DICOMweb STOW-RS (HTTPS URL). 'None' disables forwarding." />
+                        </label>
                         <select
                           value={aiTransport} onChange={(e) => setAiTransport(e.target.value)}
                           disabled={destLocked}
@@ -450,22 +579,47 @@ export function EdgePackageForm() {
                           onChange={(e) => setReviewRequired(e.target.checked)}
                         />
                         Require review before forwarding
+                        <InfoTip text="When on, anonymised studies wait for manual approval in the dashboard before being forwarded to the AI vendor. When off, they forward automatically." />
                       </label>
                     </div>
                     {aiTransport === 'cstore' && (
                       <div className="grid grid-cols-3 gap-3">
-                        <input value={aiAe}   onChange={(e) => setAiAe(e.target.value)}   placeholder="AI AE title"
-                          disabled={destLocked} className={inputCls + (destLocked ? ' opacity-60 cursor-not-allowed' : '')} />
-                        <input value={aiHost} onChange={(e) => setAiHost(e.target.value)} placeholder="host / IP"
-                          disabled={destLocked} className={inputCls + (destLocked ? ' opacity-60 cursor-not-allowed' : '')} />
-                        <input value={aiPort} onChange={(e) => setAiPort(e.target.value)} placeholder="port"
-                          disabled={destLocked} className={inputCls + (destLocked ? ' opacity-60 cursor-not-allowed' : '')} />
+                        <div>
+                          <label className={labelCls + ' inline-flex items-center gap-1.5'}>
+                            AE title
+                            <InfoTip text="The DICOM AE title of the AI vendor that receives anonymised studies (e.g. LLM_VENDOR)." />
+                          </label>
+                          <input value={aiAe}   onChange={(e) => setAiAe(e.target.value)}   placeholder="e.g. LLM_VENDOR"
+                            disabled={destLocked} className={inputCls + (destLocked ? ' opacity-60 cursor-not-allowed' : '')} />
+                        </div>
+                        <div>
+                          <label className={labelCls + ' inline-flex items-center gap-1.5'}>
+                            Host / IP
+                            <InfoTip text="Hostname or IP of the AI vendor. For the Tailscale test vendor this is the host's `tailscale ip -4` address." />
+                          </label>
+                          <input value={aiHost} onChange={(e) => setAiHost(e.target.value)} placeholder="e.g. 100.102.159.70"
+                            disabled={destLocked} className={inputCls + (destLocked ? ' opacity-60 cursor-not-allowed' : '')} />
+                        </div>
+                        <div>
+                          <label className={labelCls + ' inline-flex items-center gap-1.5'}>
+                            Port
+                            <InfoTip text="DICOM C-STORE port the AI vendor listens on (LLM vendor default: 11120)." />
+                          </label>
+                          <input value={aiPort} onChange={(e) => setAiPort(e.target.value)} placeholder="e.g. 11120"
+                            disabled={destLocked} className={inputCls + (destLocked ? ' opacity-60 cursor-not-allowed' : '')} />
+                        </div>
                       </div>
                     )}
                     {aiTransport === 'stow' && (
-                      <input value={aiUrl} onChange={(e) => setAiUrl(e.target.value)}
-                        placeholder="https://ai-vendor/dicomweb"
-                        disabled={destLocked} className={inputCls + (destLocked ? ' opacity-60 cursor-not-allowed' : '')} />
+                      <div>
+                        <label className={labelCls + ' inline-flex items-center gap-1.5'}>
+                          DICOMweb STOW-RS URL
+                          <InfoTip text="The HTTPS endpoint the edge POSTs anonymised studies to via DICOMweb STOW-RS." />
+                        </label>
+                        <input value={aiUrl} onChange={(e) => setAiUrl(e.target.value)}
+                          placeholder="https://ai-vendor/dicomweb"
+                          disabled={destLocked} className={inputCls + (destLocked ? ' opacity-60 cursor-not-allowed' : '')} />
+                      </div>
                     )}
                     {destLocked && (
                       <p className="text-[11px] text-slate-500">
@@ -515,7 +669,10 @@ export function EdgePackageForm() {
                 </p>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className={labelCls}>Gate AE title</label>
+                    <label className={labelCls + ' inline-flex items-center gap-1.5'}>
+                      Gate AE title
+                      <InfoTip text="The DICOM AE title the Assurance Gate listens as. Send already-anonymised studies here to verify no PHI remains. Max 16 characters." />
+                    </label>
                     <input
                       value={gateAe} onChange={(e) => setGateAe(e.target.value)} maxLength={16}
                       className={inputCls}
@@ -523,10 +680,13 @@ export function EdgePackageForm() {
                     <p className="mt-1 text-[11px] text-slate-500">Max 16 chars (DICOM limit)</p>
                   </div>
                   <div>
-                    <label className={labelCls}>Gate listen port</label>
+                    <label className={labelCls + ' inline-flex items-center gap-1.5'}>
+                      Gate listen port
+                      <InfoTip text="The TCP port the Assurance Gate's C-STORE listener binds to. Must differ from the Edge listen port if both run on the same machine." />
+                    </label>
                     <input
                       value={gatePort} onChange={(e) => setGatePort(e.target.value)}
-                      placeholder="11120"
+                      placeholder="e.g. 11121"
                       className={inputCls}
                     />
                   </div>
@@ -570,36 +730,48 @@ export function EdgePackageForm() {
                   </p>
                 </div>
 
-                <div className="flex border-b border-slate-200 bg-slate-50">
-                  {OS_TABS.map((tab) => (
-                    <button
-                      key={tab.value}
-                      onClick={() => { setActiveTab(tab.value); setCopied(false); }}
-                      className={`px-4 py-2 text-[12px] font-medium transition-colors ${
-                        activeTab === tab.value
-                          ? 'text-teal-600 border-b-2 border-teal-500 bg-white'
-                          : 'text-slate-500 hover:text-slate-700'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
-                </div>
+                {/* Tab bar + command share one dark panel so the OS selector
+                    carries the same visual weight as the command, not a pale
+                    strip floating above a black bar. */}
+                <div className="bg-slate-900">
+                  <div className="flex flex-wrap items-center gap-2 px-4 pt-3.5 pb-3 border-b border-white/10">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mr-1">
+                      OS
+                    </span>
+                    {OS_TABS.map((tab) => {
+                      const selected = activeTab === tab.value;
+                      return (
+                        <button
+                          key={tab.value}
+                          onClick={() => { setActiveTab(tab.value); setCopied(false); }}
+                          aria-pressed={selected}
+                          className={`px-3.5 py-1.5 rounded-lg text-[12.5px] font-semibold transition-all ${
+                            selected
+                              ? 'bg-gradient-to-r from-teal-500 to-cyan-500 text-white shadow-sm shadow-teal-500/30'
+                              : 'bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
 
-                <div className="relative p-4 bg-slate-900">
-                  <pre className="text-[12px] text-emerald-300 font-mono whitespace-pre-wrap break-all leading-relaxed pr-10">
-                    {commands[activeTab]}
-                  </pre>
-                  <button
-                    onClick={copyCommand}
-                    title="Copy command"
-                    className="absolute top-3 right-3 p-1.5 rounded-md hover:bg-white/10 transition-colors text-slate-400 hover:text-white"
-                  >
-                    {copied
-                      ? <Check className="h-4 w-4 text-emerald-400" />
-                      : <Copy className="h-4 w-4" />
-                    }
-                  </button>
+                  <div className="relative p-4">
+                    <pre className="text-[12px] text-emerald-300 font-mono whitespace-pre-wrap break-all leading-relaxed pr-10">
+                      {commands[activeTab]}
+                    </pre>
+                    <button
+                      onClick={copyCommand}
+                      title="Copy command"
+                      className="absolute top-3 right-3 p-1.5 rounded-md hover:bg-white/10 transition-colors text-slate-400 hover:text-white"
+                    >
+                      {copied
+                        ? <Check className="h-4 w-4 text-emerald-400" />
+                        : <Copy className="h-4 w-4" />
+                      }
+                    </button>
+                  </div>
                 </div>
 
                 <div className="px-4 py-3 bg-slate-50 border-t border-slate-200">
