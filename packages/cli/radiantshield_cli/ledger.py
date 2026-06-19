@@ -137,6 +137,22 @@ class Ledger:
             raise LedgerNotFound(f"alias_study_uid {alias_study_uid!r} not found in local ledger")
         return self._decrypt_row(row)
 
+    def alias_id_by_study_uid(self, org_id: str, alias_study_uid: str) -> str:
+        """Return the public ``alias_id`` for an anonymised StudyInstanceUID.
+
+        Used when relaying AI results back: the result carries ``alias_study_uid``
+        but the dashboard status events are keyed by ``alias_id`` (no PHI either).
+        """
+        with closing(self._connect()) as conn:
+            row = conn.execute(
+                "SELECT alias_id FROM alias_mappings "
+                "WHERE alias_study_uid = ? AND org_id = ?",
+                (alias_study_uid, org_id),
+            ).fetchone()
+        if row is None:
+            raise LedgerNotFound(f"alias_study_uid {alias_study_uid!r} not found in local ledger")
+        return str(row[0])
+
     def count(self) -> int:
         with closing(self._connect()) as conn:
             return int(conn.execute("SELECT COUNT(*) FROM alias_mappings").fetchone()[0])

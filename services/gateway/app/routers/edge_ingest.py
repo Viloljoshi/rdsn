@@ -33,10 +33,14 @@ router = APIRouter(prefix="/edge", dependencies=[Depends(get_current_user)])
 
 _ANONYMISED_BUCKET = "anonymised"
 
-# Statuses an edge proxy may report (Phase 1 subset of the pipeline).
+# Statuses an edge proxy may report (Phase 1 + AI-routing branch of the pipeline).
+# Must stay in sync with the dashboard's AI_ROUTING_STATUSES (PipelineProgress.tsx);
+# any status the edge emits but the gateway omits here is rejected with 422 and the
+# dashboard's pipeline silently stalls at the last accepted step.
 _ALLOWED_STATUSES = frozenset(
-    {"received", "anonymising", "anonymised", "blocked", "forwarding", "forwarded",
-     "ai_completed", "ai_result_delivered", "ai_result_failed"}
+    {"received", "anonymising", "anonymised", "blocked", "pending_review",
+     "forwarding", "forwarded", "forwarding_failed", "results_received",
+     "reidentifying", "ai_completed", "ai_result_delivered", "ai_result_failed"}
 )
 
 
