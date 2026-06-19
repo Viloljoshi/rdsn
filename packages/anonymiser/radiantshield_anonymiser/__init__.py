@@ -29,6 +29,7 @@ from .manifest import compute_manifest_hash
 # into the gateway, anon_engine, or the slim CLI binary at import time.
 from .pixel_redact import PixelAssessment, RedactionResult, is_available as pixel_redaction_available
 from .pixel_redact import assess_pixel_phi, redact_burned_in_phi
+from .pixel_redact import selftest as pixel_redaction_selftest
 from .reidentify import reidentify_dicom
 from .tags import (
     _PHI_TAGS,
@@ -58,6 +59,7 @@ __all__ = [
     "redact_burned_in_phi",
     "assess_pixel_phi",
     "pixel_redaction_available",
+    "pixel_redaction_selftest",
     "RedactionResult",
     "PixelAssessment",
     "_PHI_TAGS",

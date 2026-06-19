@@ -573,6 +573,17 @@ def doctor() -> None:
         any_fail = any_fail or check.status == "fail"
         any_warn = any_warn or check.status == "warn"
         table.add_row(check.name, marks.get(check.status, check.status), check.detail)
+    # Burnt-in pixel redaction: prove the OCR/Presidio stack actually works in THIS
+    # build (a silently non-functional stack would ship burnt-in PHI as clean).
+    with console.status("[dim]Checking burnt-in pixel redaction…[/]", spinner="arc"):
+        from radiantshield_anonymiser import pixel_redaction_selftest
+
+        st = pixel_redaction_selftest()
+    if st.ok:
+        table.add_row("pixel redaction", marks["ok"], st.detail)
+    else:
+        any_fail = True
+        table.add_row("pixel redaction", marks["fail"], st.detail)
     console.print(table)
     if any_warn and not any_fail:
         console.print(
@@ -581,6 +592,24 @@ def doctor() -> None:
     # Exit non-zero only on a real failure; warnings are fine for scripting.
     if any_fail:
         raise typer.Exit(code=1)
+
+
+@app.command("selftest-pixels")
+def selftest_pixels() -> None:
+    """Verify burnt-in pixel redaction actually works in this build (no config/network).
+
+    Exits 0 if the OCR→match→paint pipeline blacks out a known test image, 1 if not.
+    Used by CI to fail any binary whose frozen OCR stack is silently non-functional.
+    """
+    from radiantshield_anonymiser import pixel_redaction_selftest
+
+    with console.status("[dim]Running pixel-redaction self-test…[/]", spinner="arc"):
+        st = pixel_redaction_selftest()
+    if st.ok:
+        console.print(f"[green]✓[/] pixel redaction self-test passed [dim]({st.detail})[/]")
+        return
+    console.print(f"[red]✗[/] pixel redaction self-test FAILED — {st.detail}")
+    raise typer.Exit(code=1)
 
 
 # ── import ────────────────────────────────────────────────────────────────────
@@ -722,6 +751,41 @@ def _run_agent(
         )
 
     from rich.panel import Panel
+
+    # ── Burnt-in pixel-redaction self-test (fail-closed) ──────────────────────
+    # PHI can be burned into the image PIXELS (ultrasound banners, scanned forms).
+    # The OCR pixel pass removes it — but if the OCR/Presidio stack is present yet
+    # silently non-functional in this build, the pass produces nothing and a study
+    # would ship with burnt-in PHI labelled "anonymised". Prove it works before we
+    # bind the SCP; refuse to run a build that can't redact. (Also warms the OCR
+    # singleton, so the first real study is fast.)
+    import os
+
+    from radiantshield_anonymiser import pixel_redaction_selftest
+
+    with console.status("[dim]Verifying burnt-in pixel redaction…[/]", spinner="arc"):
+        st = pixel_redaction_selftest()
+    if st.ok:
+        console.print(f"[green]✓[/] pixel redaction self-test passed [dim]({st.detail})[/]")
+    elif os.environ.get("RS_PIXEL_SELFTEST_BYPASS", "").strip().lower() in {"1", "true", "yes"}:
+        console.print(
+            "[yellow]⚠ pixel-redaction self-test FAILED but bypassed via "
+            "RS_PIXEL_SELFTEST_BYPASS — burnt-in PHI will NOT be redacted on this edge.[/]"
+        )
+    else:
+        console.print(Panel(
+            "[bold red]Burnt-in pixel redaction is NOT working in this build.[/]\n\n"
+            f"[dim]{st.detail}[/]\n\n"
+            "Refusing to start: a study with PHI burned into the image pixels would be\n"
+            "uploaded/forwarded labelled \"anonymised\". This is a build/packaging problem —\n"
+            "rebuild the binary with the pixel stack bundled, or — ONLY if this edge never\n"
+            "handles burnt-in PHI — set [bold]RS_PIXEL_SELFTEST_BYPASS=1[/] to override.",
+            title="[bold red]● pixel-redaction self-test FAILED[/]",
+            border_style="red",
+            expand=True,
+            padding=(1, 2),
+        ))
+        raise typer.Exit(code=2)
 
     info = Table.grid(padding=(0, 2))
     info.add_column(style="dim", justify="right")

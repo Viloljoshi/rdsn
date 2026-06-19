@@ -93,9 +93,9 @@ cli-dist-linux:
 	docker run --rm --platform=linux/amd64 -v "$$PWD":/app -w /app ghcr.io/astral-sh/uv:python3.12-bookworm-slim bash -lc '\
 		apt-get update >/dev/null && apt-get install -y binutils >/dev/null && \
 		uv sync --package radiantshield_cli >/dev/null 2>&1 && \
-		uv run --package radiantshield_cli --with pyinstaller --with rapidocr-onnxruntime --with presidio-analyzer --with opencv-python-headless --with https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl pyinstaller --onefile --clean \
+		uv run --package radiantshield_cli --with pyinstaller $(OCR_WITH) pyinstaller --onefile --clean \
 			--name rshield-linux --collect-all pydicom --collect-all pynetdicom --collect-all keyring --collect-all textual --collect-all shellingham \
-			--collect-all rapidocr_onnxruntime --collect-all onnxruntime --collect-all presidio_analyzer --collect-all en_core_web_sm --collect-all cv2 \
+			$(OCR_COLLECT) \
 			--distpath services/gateway/cli-dist --workpath /tmp/b --specpath /tmp/b \
 			packages/cli/packaging/rshield_launcher.py'
 	@echo "Built services/gateway/cli-dist/rshield-linux — rebuild the gateway image to bake it in."
@@ -111,8 +111,21 @@ SPACY_MODEL_WHEEL = https://github.com/explosion/spacy-models/releases/download/
 # by name in `uv run --with`).
 OCR_WITH   = --with rapidocr-onnxruntime --with presidio-analyzer \
 	--with opencv-python-headless --with $(SPACY_MODEL_WHEEL)
+# NOTE: --collect-all alone is NOT enough for Presidio's spaCy backend. spaCy
+# discovers its language/factory plugins via importlib.metadata ENTRY POINTS
+# (the `catalogue` registry); PyInstaller drops those unless we --copy-metadata
+# and collect the whole spaCy ecosystem. Without this, presidio_analyzer imports
+# but spacy.load() fails at runtime → is_available()/the pass silently no-ops and
+# burnt-in PHI ships labelled "anonymised". The startup self-test guards against a
+# regression here, but these flags are what make the stack actually work.
 OCR_COLLECT = --collect-all rapidocr_onnxruntime --collect-all onnxruntime \
-	--collect-all presidio_analyzer --collect-all en_core_web_sm --collect-all cv2
+	--collect-all presidio_analyzer --collect-all en_core_web_sm --collect-all cv2 \
+	--collect-all spacy --collect-all thinc --collect-all srsly --collect-all catalogue \
+	--collect-all cymem --collect-all preshed --collect-all murmurhash --collect-all wasabi \
+	--collect-all blis --collect-all spacy_legacy --collect-all spacy_loggers \
+	--collect-all weasel --collect-all langcodes --collect-all confection \
+	--copy-metadata presidio_analyzer --copy-metadata spacy --copy-metadata en_core_web_sm \
+	--copy-metadata catalogue --copy-metadata thinc --copy-metadata srsly --copy-metadata numpy
 
 ## cli-dist-mac: Build the macOS edge binary NATIVELY (run on a Mac) into services/gateway/cli-dist/
 cli-dist-mac:

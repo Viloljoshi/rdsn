@@ -78,6 +78,16 @@ class PixelAssessment:
         return self.checked and self.phi_regions == 0
 
 
+@dataclass
+class SelfTestResult:
+    """Outcome of the burnt-in-redaction self-test (see :func:`selftest`). Carries
+    NO PHI — only a pass/fail and a human-readable detail string."""
+
+    ok: bool = False
+    regions_redacted: int = 0
+    detail: str = ""
+
+
 # ── Availability probe ────────────────────────────────────────────────────────
 
 def is_available() -> bool:
@@ -333,6 +343,82 @@ def assess_pixel_phi(dcm_bytes: bytes, phi: dict | None = None) -> PixelAssessme
                 phi_regions += 1
 
     return PixelAssessment(checked=True, phi_regions=phi_regions, text_regions=text_regions)
+
+
+# ── Self-test (proves the stack actually works in THIS runtime) ───────────────
+
+def _synth_selftest_dicom() -> bytes:
+    """Build an in-memory single-frame DICOM with two known burnt-in identifiers
+    (used by :func:`selftest`). Requires the pixel deps (cv2 / numpy / pydicom)."""
+    import io
+
+    import cv2
+    import numpy as np
+    from pydicom.dataset import FileDataset, FileMetaDataset
+    from pydicom.uid import CTImageStorage, ExplicitVRLittleEndian, generate_uid
+
+    img = np.zeros((320, 480), dtype=np.uint8)
+    cv2.putText(img, "Name: SELFTEST", (20, 130), cv2.FONT_HERSHEY_SIMPLEX, 1.4, 255, 3)
+    cv2.putText(img, "ID: ST-12345", (20, 230), cv2.FONT_HERSHEY_SIMPLEX, 1.4, 255, 3)
+
+    meta = FileMetaDataset()
+    meta.MediaStorageSOPClassUID = CTImageStorage
+    meta.MediaStorageSOPInstanceUID = generate_uid()
+    meta.TransferSyntaxUID = ExplicitVRLittleEndian
+    ds = FileDataset(None, {}, file_meta=meta, preamble=b"\x00" * 128)
+    ds.SOPClassUID = CTImageStorage
+    ds.SOPInstanceUID = meta.MediaStorageSOPInstanceUID
+    ds.Modality = "OT"
+    ds.Rows, ds.Columns = img.shape
+    ds.SamplesPerPixel = 1
+    ds.PhotometricInterpretation = "MONOCHROME2"
+    ds.BitsAllocated = 8
+    ds.BitsStored = 8
+    ds.HighBit = 7
+    ds.PixelRepresentation = 0
+    ds.PixelData = img.tobytes()
+    buf = io.BytesIO()
+    ds.save_as(buf, enforce_file_format=True)
+    return buf.getvalue()
+
+
+def selftest() -> SelfTestResult:
+    """Prove the burnt-in pixel-redaction stack works *in this runtime*.
+
+    Synthesises a small image with two known burnt-in identifiers, runs the FULL
+    OCR → match → paint pipeline against a matching ledger map, and confirms the
+    text was actually blacked out. This is the only reliable way to tell a working
+    edge from one where the OCR/Presidio stack imported but silently produces
+    nothing (the failure mode that ships burnt-in PHI as "anonymised").
+
+    Never raises. Returns ``ok=False`` with a ``detail`` describing the failure —
+    used by the agent at startup (fail-closed) and by ``rshield doctor``.
+    """
+    if not is_available():
+        return SelfTestResult(
+            ok=False,
+            detail="pixel-redaction dependencies are not importable in this build "
+                   "(cv2 / numpy / rapidocr_onnxruntime / presidio_analyzer)",
+        )
+    try:
+        dcm = _synth_selftest_dicom()
+        res = redact_burned_in_phi(dcm, {"PatientName": "SELFTEST", "PatientID": "ST-12345"})
+        if res.skipped_reason:
+            return SelfTestResult(ok=False, detail=f"redaction pass skipped: {res.skipped_reason}")
+        if res.regions_redacted < 1:
+            return SelfTestResult(
+                ok=False,
+                regions_redacted=0,
+                detail="OCR/matcher produced 0 redactions on a known test image — the "
+                       "OCR models or matcher are not functioning in this build",
+            )
+        return SelfTestResult(
+            ok=True,
+            regions_redacted=res.regions_redacted,
+            detail=f"redacted {res.regions_redacted} known region(s)",
+        )
+    except Exception as exc:  # noqa: BLE001 — a self-test must never crash the caller
+        return SelfTestResult(ok=False, detail=f"self-test raised: {exc!r}")
 
 
 # ── Pixel-array plumbing (frames / photometric / re-encode) ──────────────────

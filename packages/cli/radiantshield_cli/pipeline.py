@@ -65,6 +65,10 @@ class StudyResult:
         return not self.phi_violations
 
 
+# One-time guard so the "OCR unavailable" warning is loud but not spammed per file.
+_PIXEL_DEPS_WARNED = False
+
+
 def _maybe_redact_pixels(anon_bytes: bytes, phi: dict) -> tuple[bytes, bool, int]:
     """Run the optional burnt-in pixel redaction pass on one file.
 
@@ -72,12 +76,27 @@ def _maybe_redact_pixels(anon_bytes: bytes, phi: dict) -> tuple[bytes, bool, int
     the pixel extra isn't installed (gateway / slim CLI binary), or anything goes
     wrong, the original bytes are returned unchanged and did_the_pass_run=False —
     the study is never dropped over a pixel hiccup.
+
+    Note: the edge agent runs a startup self-test and refuses to start if the OCR
+    stack is non-functional, so on a healthy edge this never silently no-ops. The
+    warning below is the backstop for any other entry point (bulk import, etc.).
     """
+    global _PIXEL_DEPS_WARNED
     try:
         from radiantshield_anonymiser import pixel_redaction_available, redact_burned_in_phi
     except Exception:  # noqa: BLE001
+        if not _PIXEL_DEPS_WARNED:
+            _PIXEL_DEPS_WARNED = True
+            logger.warning("Burnt-in pixel redaction UNAVAILABLE (import error) — "
+                           "PHI burned into image pixels will NOT be removed.")
         return anon_bytes, False, 0
     if not pixel_redaction_available():
+        if not _PIXEL_DEPS_WARNED:
+            _PIXEL_DEPS_WARNED = True
+            logger.warning("Burnt-in pixel redaction UNAVAILABLE (OCR deps not importable) — "
+                           "PHI burned into image pixels will NOT be removed. Studies are still "
+                           "metadata-anonymised, but a build with the pixel stack is required for "
+                           "full anonymisation.")
         return anon_bytes, False, 0
     try:
         res = redact_burned_in_phi(anon_bytes, phi)

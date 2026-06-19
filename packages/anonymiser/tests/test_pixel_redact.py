@@ -217,3 +217,51 @@ def test_importing_package_does_not_pull_heavy_ocr_deps():
     )
     proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert proc.returncode == 0, f"lean-core broken: {proc.stdout.strip()}"
+
+
+# ── self-test (proves the stack works in this runtime) ────────────────────────
+
+def test_selftest_fails_when_deps_absent(monkeypatch):
+    monkeypatch.setattr(pixel_redact, "is_available", lambda: False)
+    res = pixel_redact.selftest()
+    assert res.ok is False
+    assert "not importable" in res.detail
+
+
+def test_selftest_fails_when_pass_skips(monkeypatch):
+    """If the pixel pass returns a skipped_reason (e.g. OCR engine unavailable in a
+    broken build), the self-test must report failure — not a false pass."""
+    monkeypatch.setattr(pixel_redact, "is_available", lambda: True)
+    monkeypatch.setattr(pixel_redact, "_synth_selftest_dicom", lambda: b"x")
+    monkeypatch.setattr(
+        pixel_redact, "redact_burned_in_phi",
+        lambda *a, **k: pixel_redact.RedactionResult(skipped_reason="OCR engine unavailable"),
+    )
+    res = pixel_redact.selftest()
+    assert res.ok is False
+    assert "skipped" in res.detail
+
+
+def test_selftest_fails_when_zero_regions(monkeypatch):
+    """OCR/matcher silently producing 0 redactions on the known test image is the
+    exact failure that ships burnt-in PHI as 'clean' — the self-test must catch it."""
+    monkeypatch.setattr(pixel_redact, "is_available", lambda: True)
+    monkeypatch.setattr(pixel_redact, "_synth_selftest_dicom", lambda: b"x")
+    monkeypatch.setattr(
+        pixel_redact, "redact_burned_in_phi",
+        lambda *a, **k: pixel_redact.RedactionResult(redacted=False, regions_redacted=0,
+                                                     frames_processed=1),
+    )
+    res = pixel_redact.selftest()
+    assert res.ok is False
+    assert "0 redactions" in res.detail
+
+
+@pytest.mark.skipif(not pixel_redact.is_available(),
+                    reason="pixel-redaction extra (rapidocr/presidio/cv2) not installed")
+def test_selftest_passes_end_to_end():
+    """With the real OCR stack present, the self-test must black out its own known
+    burnt-in identifiers and report ok."""
+    res = pixel_redact.selftest()
+    assert res.ok is True, res.detail
+    assert res.regions_redacted >= 1

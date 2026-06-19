@@ -72,8 +72,24 @@ jobs:
             --onefile --clean --name "${{ matrix.artifact }}" \
             --collect-all pydicom --collect-all pynetdicom --collect-all keyring --collect-all textual --collect-all shellingham \
             --collect-all rapidocr_onnxruntime --collect-all onnxruntime --collect-all presidio_analyzer --collect-all en_core_web_sm --collect-all cv2 \
+            --collect-all spacy --collect-all thinc --collect-all srsly --collect-all catalogue \
+            --collect-all cymem --collect-all preshed --collect-all murmurhash --collect-all wasabi \
+            --collect-all blis --collect-all spacy_legacy --collect-all spacy_loggers \
+            --collect-all weasel --collect-all langcodes --collect-all confection \
+            --copy-metadata presidio_analyzer --copy-metadata spacy --copy-metadata en_core_web_sm \
+            --copy-metadata catalogue --copy-metadata thinc --copy-metadata srsly --copy-metadata numpy \
             --distpath dist \
             packages/cli/packaging/rshield_launcher.py
+
+      - name: Verify burnt-in pixel redaction is functional in the binary
+        shell: bash
+        run: |
+          # Fail the build if the frozen binary can't actually redact burnt-in PHI
+          # (deps imported but silently non-functional). Mirrors the agent's startup
+          # self-test; needs no config or network. Windows runners append .exe.
+          BIN="dist/${{ matrix.artifact }}"
+          [ -f "$BIN" ] || BIN="dist/${{ matrix.artifact }}.exe"
+          "$BIN" selftest-pixels
 
       - name: Upload binary artifact
         uses: actions/upload-artifact@v4
