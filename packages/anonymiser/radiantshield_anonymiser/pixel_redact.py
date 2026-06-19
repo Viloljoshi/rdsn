@@ -148,7 +148,19 @@ def _get_analyzer():
     global _analyzer
     if _analyzer is None:
         from presidio_analyzer import AnalyzerEngine
-        _analyzer = AnalyzerEngine()
+        from presidio_analyzer.nlp_engine import NlpEngineProvider
+
+        # A bare AnalyzerEngine() defaults to spaCy's LARGE model (en_core_web_lg)
+        # and tries to DOWNLOAD it on first use — which fails in the frozen binary
+        # ("No virtual environment found") and crashes the study. Pin it to the
+        # SMALL model we actually bundle (en_core_web_sm) so it loads offline.
+        provider = NlpEngineProvider(nlp_configuration={
+            "nlp_engine_name": "spacy",
+            "models": [{"lang_code": "en", "model_name": "en_core_web_sm"}],
+        })
+        _analyzer = AnalyzerEngine(
+            nlp_engine=provider.create_engine(), supported_languages=["en"]
+        )
     return _analyzer
 
 
@@ -431,10 +443,16 @@ def selftest() -> SelfTestResult:
                 detail="OCR/matcher produced 0 redactions on a known test image — the "
                        "OCR models or matcher are not functioning in this build",
             )
+        # The redaction above only exercised the LEDGER fuzzy-match arm. Explicitly
+        # drive Presidio too, so a missing/unloadable spaCy model (e.g. it defaults
+        # to en_core_web_lg and tries to download) is caught here instead of silently
+        # failing on the first real study. _text_is_phi swallows analyzer errors, so
+        # we call the analyzer directly to surface them.
+        _get_analyzer().analyze(text="John Smith", entities=["PERSON"], language="en")
         return SelfTestResult(
             ok=True,
             regions_redacted=res.regions_redacted,
-            detail=f"redacted {res.regions_redacted} known region(s)",
+            detail=f"redacted {res.regions_redacted} region(s); Presidio NLP engine OK",
         )
     except Exception as exc:  # noqa: BLE001 — a self-test must never crash the caller
         return SelfTestResult(ok=False, detail=f"self-test raised: {exc!r}")

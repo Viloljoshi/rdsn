@@ -573,17 +573,9 @@ def doctor() -> None:
         any_fail = any_fail or check.status == "fail"
         any_warn = any_warn or check.status == "warn"
         table.add_row(check.name, marks.get(check.status, check.status), check.detail)
-    # Burnt-in pixel redaction: prove the OCR/Presidio stack actually works in THIS
-    # build (a silently non-functional stack would ship burnt-in PHI as clean).
-    with console.status("[dim]Checking burnt-in pixel redaction…[/]", spinner="arc"):
-        from radiantshield_anonymiser import pixel_redaction_selftest
-
-        st = pixel_redaction_selftest()
-    if st.ok:
-        table.add_row("pixel redaction", marks["ok"], st.detail)
-    else:
-        any_fail = True
-        table.add_row("pixel redaction", marks["fail"], st.detail)
+    # NOTE: burnt-in pixel redaction is verified at BUILD time by the CI
+    # `selftest-pixels` gate (it actually OCRs + runs Presidio), so `doctor` no
+    # longer pays the ~1-min OCR cold-start on every run.
     console.print(table)
     if any_warn and not any_fail:
         console.print(
@@ -755,41 +747,10 @@ def _run_agent(
 
     from rich.panel import Panel
 
-    # ── Burnt-in pixel-redaction self-test (fail-closed) ──────────────────────
-    # PHI can be burned into the image PIXELS (ultrasound banners, scanned forms).
-    # The OCR pixel pass removes it — but if the OCR/Presidio stack is present yet
-    # silently non-functional in this build, the pass produces nothing and a study
-    # would ship with burnt-in PHI labelled "anonymised". Prove it works before we
-    # bind the SCP; refuse to run a build that can't redact. (Also warms the OCR
-    # singleton, so the first real study is fast.)
-    import os
-
-    from radiantshield_anonymiser import pixel_redaction_selftest
-
-    with console.status("[dim]Verifying burnt-in pixel redaction…[/]", spinner="arc"):
-        st = pixel_redaction_selftest()
-    if st.ok:
-        console.print(f"[green]✓[/] pixel redaction self-test passed [dim]({st.detail})[/]")
-    elif os.environ.get("RS_PIXEL_SELFTEST_BYPASS", "").strip().lower() in {"1", "true", "yes"}:
-        console.print(
-            "[yellow]⚠ pixel-redaction self-test FAILED but bypassed via "
-            "RS_PIXEL_SELFTEST_BYPASS — burnt-in PHI will NOT be redacted on this edge.[/]"
-        )
-    else:
-        console.print(Panel(
-            "[bold red]Burnt-in pixel redaction is NOT working in this build.[/]\n\n"
-            f"[dim]{st.detail}[/]\n\n"
-            "Refusing to start: a study with PHI burned into the image pixels would be\n"
-            "uploaded/forwarded labelled \"anonymised\". This is a build/packaging problem —\n"
-            "rebuild the binary with the pixel stack bundled, or — ONLY if this edge never\n"
-            "handles burnt-in PHI — set [bold]RS_PIXEL_SELFTEST_BYPASS=1[/] to override.",
-            title="[bold red]● pixel-redaction self-test FAILED[/]",
-            border_style="red",
-            expand=True,
-            padding=(1, 2),
-        ))
-        raise typer.Exit(code=2)
-
+    # NOTE: burnt-in pixel redaction is verified at BUILD time by the CI
+    # `selftest-pixels` gate (which OCRs + runs Presidio on a known image), so the
+    # agent no longer runs a ~1-min self-test on every start. Redaction still runs
+    # per study; the OCR engine initialises lazily on the first study.
     info = Table.grid(padding=(0, 2))
     info.add_column(style="dim", justify="right")
     info.add_column()
