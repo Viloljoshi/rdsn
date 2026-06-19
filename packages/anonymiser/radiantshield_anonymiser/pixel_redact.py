@@ -102,6 +102,25 @@ def is_available() -> bool:
         return False
 
 
+def _pixel_import_report() -> str:
+    """Probe each pixel dependency individually and name which import(s) fail and
+    why. Used to diagnose a frozen binary where ``is_available()`` is False — the
+    blanket probe can't tell numpy from a missing spaCy submodule."""
+    probes = [
+        ("numpy", lambda: __import__("numpy")),
+        ("cv2", lambda: __import__("cv2")),
+        ("rapidocr_onnxruntime", lambda: __import__("rapidocr_onnxruntime")),
+        ("presidio_analyzer", lambda: __import__("presidio_analyzer.analyzer_engine")),
+    ]
+    failures = []
+    for name, fn in probes:
+        try:
+            fn()
+        except Exception as exc:  # noqa: BLE001
+            failures.append(f"{name} -> {type(exc).__name__}: {exc}")
+    return "; ".join(failures) if failures else "(individual probes all import OK)"
+
+
 # ── Lazily-built singletons (heavy to construct; reuse across studies) ────────
 
 _ocr = None
@@ -397,8 +416,8 @@ def selftest() -> SelfTestResult:
     if not is_available():
         return SelfTestResult(
             ok=False,
-            detail="pixel-redaction dependencies are not importable in this build "
-                   "(cv2 / numpy / rapidocr_onnxruntime / presidio_analyzer)",
+            detail="pixel-redaction dependencies not importable in this build — "
+                   + _pixel_import_report(),
         )
     try:
         dcm = _synth_selftest_dicom()

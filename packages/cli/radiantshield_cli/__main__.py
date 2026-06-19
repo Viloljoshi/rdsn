@@ -603,12 +603,15 @@ def selftest_pixels() -> None:
     """
     from radiantshield_anonymiser import pixel_redaction_selftest
 
-    with console.status("[dim]Running pixel-redaction self-test…[/]", spinner="arc"):
-        st = pixel_redaction_selftest()
+    # Pure-ASCII, no spinner: this gate runs in CI on a legacy Windows console
+    # (cp1252) where ANY non-ASCII output (✓, the … ellipsis, the spinner glyphs)
+    # raises UnicodeEncodeError and would crash the gate itself.
+    console.print("Running pixel-redaction self-test...")
+    st = pixel_redaction_selftest()
     if st.ok:
-        console.print(f"[green]✓[/] pixel redaction self-test passed [dim]({st.detail})[/]")
+        console.print(f"[green]PASS[/] pixel redaction self-test [dim]({st.detail})[/]")
         return
-    console.print(f"[red]✗[/] pixel redaction self-test FAILED — {st.detail}")
+    console.print(f"[red]FAIL[/] pixel redaction self-test - {st.detail}")
     raise typer.Exit(code=1)
 
 

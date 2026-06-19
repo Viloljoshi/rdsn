@@ -66,7 +66,12 @@ jobs:
           uv sync --package radiantshield_cli
           # Burnt-in pixel redaction (RapidOCR + Presidio + OpenCV + spaCy model)
           # is bundled INTO the binary so it works offline with no pip install.
-          uv run --package radiantshield_cli --with pyinstaller \
+          # `click` is REQUIRED: spaCy imports it on __init__; without it `import
+          # spacy` fails during PyInstaller analysis and collect_submodules('spacy')
+          # returns 0, so spaCy's compiled submodules (parts_of_speech, …) aren't
+          # bundled and presidio fails to import at runtime → pixel pass silently
+          # no-ops. With click present, all ~916 spaCy submodules are collected.
+          uv run --package radiantshield_cli --with pyinstaller --with click \
             --with rapidocr-onnxruntime --with presidio-analyzer --with opencv-python-headless \
             --with "$SPACY_MODEL_WHEEL" pyinstaller \
             --onefile --clean --name "${{ matrix.artifact }}" \
@@ -75,7 +80,8 @@ jobs:
             --collect-all spacy --collect-all thinc --collect-all srsly --collect-all catalogue \
             --collect-all cymem --collect-all preshed --collect-all murmurhash --collect-all wasabi \
             --collect-all blis --collect-all spacy_legacy --collect-all spacy_loggers \
-            --collect-all weasel --collect-all langcodes --collect-all confection \
+            --collect-all weasel --collect-all langcodes --collect-all confection --collect-all click \
+            --collect-submodules spacy \
             --copy-metadata presidio_analyzer --copy-metadata spacy --copy-metadata en_core_web_sm \
             --copy-metadata catalogue --copy-metadata thinc --copy-metadata srsly --copy-metadata numpy \
             --distpath dist \
@@ -84,6 +90,11 @@ jobs:
       - name: Verify burnt-in pixel redaction is functional in the binary
         shell: bash
         run: |
+          # opencv (pulled in by rapidocr) needs libGL/glib at runtime on Linux;
+          # Windows/macOS don't. Install them on the Linux runner before the probe.
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq libgl1 libglib2.0-0
+          fi
           # Fail the build if the frozen binary can't actually redact burnt-in PHI
           # (deps imported but silently non-functional). Mirrors the agent's startup
           # self-test; needs no config or network. Windows runners append .exe.

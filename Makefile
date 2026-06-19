@@ -109,8 +109,13 @@ SPACY_MODEL_WHEEL = https://github.com/explosion/spacy-models/releases/download/
 # (models ship in the wheel); --collect-all pulls each package's data files. The
 # pixel deps are listed explicitly (the workspace [pixel] extra isn't resolvable
 # by name in `uv run --with`).
+# `click` is REQUIRED in the build env: spaCy's __init__ imports its CLI which
+# imports click; without it `import spacy` fails during PyInstaller analysis, so
+# collect_submodules('spacy') returns 0 and NONE of spaCy's compiled submodules
+# (parts_of_speech, …) get bundled → presidio fails to import at runtime →
+# pixel redaction silently no-ops. With click present, collect picks up all ~916.
 OCR_WITH   = --with rapidocr-onnxruntime --with presidio-analyzer \
-	--with opencv-python-headless --with $(SPACY_MODEL_WHEEL)
+	--with opencv-python-headless --with click --with $(SPACY_MODEL_WHEEL)
 # NOTE: --collect-all alone is NOT enough for Presidio's spaCy backend. spaCy
 # discovers its language/factory plugins via importlib.metadata ENTRY POINTS
 # (the `catalogue` registry); PyInstaller drops those unless we --copy-metadata
@@ -123,7 +128,8 @@ OCR_COLLECT = --collect-all rapidocr_onnxruntime --collect-all onnxruntime \
 	--collect-all spacy --collect-all thinc --collect-all srsly --collect-all catalogue \
 	--collect-all cymem --collect-all preshed --collect-all murmurhash --collect-all wasabi \
 	--collect-all blis --collect-all spacy_legacy --collect-all spacy_loggers \
-	--collect-all weasel --collect-all langcodes --collect-all confection \
+	--collect-all weasel --collect-all langcodes --collect-all confection --collect-all click \
+	--collect-submodules spacy \
 	--copy-metadata presidio_analyzer --copy-metadata spacy --copy-metadata en_core_web_sm \
 	--copy-metadata catalogue --copy-metadata thinc --copy-metadata srsly --copy-metadata numpy
 
