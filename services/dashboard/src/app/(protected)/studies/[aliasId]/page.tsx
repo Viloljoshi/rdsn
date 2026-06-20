@@ -313,7 +313,7 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
                   (study.pixel_regions_redacted ?? 0) > 0 ? (
                     <span
                       title="Patient identifiers burned into the image pixels were detected and blacked out"
-                      className="inline-flex items-center gap-1.5 rounded-md bg-amber-50 ring-1 ring-inset ring-amber-200 px-2.5 py-1 text-[12px] text-amber-700">
+                      className="inline-flex items-center gap-1.5 rounded-md bg-emerald-50 ring-1 ring-inset ring-emerald-200 px-2.5 py-1 text-[12px] text-emerald-700">
                       <ScanLine className="h-3 w-3" />
                       Burnt-in PHI redacted · {study.pixel_regions_redacted}
                     </span>
