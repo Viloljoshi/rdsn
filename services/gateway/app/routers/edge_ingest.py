@@ -17,6 +17,7 @@ files land in the same MinIO layout the dashboard already serves from
 from __future__ import annotations
 
 import io
+import tempfile
 import zipfile
 
 import asyncpg
@@ -129,27 +130,38 @@ async def upload_anonymised(
     existing ``GET /studies/{alias_id}/anonymised`` download serves them unchanged.
     """
     org_id = user["org_id"]
-    raw = await file.read()
-    try:
-        zf = zipfile.ZipFile(io.BytesIO(raw))
-    except zipfile.BadZipFile:
-        return _err(422, "body is not a valid ZIP archive")
 
-    written = 0
-    with zf:
-        for info in zf.infolist():
-            if info.is_dir():
-                continue
-            data = zf.read(info)
-            name = info.filename.rsplit("/", 1)[-1]  # flatten; guard path traversal
-            if not name:
-                continue
-            key = f"{org_id}/{alias_id}/{name}"
-            minio.put_object(
-                _ANONYMISED_BUCKET, key, io.BytesIO(data), length=len(data),
-                content_type="application/dicom",
-            )
-            written += 1
+    # Stream the upload to a temp file rather than loading all bytes into RAM.
+    # A 128 MB ZIP held as `bytes` + `BytesIO` copy would peak at 3× that in memory.
+    with tempfile.SpooledTemporaryFile(max_size=16 * 1024 * 1024) as tmp:
+        while True:
+            chunk = await file.read(1 << 20)  # 1 MB chunks
+            if not chunk:
+                break
+            tmp.write(chunk)
+        tmp.seek(0)
+        try:
+            zf = zipfile.ZipFile(tmp)
+        except zipfile.BadZipFile:
+            return _err(422, "body is not a valid ZIP archive")
+
+        written = 0
+        with zf:
+            for info in zf.infolist():
+                if info.is_dir():
+                    continue
+                name = info.filename.rsplit("/", 1)[-1]  # flatten; guard path traversal
+                if not name:
+                    continue
+                key = f"{org_id}/{alias_id}/{name}"
+                # Stream each member directly to MinIO — avoids a full in-memory
+                # copy of every DICOM file in the ZIP.
+                with zf.open(info) as member:
+                    minio.put_object(
+                        _ANONYMISED_BUCKET, key, member, length=info.file_size,
+                        content_type="application/dicom",
+                    )
+                written += 1
 
     if written == 0:
         return _err(422, "ZIP contained no files")

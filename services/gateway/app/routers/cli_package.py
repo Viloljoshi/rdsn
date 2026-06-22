@@ -45,7 +45,7 @@ from pathlib import Path
 
 import tomli_w
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import PlainTextResponse, Response
+from fastapi.responses import FileResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
 from ..config import GatewaySettings
@@ -574,7 +574,7 @@ def gate_result(
 
 
 @router.get("/download/{os}")
-def download_binary(os: str) -> Response:
+def download_binary(os: str) -> FileResponse:
     """Serve the pre-built rshield binary for the given OS.
 
     Public endpoint — the binary itself contains no secrets.
@@ -594,15 +594,16 @@ def download_binary(os: str) -> Response:
             detail=f"Binary for {os} is not available on this platform.",
         )
 
-    binary_bytes = path.read_bytes()
-    sha256       = hashlib.sha256(binary_bytes).hexdigest()
-    filename     = "rshield.exe" if os == "windows" else "rshield"
+    filename = "rshield.exe" if os == "windows" else "rshield"
+    # _binary_sha256 reads in 64 KB chunks — does not load the whole file.
+    sha256 = _binary_sha256(path)
 
-    return Response(
-        content=binary_bytes,
+    # FileResponse streams the binary in chunks rather than loading ~180 MB into
+    # RAM before sending. Custom headers are merged with the Content-Disposition
+    # that FileResponse sets automatically.
+    return FileResponse(
+        path=path,
         media_type="application/octet-stream",
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
-            "X-Binary-SHA256": sha256,
-        },
+        filename=filename,
+        headers={"X-Binary-SHA256": sha256},
     )
