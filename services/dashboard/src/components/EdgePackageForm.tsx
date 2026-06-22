@@ -22,7 +22,7 @@ function InfoTip({ text }: { text: string }) {
       <button
         type="button"
         aria-label={text}
-        className="inline-flex cursor-help text-slate-400 hover:text-teal-600 focus:text-teal-600 focus:outline-none transition-colors"
+        className="inline-flex cursor-help text-slate-400 hover:text-violet-600 focus:text-violet-600 focus:outline-none transition-colors"
       >
         <Info className="h-3.5 w-3.5" />
       </button>
@@ -127,7 +127,7 @@ function detectOsTab(): OsTab | null {
   return null;
 }
 
-const inputCls = 'w-full rounded-lg bg-white border border-slate-300 px-3 py-2 text-[13px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-500/30';
+const inputCls = 'w-full rounded-lg bg-white border border-slate-300 px-3 py-2 text-[13px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-500/30';
 const labelCls = 'block text-[12px] font-medium text-slate-600 mb-1';
 const sectionHeadCls = 'flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500';
 
@@ -156,6 +156,8 @@ export function EdgePackageForm() {
   // ── Connection (always required) ──────────────────────────────────────────
   // NOTE: siteName seeded from TEST_DEFAULTS (temporary — see block at top).
   const [siteName, setSiteName]     = useState(TEST_DEFAULTS.siteName);
+  // Human-friendly name for this CLI build, shown against each study it reports.
+  const [cliName, setCliName]       = useState('');
   // Default to the platform's configured public gateway URL — the same one the
   // rest of the dashboard uses for every API call (baked in at build time from
   // NEXT_PUBLIC_API_URL). On deploy, set NEXT_PUBLIC_API_URL in .env and this is
@@ -171,6 +173,9 @@ export function EdgePackageForm() {
   const [pacsPort, setPacsPort]     = useState(TEST_DEFAULTS.pacs.port);
   const [edgeAe, setEdgeAe]         = useState('RS_EDGE');
   const [edgePort, setEdgePort]     = useState('11119');
+  // Study input source: receive from a PACS (C-STORE) or watch a local folder.
+  const [inputSource, setInputSource] = useState<'pacs' | 'local'>('pacs');
+  const [watchFolder, setWatchFolder] = useState('');
   const [selectedProfile, setSelectedProfile] = useState<string>('');
 
   useEffect(() => {
@@ -252,6 +257,7 @@ export function EdgePackageForm() {
       const chosen = profiles.find((p) => p.name === selectedProfile);
       const body: Record<string, unknown> = {
         site_name:   siteName,
+        cli_name:    cliName.trim() || undefined,
         gateway_url: gatewayUrl,
         mode_anon:   modeAnon,
         mode_gate:   modeGate,
@@ -259,9 +265,11 @@ export function EdgePackageForm() {
 
       if (modeAnon) {
         Object.assign(body, {
+          input_source:     inputSource,
+          watch_folder:     inputSource === 'local' ? (watchFolder.trim() || undefined) : undefined,
           edge_ae:          edgeAe,
           edge_listen_port: Number(edgePort),
-          pacs: pacsAe && pacsHost
+          pacs: inputSource === 'pacs' && pacsAe && pacsHost
             ? { ae_title: pacsAe, host: pacsHost, port: Number(pacsPort) }
             : undefined,
           profiles: chosen
@@ -324,8 +332,8 @@ export function EdgePackageForm() {
   return (
     <section className="mb-10">
       <div className="flex items-center gap-3 mb-4">
-        <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-teal-50 ring-1 ring-inset ring-teal-600/15">
-          <Package className="h-4 w-4 text-teal-600" />
+        <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-violet-50 ring-1 ring-inset ring-violet-600/15">
+          <Package className="h-4 w-4 text-violet-600" />
         </div>
         <div>
           <h2 className="text-[15px] font-semibold text-slate-900">Edge CLI Setup</h2>
@@ -345,7 +353,7 @@ export function EdgePackageForm() {
           </p>
           <div className="grid grid-cols-2 gap-3">
             <label className={`flex items-start gap-3 rounded-xl border px-4 py-3 cursor-pointer transition-colors ${
-              modeAnon ? 'border-teal-500/40 bg-teal-50' : 'border-slate-200 bg-white hover:border-slate-300'
+              modeAnon ? 'border-violet-500/40 bg-violet-50' : 'border-slate-200 bg-white hover:border-slate-300'
             }`}>
               <input
                 type="checkbox" className="mt-0.5"
@@ -360,7 +368,7 @@ export function EdgePackageForm() {
             </label>
 
             <label className={`flex items-start gap-3 rounded-xl border px-4 py-3 cursor-pointer transition-colors ${
-              modeGate ? 'border-teal-500/40 bg-teal-50' : 'border-slate-200 bg-white hover:border-slate-300'
+              modeGate ? 'border-violet-500/40 bg-violet-50' : 'border-slate-200 bg-white hover:border-slate-300'
             }`}>
               <input
                 type="checkbox" className="mt-0.5"
@@ -399,6 +407,18 @@ export function EdgePackageForm() {
 
               <div>
                 <label className={labelCls + ' inline-flex items-center gap-1.5'}>
+                  CLI name
+                  <InfoTip text="A friendly name for this specific CLI build (e.g. 'ER Scanner Edge'). Shown against every study this CLI reports, so you can tell which edge a study came from. Optional." />
+                </label>
+                <input
+                  value={cliName} onChange={(e) => setCliName(e.target.value)}
+                  placeholder="e.g. ER Scanner Edge"
+                  className={inputCls}
+                />
+              </div>
+
+              <div>
+                <label className={labelCls + ' inline-flex items-center gap-1.5'}>
                   Platform gateway URL
                   <InfoTip text="The public address of the RadiantShield platform the edge phones home to. Defaults to this dashboard's configured gateway; change only for a non-standard endpoint." />
                 </label>
@@ -416,11 +436,51 @@ export function EdgePackageForm() {
 
             {/* Anonymisation section */}
             {modeAnon && (
-              <div className="space-y-4 rounded-xl border border-teal-200 bg-teal-50/40 p-4">
-                <div className={sectionHeadCls + ' text-teal-600'}>
+              <div className="space-y-4 rounded-xl border border-violet-200 bg-violet-50/40 p-4">
+                <div className={sectionHeadCls + ' text-violet-600'}>
                   <ShieldCheck className="h-3.5 w-3.5" /> Anonymisation Engine
                 </div>
 
+                {/* Study input source: PACS C-STORE vs local watched folder */}
+                <div>
+                  <div className={sectionHeadCls + ' mb-2'}>
+                    <Server className="h-3 w-3" /> Study input source
+                    <InfoTip text="Where this edge gets studies from. PACS: listen for C-STORE pushes from a hospital PACS. Local folder: watch a folder on this machine and anonymise any DICOM/ZIP dropped in." />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <label className={`flex items-start gap-2 rounded-lg bg-white px-3 py-2 ring-1 ring-inset cursor-pointer transition-colors ${inputSource === 'pacs' ? 'ring-violet-400' : 'ring-slate-200 hover:ring-slate-300'}`}>
+                      <input type="radio" name="input_source" checked={inputSource === 'pacs'} onChange={() => setInputSource('pacs')} className="mt-0.5" />
+                      <span>
+                        <span className="block text-[13px] font-medium text-slate-800">PACS (C-STORE)</span>
+                        <span className="block text-[11px] text-slate-500">Receive studies pushed from a hospital PACS.</span>
+                      </span>
+                    </label>
+                    <label className={`flex items-start gap-2 rounded-lg bg-white px-3 py-2 ring-1 ring-inset cursor-pointer transition-colors ${inputSource === 'local' ? 'ring-violet-400' : 'ring-slate-200 hover:ring-slate-300'}`}>
+                      <input type="radio" name="input_source" checked={inputSource === 'local'} onChange={() => setInputSource('local')} className="mt-0.5" />
+                      <span>
+                        <span className="block text-[13px] font-medium text-slate-800">Local folder</span>
+                        <span className="block text-[11px] text-slate-500">Watch a folder; anonymise files dropped in.</span>
+                      </span>
+                    </label>
+                  </div>
+                </div>
+
+                {/* Local watch folder (only when input source is local) */}
+                {inputSource === 'local' && (
+                  <div>
+                    <label className={labelCls + ' inline-flex items-center gap-1.5'}>
+                      Watch folder path
+                      <InfoTip text="Absolute path on the edge machine. The CLI runs continuously and anonymises any DICOM or .zip dropped into this folder. Created automatically if it doesn't exist." />
+                    </label>
+                    <input
+                      value={watchFolder} onChange={(e) => setWatchFolder(e.target.value)}
+                      placeholder="e.g. /data/radiantshield/incoming"
+                      className={inputCls}
+                    />
+                  </div>
+                )}
+
+                {inputSource === 'pacs' && (<>
                 {/* PACS */}
                 <div>
                   <div className={sectionHeadCls + ' mb-2'}>
@@ -480,6 +540,7 @@ export function EdgePackageForm() {
                     />
                   </div>
                 </div>
+                </>)}
 
                 {/* Profiles */}
                 <div>
@@ -490,7 +551,7 @@ export function EdgePackageForm() {
                     </div>
                     <Link
                       href="/ai-routing/profiles"
-                      className="flex items-center gap-1 text-[11px] font-medium text-teal-600 hover:text-teal-500 transition-colors"
+                      className="flex items-center gap-1 text-[11px] font-medium text-violet-600 hover:text-violet-500 transition-colors"
                     >
                       <Plus className="h-3 w-3" />
                       Add Profile
@@ -526,7 +587,7 @@ export function EdgePackageForm() {
                     </div>
                     <Link
                       href="/ai-routing/destinations"
-                      className="flex items-center gap-1 text-[11px] font-medium text-teal-600 hover:text-teal-500 transition-colors"
+                      className="flex items-center gap-1 text-[11px] font-medium text-violet-600 hover:text-violet-500 transition-colors"
                     >
                       <Plus className="h-3 w-3" />
                       Add Destination
@@ -659,8 +720,8 @@ export function EdgePackageForm() {
 
             {/* Assurance Gate section */}
             {modeGate && (
-              <div className="space-y-4 rounded-xl border border-teal-200 bg-teal-50/40 p-4">
-                <div className={sectionHeadCls + ' text-teal-600'}>
+              <div className="space-y-4 rounded-xl border border-violet-200 bg-violet-50/40 p-4">
+                <div className={sectionHeadCls + ' text-violet-600'}>
                   <Shield className="h-3.5 w-3.5" /> Assurance Gate
                 </div>
                 <p className="text-[12px] text-slate-500">
@@ -691,7 +752,7 @@ export function EdgePackageForm() {
                     />
                   </div>
                 </div>
-                <div className="rounded-lg bg-teal-50 border border-teal-200 px-3 py-2.5 text-[11px] text-teal-700 leading-relaxed">
+                <div className="rounded-lg bg-violet-50 border border-violet-200 px-3 py-2.5 text-[11px] text-violet-700 leading-relaxed">
                   After install, start the gate with:{' '}
                   <code className="font-mono">rshield gate start</code>. It runs independently of the
                   anonymisation agent on the port above.
@@ -704,7 +765,7 @@ export function EdgePackageForm() {
               <button
                 onClick={generate}
                 disabled={!canBuild || status === 'building'}
-                className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-teal-600 to-cyan-600 px-4 py-2 text-[13px] font-medium text-white shadow-md shadow-teal-500/20 disabled:opacity-40 disabled:shadow-none hover:from-teal-500 hover:to-cyan-500 transition-all"
+                className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-violet-600 to-indigo-600 px-4 py-2 text-[13px] font-medium text-white shadow-md shadow-violet-500/20 disabled:opacity-40 disabled:shadow-none hover:from-violet-500 hover:to-indigo-500 transition-all"
               >
                 {status === 'building'
                   ? <Loader2 className="h-4 w-4 animate-spin" />
@@ -747,7 +808,7 @@ export function EdgePackageForm() {
                           aria-pressed={selected}
                           className={`px-3.5 py-1.5 rounded-lg text-[12.5px] font-semibold transition-all ${
                             selected
-                              ? 'bg-gradient-to-r from-teal-500 to-cyan-500 text-white shadow-sm shadow-teal-500/30'
+                              ? 'bg-gradient-to-r from-violet-500 to-indigo-500 text-white shadow-sm shadow-violet-500/30'
                               : 'bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
                           }`}
                         >

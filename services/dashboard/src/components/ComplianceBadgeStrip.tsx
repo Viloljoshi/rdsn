@@ -23,7 +23,7 @@ export function ComplianceBadgeStrip() {
           key={label}
           title={tooltip}
           data-testid="compliance-badge"
-          className="inline-flex items-center gap-1.5 rounded-lg bg-white px-2 py-1.5 text-[10px] font-semibold text-slate-600 ring-1 ring-inset ring-slate-200 shadow-sm transition-colors hover:ring-teal-500/40 hover:text-slate-800"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-white px-2 py-1.5 text-[10px] font-semibold text-slate-600 ring-1 ring-inset ring-slate-200 shadow-sm transition-colors hover:ring-violet-500/40 hover:text-slate-800"
         >
           <span className="flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center rounded-full bg-emerald-100">
             <Check className="h-2.5 w-2.5 text-emerald-600" strokeWidth={3.5} />

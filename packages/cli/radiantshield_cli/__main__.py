@@ -738,6 +738,30 @@ def _run_agent(
     """Start the resident relay agent and block until Ctrl-C."""
     cfg = load_config()
     _configure_agent_logging(verbose)
+
+    # Local-upload mode: no PACS C-STORE listener — watch a folder instead. Same
+    # `agent start` command so the installer's instructions stay uniform.
+    if getattr(cfg, "input_source", "pacs") == "local":
+        from . import watcher
+
+        from rich.panel import Panel
+        info = Table.grid(padding=(0, 2))
+        info.add_column(style="dim", justify="right")
+        info.add_column()
+        info.add_row("source", "[bold cyan]local folder[/]")
+        info.add_row("watching", f"[bold]{cfg.watch_folder or '(not configured)'}[/]")
+        info.add_row("stop", "[dim]Ctrl-C[/]")
+        console.print(Panel(
+            info,
+            title="[bold green]●[/] [bold]RadiantShield edge — local upload[/]",
+            border_style="green", expand=True, padding=(1, 2),
+        ))
+        try:
+            watcher.run_watch(cfg, verbose=verbose)
+        except ValueError as exc:
+            _err(str(exc))
+        return
+
     with console.status("[dim]Starting edge agent…[/]", spinner="dots", refresh_per_second=20):
         from . import agent as agent_mod
 

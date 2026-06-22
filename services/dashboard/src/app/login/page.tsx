@@ -59,17 +59,17 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen flex bg-gradient-to-br from-slate-50 via-white to-teal-50">
+    <div className="min-h-screen flex bg-gradient-to-br from-slate-50 via-white to-violet-50">
       {/* Left panel: branding */}
       <div className="hidden lg:flex lg:w-[480px] flex-col justify-between bg-white border-r border-slate-200 p-10">
         <div>
           <div className="flex items-center gap-3 mb-12">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-teal-500 to-cyan-500 shadow-lg shadow-teal-500/25">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500 to-indigo-500 shadow-lg shadow-violet-500/25">
               <Shield className="h-6 w-6 text-white" />
             </div>
             <div>
               <span className="text-lg font-bold text-slate-900 tracking-tight">RadiantShield</span>
-              <span className="block text-[10px] font-semibold uppercase tracking-[0.15em] text-teal-600">
+              <span className="block text-[10px] font-semibold uppercase tracking-[0.15em] text-violet-600">
                 DICOM Security Platform
               </span>
             </div>
@@ -93,8 +93,8 @@ export default function LoginPage() {
               { label: 'PACS Integration', desc: 'Native DICOM C-STORE SCP/SCU protocol support' },
             ].map(({ label, desc }) => (
               <div key={label} className="flex items-start gap-3">
-                <div className="flex h-6 w-6 items-center justify-center rounded-md bg-teal-500/10 ring-1 ring-inset ring-teal-500/20 mt-0.5 flex-shrink-0">
-                  <svg className="w-3 h-3 text-teal-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
+                <div className="flex h-6 w-6 items-center justify-center rounded-md bg-violet-500/10 ring-1 ring-inset ring-violet-500/20 mt-0.5 flex-shrink-0">
+                  <svg className="w-3 h-3 text-violet-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
                   </svg>
                 </div>
@@ -126,13 +126,13 @@ export default function LoginPage() {
       <div className="flex-1 flex items-center justify-center px-4 py-8">
         {/* Ambient glow */}
         <div className="pointer-events-none fixed inset-0">
-          <div className="absolute left-1/2 top-1/3 -translate-x-1/2 -translate-y-1/2 h-[500px] w-[500px] rounded-full bg-teal-400/[0.07] blur-[120px]" />
+          <div className="absolute left-1/2 top-1/3 -translate-x-1/2 -translate-y-1/2 h-[500px] w-[500px] rounded-full bg-violet-400/[0.07] blur-[120px]" />
         </div>
 
         <div className="relative w-full max-w-md">
           {/* Mobile brand (hidden on lg) */}
           <div className="flex flex-col items-center mb-10 lg:hidden">
-            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-500 to-cyan-500 shadow-xl shadow-teal-500/25 mb-5">
+            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-500 to-indigo-500 shadow-xl shadow-violet-500/25 mb-5">
               <Shield className="h-7 w-7 text-white" />
             </div>
             <h1 className="text-2xl font-bold text-slate-900 tracking-tight">RadiantShield</h1>
@@ -145,8 +145,8 @@ export default function LoginPage() {
             className="enterprise-card p-8"
           >
             <div className="flex items-center gap-3 mb-6">
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-teal-50 ring-1 ring-inset ring-teal-600/20">
-                <Lock className="h-4 w-4 text-teal-600" />
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-violet-50 ring-1 ring-inset ring-violet-600/20">
+                <Lock className="h-4 w-4 text-violet-600" />
               </div>
               <div>
                 <h2 className="text-[15px] font-semibold text-slate-900">Sign In</h2>
@@ -173,7 +173,7 @@ export default function LoginPage() {
                   onChange={(e) => setUsername(e.target.value)}
                   autoComplete="username"
                   required
-                  className="w-full rounded-lg bg-white border border-slate-300 px-4 py-2.5 text-[13px] text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 transition-all"
+                  className="w-full rounded-lg bg-white border border-slate-300 px-4 py-2.5 text-[13px] text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500/30 focus:border-violet-500 transition-all"
                   placeholder="you@hospital.org"
                 />
               </div>
@@ -189,7 +189,7 @@ export default function LoginPage() {
                     onChange={(e) => setPassword(e.target.value)}
                     autoComplete="current-password"
                     required
-                    className="w-full rounded-lg bg-white border border-slate-300 px-4 py-2.5 pr-10 text-[13px] text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 transition-all"
+                    className="w-full rounded-lg bg-white border border-slate-300 px-4 py-2.5 pr-10 text-[13px] text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500/30 focus:border-violet-500 transition-all"
                     placeholder="Enter your password"
                   />
                   <button
@@ -207,7 +207,7 @@ export default function LoginPage() {
             <button
               type="submit"
               disabled={loading || !username || !password}
-              className="mt-6 w-full flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-teal-600 to-cyan-600 hover:from-teal-500 hover:to-cyan-500 text-white text-[13px] font-semibold py-2.5 transition-all duration-200 shadow-lg shadow-teal-500/25 disabled:opacity-40 disabled:shadow-none disabled:cursor-not-allowed"
+              className="mt-6 w-full flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white text-[13px] font-semibold py-2.5 transition-all duration-200 shadow-lg shadow-violet-500/25 disabled:opacity-40 disabled:shadow-none disabled:cursor-not-allowed"
             >
               {loading ? (
                 <><Loader2 className="h-4 w-4 animate-spin" /> Authenticating...</>

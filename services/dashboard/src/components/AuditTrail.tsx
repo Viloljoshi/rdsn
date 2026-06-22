@@ -169,7 +169,7 @@ export function AuditTrail() {
               type="datetime-local"
               value={fromTs}
               onChange={(e) => { setFromTs(e.target.value); setOffset(0); }}
-              className="rounded-lg bg-white border border-slate-200 px-3 py-1.5 text-[12px] text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500"
+              className="rounded-lg bg-white border border-slate-200 px-3 py-1.5 text-[12px] text-slate-800 focus:outline-none focus:ring-2 focus:ring-violet-500/30 focus:border-violet-500"
               data-testid="filter-from-ts"
             />
           </div>
@@ -179,7 +179,7 @@ export function AuditTrail() {
               type="datetime-local"
               value={toTs}
               onChange={(e) => { setToTs(e.target.value); setOffset(0); }}
-              className="rounded-lg bg-white border border-slate-200 px-3 py-1.5 text-[12px] text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500"
+              className="rounded-lg bg-white border border-slate-200 px-3 py-1.5 text-[12px] text-slate-800 focus:outline-none focus:ring-2 focus:ring-violet-500/30 focus:border-violet-500"
               data-testid="filter-to-ts"
             />
           </div>
@@ -208,7 +208,7 @@ export function AuditTrail() {
               <tr>
                 <td colSpan={5} className="px-5 py-16 text-center">
                   <div className="flex items-center justify-center text-slate-500 text-sm">
-                    <Loader2 className="w-5 h-5 mr-2.5 animate-spin text-teal-600" /> Loading events...
+                    <Loader2 className="w-5 h-5 mr-2.5 animate-spin text-violet-600" /> Loading events...
                   </div>
                 </td>
               </tr>

@@ -10,8 +10,9 @@ import {
 } from '@/lib/permissions';
 import {
   Users, UserPlus, ShieldCheck, Eye, Trash2, Loader2, X, Pencil, Mail, Send,
-  CheckCircle2, XCircle, ShieldAlert, Lock, SlidersHorizontal, Copy, Clock,
+  CheckCircle2, XCircle, ShieldAlert, Lock, SlidersHorizontal, Clock,
 } from 'lucide-react';
+import { CopyButton } from '@/components/CopyButton';
 
 interface User {
   id: number;
@@ -50,7 +51,7 @@ function formatDate(iso: string | null): string {
 }
 
 const LEVEL_BADGE: Record<AccessLevel, { label: string; bg: string; ring: string; text: string; icon: typeof ShieldCheck }> = {
-  full:     { label: 'Full Access', bg: 'bg-teal-50',  ring: 'ring-teal-600/20',  text: 'text-teal-700',  icon: ShieldCheck },
+  full:     { label: 'Full Access', bg: 'bg-violet-50',  ring: 'ring-violet-600/20',  text: 'text-violet-700',  icon: ShieldCheck },
   readonly: { label: 'Read Only',   bg: 'bg-slate-100', ring: 'ring-slate-300',   text: 'text-slate-600', icon: Eye },
   custom:   { label: 'Custom',      bg: 'bg-blue-50',  ring: 'ring-blue-600/20',  text: 'text-blue-700',  icon: SlidersHorizontal },
 };
@@ -79,7 +80,6 @@ export default function AccessControlPage() {
   const [formError, setFormError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [lastInvite, setLastInvite] = useState<InviteResult | null>(null);
-  const [copied, setCopied] = useState(false);
   const [deleteEmail, setDeleteEmail] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [resending, setResending] = useState<string | null>(null);
@@ -101,10 +101,6 @@ export default function AccessControlPage() {
   function togglePerm(scope: string) {
     setFPerms((prev) => { const n = new Set(prev); n.has(scope) ? n.delete(scope) : n.add(scope); return n; });
   }
-  async function copyLink(url: string) {
-    try { await navigator.clipboard.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 1800); } catch {}
-  }
-
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setFormError(null);
@@ -202,8 +198,8 @@ export default function AccessControlPage() {
   const pendingCount = data?.pending_count ?? 0;
 
   const STATS = [
-    { label: 'Users with Access', value: total, sublabel: 'Total accounts', icon: Users, accent: 'from-teal-500 to-cyan-500', iconBg: 'bg-teal-50 ring-teal-600/15', iconColor: 'text-teal-600', valueColor: 'text-slate-900' },
-    { label: 'Administrators', value: adminCount, sublabel: 'Full access', icon: ShieldCheck, accent: 'from-emerald-500 to-teal-500', iconBg: 'bg-emerald-50 ring-emerald-600/15', iconColor: 'text-emerald-600', valueColor: 'text-emerald-700' },
+    { label: 'Users with Access', value: total, sublabel: 'Total accounts', icon: Users, accent: 'from-violet-500 to-indigo-500', iconBg: 'bg-violet-50 ring-violet-600/15', iconColor: 'text-violet-600', valueColor: 'text-slate-900' },
+    { label: 'Administrators', value: adminCount, sublabel: 'Full access', icon: ShieldCheck, accent: 'from-emerald-500 to-violet-500', iconBg: 'bg-emerald-50 ring-emerald-600/15', iconColor: 'text-emerald-600', valueColor: 'text-emerald-700' },
     { label: 'Pending Invites', value: pendingCount, sublabel: 'Awaiting activation', icon: Mail, accent: 'from-amber-500 to-orange-500', iconBg: 'bg-amber-50 ring-amber-600/15', iconColor: 'text-amber-600', valueColor: 'text-amber-700' },
   ];
 
@@ -258,10 +254,10 @@ export default function AccessControlPage() {
 
       {/* Invite link banner (after create/resend) */}
       {lastInvite && (
-        <div className="mb-6 enterprise-card border-teal-200 bg-teal-50/40 p-4">
+        <div className="mb-6 enterprise-card border-violet-200 bg-violet-50/40 p-4">
           <div className="flex items-start gap-3">
-            <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg bg-teal-100 ring-1 ring-inset ring-teal-600/20">
-              <Send className="h-4 w-4 text-teal-700" />
+            <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg bg-violet-100 ring-1 ring-inset ring-violet-600/20">
+              <Send className="h-4 w-4 text-violet-700" />
             </div>
             <div className="min-w-0 flex-1">
               <p className="text-[13px] font-semibold text-slate-800">
@@ -276,9 +272,7 @@ export default function AccessControlPage() {
                 <code className="flex-1 truncate rounded-lg bg-white border border-slate-200 px-3 py-1.5 text-[11px] font-mono text-slate-600">
                   {lastInvite.invite_url}
                 </code>
-                <button onClick={() => copyLink(lastInvite.invite_url)} className="btn-secondary flex-shrink-0">
-                  <Copy className="h-3.5 w-3.5" /> {copied ? 'Copied' : 'Copy'}
-                </button>
+                <CopyButton value={lastInvite.invite_url} label="Copy" className="btn-secondary flex-shrink-0" />
               </div>
             </div>
             <button onClick={() => setLastInvite(null)} className="text-slate-400 hover:text-slate-600 flex-shrink-0"><X className="h-4 w-4" /></button>
@@ -326,11 +320,11 @@ export default function AccessControlPage() {
                 <button type="button" key={opt.key} disabled={disabled} onClick={() => setFLevel(opt.key)}
                   title={disabled ? 'Only an administrator can grant Full Access' : undefined}
                   className={`flex items-start gap-2.5 rounded-xl border p-3 text-left transition-all ${
-                    active ? 'border-teal-500 bg-teal-50 ring-1 ring-inset ring-teal-500/30' : 'border-slate-200 bg-white hover:border-slate-300'
+                    active ? 'border-violet-500 bg-violet-50 ring-1 ring-inset ring-violet-500/30' : 'border-slate-200 bg-white hover:border-slate-300'
                   } ${disabled ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}>
-                  <Icon className={`h-4 w-4 mt-0.5 flex-shrink-0 ${active ? 'text-teal-600' : 'text-slate-400'}`} />
+                  <Icon className={`h-4 w-4 mt-0.5 flex-shrink-0 ${active ? 'text-violet-600' : 'text-slate-400'}`} />
                   <div>
-                    <p className={`text-[13px] font-semibold ${active ? 'text-teal-800' : 'text-slate-700'}`}>{opt.title}</p>
+                    <p className={`text-[13px] font-semibold ${active ? 'text-violet-800' : 'text-slate-700'}`}>{opt.title}</p>
                     <p className="text-[11px] text-slate-500 mt-0.5">{opt.desc}</p>
                   </div>
                 </button>
@@ -343,7 +337,7 @@ export default function AccessControlPage() {
               <div className="flex items-center justify-between mb-3">
                 <span className="text-[12px] font-semibold text-slate-700">Capabilities</span>
                 <div className="flex items-center gap-2 text-[11px]">
-                  <button type="button" onClick={() => setFPerms(new Set(ALL_PERMISSIONS.filter((p) => isAdmin || !USER_MGMT_PERMISSIONS.includes(p))))} className="text-teal-700 hover:text-teal-800 font-medium">Select all</button>
+                  <button type="button" onClick={() => setFPerms(new Set(ALL_PERMISSIONS.filter((p) => isAdmin || !USER_MGMT_PERMISSIONS.includes(p))))} className="text-violet-700 hover:text-violet-800 font-medium">Select all</button>
                   <span className="text-slate-300">·</span>
                   <button type="button" onClick={() => setFPerms(new Set())} className="text-slate-500 hover:text-slate-700 font-medium">Clear</button>
                 </div>
@@ -361,7 +355,7 @@ export default function AccessControlPage() {
                             title={lockGrant ? 'Only an administrator can grant user-management permissions' : undefined}>
                             <input type="checkbox" disabled={lockGrant} checked={fPerms.has(item.scope)}
                               onChange={() => togglePerm(item.scope)}
-                              className="h-3.5 w-3.5 rounded border-slate-300 text-teal-600 focus:ring-teal-500/30" />
+                              className="h-3.5 w-3.5 rounded border-slate-300 text-violet-600 focus:ring-violet-500/30" />
                             {item.label}
                           </label>
                         );
@@ -386,7 +380,7 @@ export default function AccessControlPage() {
       {/* Users table */}
       <div className="table-wrap">
         {isLoading ? (
-          <div className="flex items-center justify-center py-16"><Loader2 className="h-5 w-5 animate-spin text-teal-600" /></div>
+          <div className="flex items-center justify-center py-16"><Loader2 className="h-5 w-5 animate-spin text-violet-600" /></div>
         ) : error ? (
           <div className="px-6 py-8 text-center text-[13px] text-rose-600 flex flex-col items-center gap-2">
             <ShieldAlert className="h-6 w-6 text-rose-500" /> Failed to load users — {error.message}
@@ -422,7 +416,7 @@ export default function AccessControlPage() {
                       <div className="flex flex-col">
                         <span className="text-[13px] font-medium text-slate-900">
                           {u.display_name || u.email}
-                          {isSelf && <span className="ml-2 text-[10px] font-semibold text-teal-600">(you)</span>}
+                          {isSelf && <span className="ml-2 text-[10px] font-semibold text-violet-600">(you)</span>}
                         </span>
                         {u.display_name && <span className="text-[11px] text-slate-400 font-mono">{u.email}</span>}
                       </div>
@@ -466,7 +460,7 @@ export default function AccessControlPage() {
                           )}
                           {canEdit && (
                             <button onClick={() => openEdit(u)} title="Edit access"
-                              className="inline-flex items-center justify-center h-8 w-8 rounded-lg text-slate-400 hover:text-teal-700 hover:bg-teal-50 transition-colors">
+                              className="inline-flex items-center justify-center h-8 w-8 rounded-lg text-slate-400 hover:text-violet-700 hover:bg-violet-50 transition-colors">
                               <Pencil className="h-3.5 w-3.5" />
                             </button>
                           )}

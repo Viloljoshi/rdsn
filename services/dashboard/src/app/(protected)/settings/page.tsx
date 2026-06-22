@@ -1,12 +1,12 @@
-'use client';
+"use client";
 
-import { useAuth } from '@/contexts/auth-context';
-import { EdgePackageForm } from '@/components/EdgePackageForm';
-import { Lock } from 'lucide-react';
+import { useAuth } from "@/contexts/auth-context";
+import { EdgePackageForm } from "@/components/EdgePackageForm";
+import { Lock } from "lucide-react";
 
 export default function SettingsPage() {
   const { can } = useAuth();
-  const canEditConfig = can('config:edit');
+  const canEditConfig = can("config:edit");
 
   return (
     <div>

@@ -5,7 +5,7 @@ const STATUS_STYLES: Record<string, { bg: string; ring: string; text: string; do
   received:          { bg: 'bg-slate-100',   ring: 'ring-slate-300',    text: 'text-slate-700',   dot: 'bg-slate-400',   label: 'Received' },
   anonymising:       { bg: 'bg-blue-50',     ring: 'ring-blue-600/20',    text: 'text-blue-700',    dot: 'bg-blue-500',    label: 'Anonymising' },
   anonymised:        { bg: 'bg-emerald-50',  ring: 'ring-emerald-600/20', text: 'text-emerald-700', dot: 'bg-emerald-500', label: 'Anonymised' },
-  delivered:         { bg: 'bg-cyan-50',     ring: 'ring-cyan-600/20',    text: 'text-cyan-700',    dot: 'bg-cyan-500',    label: 'Delivered' },
+  delivered:         { bg: 'bg-indigo-50',     ring: 'ring-indigo-600/20',    text: 'text-indigo-700',    dot: 'bg-indigo-500',    label: 'Delivered' },
   restoring:         { bg: 'bg-amber-50',    ring: 'ring-amber-600/20',   text: 'text-amber-700',   dot: 'bg-amber-500',   label: 'Restoring' },
   restored:          { bg: 'bg-violet-50',   ring: 'ring-violet-600/20',  text: 'text-violet-700',  dot: 'bg-violet-500',  label: 'Restored' },
   // AI routing branch

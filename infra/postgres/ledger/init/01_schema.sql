@@ -22,6 +22,8 @@ CREATE TABLE studies (
   source_ae_title      TEXT,
   source_host          TEXT,
   source_port          INTEGER,
+  cli_name             TEXT,        -- name of the edge CLI instance that reported this study
+
   sha256_original      TEXT,
   sha256_anonymised    TEXT,
   sha256_restored      TEXT,

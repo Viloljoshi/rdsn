@@ -151,7 +151,7 @@ export default function DestinationsPage() {
         {can('destinations:create') && (
           <button
             onClick={() => { setShowCreate(true); setEditing(null); }}
-            className="flex-shrink-0 flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-teal-600 to-cyan-600 text-[13px] font-semibold text-white shadow-md shadow-teal-500/20 hover:from-teal-500 hover:to-cyan-500 transition-all"
+            className="flex-shrink-0 flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 text-[13px] font-semibold text-white shadow-md shadow-violet-500/20 hover:from-violet-500 hover:to-indigo-500 transition-all"
           >
             <Plus className="h-4 w-4" />
             Add Destination
@@ -205,7 +205,7 @@ export default function DestinationsPage() {
       <div className="table-wrap">
         {isLoading ? (
           <div className="flex items-center justify-center py-16 text-slate-500">
-            <Loader2 className="h-5 w-5 animate-spin text-teal-600" />
+            <Loader2 className="h-5 w-5 animate-spin text-violet-600" />
           </div>
         ) : error ? (
           <div className="px-6 py-8 text-center text-[13px] text-rose-600">
@@ -236,7 +236,7 @@ export default function DestinationsPage() {
                 <tr key={dest.id} className="hover:bg-slate-50 transition-colors">
                   <td className="px-5 py-4 text-[13px] font-medium text-slate-900">{dest.name}</td>
                   <td className="px-5 py-4">
-                    <span className="rounded-md bg-teal-50 border border-teal-600/20 px-2 py-0.5 text-[11px] font-semibold text-teal-700">
+                    <span className="rounded-md bg-violet-50 border border-violet-600/20 px-2 py-0.5 text-[11px] font-semibold text-violet-700">
                       {PROTOCOL_LABELS[dest.protocol] ?? dest.protocol}
                     </span>
                   </td>

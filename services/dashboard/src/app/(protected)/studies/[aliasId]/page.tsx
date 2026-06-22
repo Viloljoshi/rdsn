@@ -10,12 +10,13 @@ import { PipelineProgress, AI_ROUTING_STATUSES } from '@/components/PipelineProg
 import {
   ArrowLeft, Download, Loader2, Clock, Calendar,
   ShieldCheck, ShieldX, FlaskConical,
-  FileCheck, AlertTriangle, Copy, Info, Activity,
+  FileCheck, AlertTriangle, Info, Activity,
   Server, Layers, Terminal, ScanLine,
 } from 'lucide-react';
 import Link from 'next/link';
 import { authToken } from '@/lib/auth-token';
 import { ForwardingStatus } from '@/components/ForwardingStatus';
+import { CopyButton } from '@/components/CopyButton';
 
 interface StudyDetail {
   alias_id: string;
@@ -28,6 +29,7 @@ interface StudyDetail {
   files_received?: number | null;
   modality?: string | null;
   source_ae?: string | null;
+  cli_name?: string | null;
   anon_profile?: string | null;
   compliance_codes?: string[] | null;
   // Burnt-in pixel-redaction audit (non-PHI counts).
@@ -65,10 +67,6 @@ function formatDateTime(iso: string | null): string {
   }) + ' at ' + d.toLocaleTimeString('en-GB', {
     hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
   });
-}
-
-function copyToClipboard(text: string) {
-  navigator.clipboard.writeText(text).catch(() => {});
 }
 
 export default function StudyDetailPage({ params }: { params: Promise<{ aliasId: string }> }) {
@@ -194,7 +192,7 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
           </p>
           <Link
             href="/studies"
-            className="inline-flex items-center gap-1.5 mt-4 text-[12px] text-teal-700 hover:text-teal-800 transition-colors"
+            className="inline-flex items-center gap-1.5 mt-4 text-[12px] text-violet-700 hover:text-violet-800 transition-colors"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             Back to Study Management
@@ -218,7 +216,7 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
       {/* Loading */}
       {!study && (
         <div className="flex flex-col items-center justify-center py-20 text-sm">
-          <Loader2 className="w-6 h-6 mb-3 animate-spin text-teal-600" />
+          <Loader2 className="w-6 h-6 mb-3 animate-spin text-violet-600" />
           <p className="text-sm font-medium text-slate-600">Loading study details</p>
           <p className="text-[12px] text-slate-400 mt-0.5">Fetching data for {aliasId.substring(0, 12)}...</p>
         </div>
@@ -233,13 +231,7 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
                 <p className="section-label mb-2">Study Identifier</p>
                 <div className="flex items-center gap-3">
                   <h1 className="text-base font-bold text-slate-900 font-mono tracking-tight break-all">{study.alias_id}</h1>
-                  <button
-                    onClick={() => copyToClipboard(study.alias_id)}
-                    className="text-slate-400 hover:text-slate-600 transition-colors flex-shrink-0"
-                    title="Copy Study ID to clipboard"
-                  >
-                    <Copy className="h-3.5 w-3.5" />
-                  </button>
+                  <CopyButton value={study.alias_id} title="Copy Study ID to clipboard" />
                 </div>
               </div>
               <div className="flex-shrink-0"><StatusBadge status={study.status} showSpinner /></div>
@@ -281,8 +273,17 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
                   <Server className="h-4 w-4 text-slate-500" />
                 </div>
                 <div>
-                  <p className="field-label">Source AE</p>
+                  <p className="field-label">PACS</p>
                   <p className="field-value">{study.source_ae || '—'}</p>
+                </div>
+              </div>
+              <div className="flex items-start gap-3">
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 ring-1 ring-inset ring-slate-200">
+                  <Terminal className="h-4 w-4 text-slate-500" />
+                </div>
+                <div>
+                  <p className="field-label">Edge CLI</p>
+                  <p className="field-value">{study.cli_name || '—'}</p>
                 </div>
               </div>
             </div>
@@ -349,20 +350,20 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
               <code className="flex-1 rounded-md bg-slate-900 ring-1 ring-inset ring-slate-700 px-3 py-2 text-[12px] text-slate-100 break-all">
                 rshield ledger show {study.alias_id}
               </code>
-              <button
-                onClick={() => copyToClipboard(`rshield ledger show ${study.alias_id}`)}
+              <CopyButton
+                value={`rshield ledger show ${study.alias_id}`}
+                title="Copy command"
                 className="rounded-md bg-slate-100 ring-1 ring-inset ring-slate-200 p-2 text-slate-500 hover:text-slate-800 transition-colors"
-                title="Copy command">
-                <Copy className="h-3.5 w-3.5" />
-              </button>
+                copiedClassName="rounded-md bg-emerald-50 ring-1 ring-inset ring-emerald-200 p-2 text-emerald-600 transition-colors"
+              />
             </div>
           </div>
 
           {/* ── Pipeline Progress ── */}
           <div className="enterprise-card p-6">
             <div className="flex items-center gap-3 mb-6">
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-teal-50 ring-1 ring-inset ring-teal-600/15">
-                <Activity className="h-4 w-4 text-teal-600" />
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-violet-50 ring-1 ring-inset ring-violet-600/15">
+                <Activity className="h-4 w-4 text-violet-600" />
               </div>
               <div>
                 <h2 className="text-[14px] font-semibold text-slate-900">Pipeline Status</h2>
@@ -466,8 +467,8 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
           {/* ── Actions ── */}
           <div className="enterprise-card p-6 space-y-5">
             <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-teal-50 ring-1 ring-inset ring-teal-600/15">
-                <Download className="h-4 w-4 text-teal-600" />
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-violet-50 ring-1 ring-inset ring-violet-600/15">
+                <Download className="h-4 w-4 text-violet-600" />
               </div>
               <div>
                 <h2 className="text-[14px] font-semibold text-slate-900">Study Actions</h2>
@@ -547,7 +548,7 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
             <Info className="h-3.5 w-3.5 flex-shrink-0 mt-0.5" />
             <p>
               This page auto-refreshes every 3 seconds. All pipeline operations are logged in the
-              <Link href="/audit" className="text-teal-700 hover:text-teal-800 ml-1">Audit Trail</Link>.
+              <Link href="/audit" className="text-violet-700 hover:text-violet-800 ml-1">Audit Trail</Link>.
             </p>
           </div>
         </div>

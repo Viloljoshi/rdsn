@@ -61,13 +61,13 @@ function NavLink({
       aria-current={isActive ? 'page' : undefined}
       className={`group flex items-center gap-3 rounded-xl px-3 py-2.5 transition-all duration-200 ${
         isActive
-          ? 'bg-teal-50 ring-1 ring-inset ring-teal-600/20'
+          ? 'bg-violet-50 ring-1 ring-inset ring-violet-600/20'
           : 'hover:bg-slate-100/70'
       }`}
     >
       <div className={`flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg transition-all duration-200 ${
         isActive
-          ? 'bg-gradient-to-br from-teal-500 to-cyan-500 shadow-sm shadow-teal-500/30'
+          ? 'bg-gradient-to-br from-violet-500 to-indigo-500 shadow-sm shadow-violet-500/30'
           : 'bg-slate-100 ring-1 ring-inset ring-slate-200 group-hover:bg-white group-hover:ring-slate-300'
       }`}>
         <Icon className={`h-[18px] w-[18px] transition-colors ${
@@ -76,19 +76,19 @@ function NavLink({
       </div>
       <div className="flex-1 min-w-0">
         <span className={`block text-[13px] font-semibold leading-tight ${
-          isActive ? 'text-teal-900' : 'text-slate-700 group-hover:text-slate-900'
+          isActive ? 'text-violet-900' : 'text-slate-700 group-hover:text-slate-900'
         }`}>
           {label}
         </span>
         {description && (
           <span className={`mt-0.5 block truncate text-[11px] leading-tight ${
-            isActive ? 'text-teal-600/80' : 'text-slate-400'
+            isActive ? 'text-violet-600/80' : 'text-slate-400'
           }`}>
             {description}
           </span>
         )}
       </div>
-      {isActive && <span className="h-1.5 w-1.5 flex-shrink-0 rounded-full bg-teal-500" />}
+      {isActive && <span className="h-1.5 w-1.5 flex-shrink-0 rounded-full bg-violet-500" />}
     </Link>
   );
 }
@@ -117,7 +117,7 @@ function getBreadcrumbs(pathname: string) {
 }
 
 function accessMeta(role: string | null, permissions: string[]) {
-  if (role === 'admin') return { label: 'Full Access', bg: 'bg-teal-50', ring: 'ring-teal-600/20', text: 'text-teal-700', Icon: ShieldCheck };
+  if (role === 'admin') return { label: 'Full Access', bg: 'bg-violet-50', ring: 'ring-violet-600/20', text: 'text-violet-700', Icon: ShieldCheck };
   if ((permissions?.length ?? 0) > 0) return { label: 'Custom Access', bg: 'bg-blue-50', ring: 'ring-blue-600/20', text: 'text-blue-700', Icon: SlidersHorizontal };
   return { label: 'Read Only', bg: 'bg-slate-100', ring: 'ring-slate-300', text: 'text-slate-600', Icon: Eye };
 }
@@ -129,12 +129,12 @@ function SidebarContent({ pathname, onNavigate, role, permissions }: { pathname:
       {/* Brand Header */}
       <div className="px-5 pt-6 pb-4">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-teal-500 to-cyan-500 shadow-md shadow-teal-500/30">
+          <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500 to-indigo-500 shadow-md shadow-violet-500/30">
             <Shield className="h-[22px] w-[22px] text-white" strokeWidth={2.25} />
           </div>
           <div className="min-w-0">
             <span className="block text-[16px] font-bold leading-tight tracking-tight text-slate-900">RadiantShield</span>
-            <span className="block whitespace-nowrap text-[9px] font-semibold uppercase tracking-[0.13em] text-teal-600">
+            <span className="block whitespace-nowrap text-[9px] font-semibold uppercase tracking-[0.13em] text-violet-600">
               DICOM Security Platform
             </span>
           </div>
@@ -174,8 +174,8 @@ function SidebarContent({ pathname, onNavigate, role, permissions }: { pathname:
         {/* AI Routing section */}
         <div>
           <div className="flex items-center gap-1.5 px-3 mb-2">
-            <Cpu className="h-3 w-3 text-teal-600" />
-            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-teal-600">
+            <Cpu className="h-3 w-3 text-violet-600" />
+            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-violet-600">
               AI Routing
             </p>
           </div>
@@ -293,7 +293,7 @@ export default function ProtectedLayout({ children }: { children: React.ReactNod
             return (
               <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
                 <div className="flex items-center gap-2.5 p-2.5">
-                  <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-teal-500 to-cyan-500 shadow-sm shadow-teal-500/30">
+                  <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-violet-500 to-indigo-500 shadow-sm shadow-violet-500/30">
                     <User className="h-[18px] w-[18px] text-white" />
                   </div>
                   <div className="flex-1 min-w-0">

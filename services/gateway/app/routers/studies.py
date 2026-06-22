@@ -92,7 +92,8 @@ async def list_studies(
         if status is not None:
             rows = await conn.fetch(
                 """
-                SELECT alias_id::text, status, files_received, created_at, updated_at
+                SELECT alias_id::text, status, files_received, created_at, updated_at,
+                       source_ae_title, cli_name
                 FROM studies
                 WHERE org_id = $1 AND status = $4
                 ORDER BY created_at DESC
@@ -106,7 +107,8 @@ async def list_studies(
         else:
             rows = await conn.fetch(
                 """
-                SELECT alias_id::text, status, files_received, created_at, updated_at
+                SELECT alias_id::text, status, files_received, created_at, updated_at,
+                       source_ae_title, cli_name
                 FROM studies
                 WHERE org_id = $1
                 ORDER BY created_at DESC
@@ -124,6 +126,9 @@ async def list_studies(
             "files_received": r["files_received"],
             "created_at": r["created_at"].isoformat() if r["created_at"] else None,
             "updated_at": r["updated_at"].isoformat() if r["updated_at"] else None,
+            # Non-PHI provenance for at-a-glance source identification.
+            "source_ae": r["source_ae_title"],
+            "cli_name": r["cli_name"],
         }
         for r in rows
     ]
@@ -148,7 +153,7 @@ async def get_study(
         row = await conn.fetchrow(
             """
             SELECT alias_id::text, status, files_received, sha256_anonymised, sha256_restored,
-                   created_at, updated_at, modality, source_ae_title, anon_profile,
+                   created_at, updated_at, modality, source_ae_title, cli_name, anon_profile,
                    compliance_codes, pixel_pass_ran, pixel_regions_redacted
             FROM studies
             WHERE org_id = $1 AND alias_id = $2::uuid
@@ -174,6 +179,7 @@ async def get_study(
         # Non-PHI provenance/audit reported by the edge.
         "modality": row["modality"],
         "source_ae": row["source_ae_title"],
+        "cli_name": row["cli_name"],
         "anon_profile": row["anon_profile"],
         "compliance_codes": list(row["compliance_codes"]) if row["compliance_codes"] else [],
         # Burnt-in pixel-redaction audit (non-PHI counts).

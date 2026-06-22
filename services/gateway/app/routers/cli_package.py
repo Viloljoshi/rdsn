@@ -95,6 +95,9 @@ class GateConfig(BaseModel):
 
 class PackageRequest(BaseModel):
     site_name: str
+    # Human-friendly name for this edge CLI instance, shown against each study in
+    # the dashboard. Distinct from site_name (which scopes the edge identity/JWT).
+    cli_name: str | None = None
     gateway_url: str
     org_id: str | None = None
     # Mode flags — at least one must be True.
@@ -104,6 +107,10 @@ class PackageRequest(BaseModel):
     pacs: PacsConfig | None = None
     edge_ae: str = "RS_EDGE"
     edge_listen_port: int = 11119
+    # Where the edge gets studies from: "pacs" (C-STORE listener) or "local"
+    # (watch a folder). When "local", watch_folder is required.
+    input_source: str = "pacs"
+    watch_folder: str | None = None
     profiles: dict[str, ProfileSpec] = Field(default_factory=dict)
     default_profile: str | None = None
     ai: AiDestination | None = None
@@ -182,12 +189,19 @@ def _config_toml(req: PackageRequest, org_id: str) -> str:
         "mode_anon": req.mode_anon,
         "mode_gate": req.mode_gate,
     }
+    if req.cli_name:
+        cfg["cli_name"] = req.cli_name
     if req.mode_anon:
-        cfg["edge_ae"]                  = req.edge_ae
-        cfg["edge_listen_port"]         = req.edge_listen_port
+        cfg["input_source"]             = req.input_source
+        if req.input_source == "local":
+            if req.watch_folder:
+                cfg["watch_folder"] = req.watch_folder
+        else:
+            cfg["edge_ae"]              = req.edge_ae
+            cfg["edge_listen_port"]     = req.edge_listen_port
         cfg["review_required"]          = req.review_required
         cfg["ledger_passphrase_required"] = req.ledger_passphrase_required
-        if req.pacs:
+        if req.input_source != "local" and req.pacs:
             cfg["pacs_host"] = req.pacs.host
             cfg["pacs_port"] = req.pacs.port
             cfg["pacs_ae"]   = req.pacs.ae_title
@@ -450,6 +464,8 @@ def build_package(
     """
     if not req.mode_anon and not req.mode_gate:
         raise HTTPException(status_code=422, detail="At least one mode (mode_anon or mode_gate) must be enabled.")
+    if req.mode_anon and req.input_source == "local" and not (req.watch_folder or "").strip():
+        raise HTTPException(status_code=422, detail="Local input source requires a watch_folder path.")
 
     org_id = req.org_id or user["org_id"]
 
