@@ -37,7 +37,7 @@ const ACTION_COLORS: Record<TagAction, string> = {
   keep:    'text-amber-700 bg-amber-50 border-amber-200',
   remove:  'text-slate-700 bg-slate-100 border-slate-200',
   blank:   'text-rose-700 bg-rose-50 border-rose-200',
-  replace: 'text-teal-700 bg-teal-50 border-teal-600/20',
+  replace: 'text-violet-700 bg-violet-50 border-violet-600/20',
   offset:  'text-emerald-700 bg-emerald-50 border-emerald-200',
 };
 
@@ -155,7 +155,7 @@ export function ProfileEditor({ initial, onSubmit, onCancel, submitLabel = 'Save
     }
   }
 
-  const inputCls = 'w-full rounded-xl bg-white border border-slate-300 px-4 py-2.5 text-[13px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-500/30';
+  const inputCls = 'w-full rounded-xl bg-white border border-slate-300 px-4 py-2.5 text-[13px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-500/30';
   const labelCls = 'block text-[12px] font-medium text-slate-600 mb-1.5';
 
   // Render a row of action buttons for one tag.
@@ -297,7 +297,7 @@ export function ProfileEditor({ initial, onSubmit, onCancel, submitLabel = 'Save
           <button
             type="submit"
             disabled={submitting}
-            className="w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-teal-600 to-cyan-600 text-[13px] font-semibold text-white shadow-md shadow-teal-500/20 hover:from-teal-500 hover:to-cyan-500 disabled:opacity-50 transition-all"
+            className="w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 text-[13px] font-semibold text-white shadow-md shadow-violet-500/20 hover:from-violet-500 hover:to-indigo-500 disabled:opacity-50 transition-all"
           >
             {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
             {submitLabel}

@@ -42,6 +42,11 @@ class Config:
     # the local PHI ledger rows. Never sent raw PHI off-box.
     org_id: str = "demo-org"
 
+    # Human-friendly name for THIS edge CLI instance. Set by the package builder
+    # ("name the CLI before download") and reported with every study status event
+    # so the dashboard can show which edge/CLI a study came from. Non-PHI.
+    cli_name: str | None = None
+
     # Platform DICOM ingestion (where imported studies are C-STOREd to)
     scp_host: str = constants.DEFAULT_SCP_HOST
     scp_port: int = constants.DEFAULT_SCP_PORT
@@ -57,6 +62,12 @@ class Config:
     # for the agent).
     edge_ae: str = constants.DEFAULT_EDGE_AE
     edge_listen_port: int = constants.DEFAULT_EDGE_LISTEN_PORT
+
+    # Where this edge gets its studies from. "pacs" = listen for C-STORE from a
+    # PACS (the agent's SCP); "local" = continuously watch a local folder and
+    # anonymise any DICOM/ZIP dropped into it. Set by the package builder.
+    input_source: str = "pacs"        # "pacs" | "local"
+    watch_folder: str | None = None   # folder to watch when input_source == "local"
 
     # AI vendor destination (Phase 2 — forward anonymised studies for analysis).
     # ai_transport: "none" (don't forward) | "cstore" | "stow".
@@ -165,6 +176,9 @@ _ENV_MAP_STR = {
     "username": "RS_USERNAME",
     "password": "RS_PASSWORD",
     "org_id": "RS_ORG_ID",
+    "cli_name": "RS_CLI_NAME",
+    "input_source": "RS_INPUT_SOURCE",
+    "watch_folder": "RS_WATCH_FOLDER",
     "ai_transport": "RS_AI_TRANSPORT",
     "ai_dest_ae": "RS_AI_DEST_AE",
     "ai_dest_host": "RS_AI_DEST_HOST",

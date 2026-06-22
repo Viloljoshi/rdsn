@@ -64,11 +64,11 @@ export default function AcceptInvitePage() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center px-4 py-8 bg-gradient-to-br from-slate-50 via-white to-teal-50">
+    <div className="min-h-screen flex items-center justify-center px-4 py-8 bg-gradient-to-br from-slate-50 via-white to-violet-50">
       <div className="w-full max-w-md">
         {/* Brand */}
         <div className="flex flex-col items-center mb-8">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-500 to-cyan-500 shadow-xl shadow-teal-500/25 mb-4">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-500 to-indigo-500 shadow-xl shadow-violet-500/25 mb-4">
             <Shield className="h-7 w-7 text-white" />
           </div>
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight">RadiantShield</h1>
@@ -78,7 +78,7 @@ export default function AcceptInvitePage() {
         <div className="enterprise-card p-8">
           {phase === 'loading' && (
             <div className="flex flex-col items-center py-8">
-              <Loader2 className="h-6 w-6 animate-spin text-teal-600 mb-3" />
+              <Loader2 className="h-6 w-6 animate-spin text-violet-600 mb-3" />
               <p className="text-[13px] text-slate-500">Validating your invitation…</p>
             </div>
           )}
@@ -113,8 +113,8 @@ export default function AcceptInvitePage() {
           {phase === 'ready' && (
             <form onSubmit={handleSubmit}>
               <div className="flex items-center gap-3 mb-6">
-                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-teal-50 ring-1 ring-inset ring-teal-600/20">
-                  <Lock className="h-4 w-4 text-teal-600" />
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-violet-50 ring-1 ring-inset ring-violet-600/20">
+                  <Lock className="h-4 w-4 text-violet-600" />
                 </div>
                 <div className="min-w-0">
                   <h2 className="text-[15px] font-semibold text-slate-900">Create your password</h2>
@@ -139,7 +139,7 @@ export default function AcceptInvitePage() {
                       onChange={(e) => setPassword(e.target.value)}
                       autoComplete="new-password"
                       required
-                      className="w-full rounded-lg bg-white border border-slate-300 px-4 py-2.5 pr-10 text-[13px] text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 transition-all"
+                      className="w-full rounded-lg bg-white border border-slate-300 px-4 py-2.5 pr-10 text-[13px] text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500/30 focus:border-violet-500 transition-all"
                       placeholder="At least 8 characters"
                     />
                     <button type="button" onClick={() => setShowPassword(!showPassword)}
@@ -157,7 +157,7 @@ export default function AcceptInvitePage() {
                     onChange={(e) => setConfirm(e.target.value)}
                     autoComplete="new-password"
                     required
-                    className="w-full rounded-lg bg-white border border-slate-300 px-4 py-2.5 text-[13px] text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 transition-all"
+                    className="w-full rounded-lg bg-white border border-slate-300 px-4 py-2.5 text-[13px] text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500/30 focus:border-violet-500 transition-all"
                     placeholder="Re-enter your password"
                   />
                 </div>
@@ -166,7 +166,7 @@ export default function AcceptInvitePage() {
               <button
                 type="submit"
                 disabled={submitting || !password || !confirm}
-                className="mt-6 w-full flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-teal-600 to-cyan-600 hover:from-teal-500 hover:to-cyan-500 text-white text-[13px] font-semibold py-2.5 transition-all duration-200 shadow-lg shadow-teal-500/25 disabled:opacity-40 disabled:shadow-none disabled:cursor-not-allowed"
+                className="mt-6 w-full flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white text-[13px] font-semibold py-2.5 transition-all duration-200 shadow-lg shadow-violet-500/25 disabled:opacity-40 disabled:shadow-none disabled:cursor-not-allowed"
               >
                 {submitting ? <><Loader2 className="h-4 w-4 animate-spin" /> Activating…</> : 'Activate account'}
               </button>

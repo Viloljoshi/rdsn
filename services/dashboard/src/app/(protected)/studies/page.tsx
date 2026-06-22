@@ -17,6 +17,8 @@ interface StudySummary {
   status: string;
   created_at: string | null;
   updated_at: string | null;
+  source_ae?: string | null;
+  cli_name?: string | null;
 }
 
 interface StudiesResponse {
@@ -132,9 +134,9 @@ export default function StudiesPage() {
   const completionRate = totalStudies > 0 ? Math.round((completed / totalStudies) * 100) : 0;
 
   const KPI_CARDS = [
-    { label: 'Total Studies', value: totalStudies, sublabel: 'In pipeline', icon: FileText, accent: 'from-teal-500 to-cyan-500', iconBg: 'bg-teal-50 ring-teal-600/15', iconColor: 'text-teal-600', valueColor: 'text-slate-900' },
+    { label: 'Total Studies', value: totalStudies, sublabel: 'In pipeline', icon: FileText, accent: 'from-violet-500 to-indigo-500', iconBg: 'bg-violet-50 ring-violet-600/15', iconColor: 'text-violet-600', valueColor: 'text-slate-900' },
     { label: 'In Progress', value: inProgress, sublabel: 'Active processing', icon: Activity, accent: 'from-blue-500 to-sky-500', iconBg: 'bg-blue-50 ring-blue-600/15', iconColor: 'text-blue-600', valueColor: 'text-blue-700' },
-    { label: 'Completed', value: completed, sublabel: `${completionRate}% of pipeline`, icon: CheckCircle2, accent: 'from-emerald-500 to-teal-500', iconBg: 'bg-emerald-50 ring-emerald-600/15', iconColor: 'text-emerald-600', valueColor: 'text-emerald-700' },
+    { label: 'Completed', value: completed, sublabel: `${completionRate}% of pipeline`, icon: CheckCircle2, accent: 'from-emerald-500 to-violet-500', iconBg: 'bg-emerald-50 ring-emerald-600/15', iconColor: 'text-emerald-600', valueColor: 'text-emerald-700' },
     { label: 'Needs Attention', value: failed, sublabel: failed > 0 ? 'Failed — review needed' : 'No failures', icon: AlertTriangle, accent: 'from-rose-500 to-orange-500', iconBg: 'bg-rose-50 ring-rose-600/15', iconColor: 'text-rose-600', valueColor: failed > 0 ? 'text-rose-700' : 'text-slate-900' },
   ];
 
@@ -201,7 +203,7 @@ export default function StudiesPage() {
 
       {isLoading && !data ? (
         <div className="flex flex-col items-center justify-center py-16 text-sm enterprise-card">
-          <Loader2 className="w-6 h-6 mb-3 animate-spin text-teal-600" />
+          <Loader2 className="w-6 h-6 mb-3 animate-spin text-violet-600" />
           <p className="text-sm font-medium text-slate-600">Loading studies</p>
           <p className="text-[12px] text-slate-400 mt-0.5">Fetching pipeline data from gateway…</p>
         </div>
@@ -266,6 +268,7 @@ export default function StudiesPage() {
                     <th style={{ width: '40px' }}>#</th>
                     <th>Study Alias ID</th>
                     <th>Pipeline Status</th>
+                    <th className="whitespace-nowrap">PACS / Edge CLI</th>
                     <th>Received</th>
                     <th>Last Updated</th>
                     <th style={{ width: '96px' }} className="whitespace-nowrap">Age</th>
@@ -277,12 +280,17 @@ export default function StudiesPage() {
                       <td className="text-[11px] text-slate-600 font-mono tabular-nums">{idx + 1}</td>
                       <td>
                         <Link href={`/studies/${study.alias_id}`} title={study.alias_id}
-                          className="font-mono text-[12px] text-teal-700 hover:text-teal-800 transition-colors"
+                          className="font-mono text-[12px] text-violet-700 hover:text-violet-800 transition-colors"
                           onClick={(e) => e.stopPropagation()}>
                           {study.alias_id.substring(0, 16)}…
                         </Link>
                       </td>
                       <td><StatusBadge status={study.status} showSpinner /></td>
+                      <td className="text-[12px] whitespace-nowrap">
+                        <span className="text-slate-700">{study.source_ae || '—'}</span>
+                        <span className="text-slate-400"> · </span>
+                        <span className="text-slate-500">{study.cli_name || '—'}</span>
+                      </td>
                       <td className="text-[12px] text-slate-500 font-mono">{formatDateTime(study.created_at)}</td>
                       <td className="text-[12px] text-slate-500 font-mono">{formatDateTime(study.updated_at)}</td>
                       <td className="text-[11px] text-slate-600 whitespace-nowrap">{relativeTime(study.created_at)}</td>
@@ -296,7 +304,7 @@ export default function StudiesPage() {
               <Search className="h-6 w-6 text-slate-400 mx-auto mb-2" />
               <p className="text-sm text-slate-600">No studies match the current {searchQuery ? 'search' : 'filter'}</p>
               <button onClick={() => { setSearchQuery(''); setStatusFilter('all'); }}
-                className="inline-flex items-center gap-1 text-[12px] text-teal-700 hover:text-teal-800 mt-2 transition-colors">
+                className="inline-flex items-center gap-1 text-[12px] text-violet-700 hover:text-violet-800 mt-2 transition-colors">
                 <X className="h-3 w-3" /> Clear filters
               </button>
             </div>
@@ -314,11 +322,11 @@ function FilterChip({ label, count, active, onClick }: {
     <button
       onClick={onClick}
       className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-semibold transition-all ${
-        active ? 'bg-teal-50 border-teal-600/30 text-teal-700' : 'bg-white border-slate-200 text-slate-500 hover:text-slate-700 hover:border-slate-300'
+        active ? 'bg-violet-50 border-violet-600/30 text-violet-700' : 'bg-white border-slate-200 text-slate-500 hover:text-slate-700 hover:border-slate-300'
       }`}
     >
       {label}
-      <span className={`tabular-nums ${active ? 'text-teal-600' : 'text-slate-400'}`}>{count}</span>
+      <span className={`tabular-nums ${active ? 'text-violet-600' : 'text-slate-400'}`}>{count}</span>
     </button>
   );
 }

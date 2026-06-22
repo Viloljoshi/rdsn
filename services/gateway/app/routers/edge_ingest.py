@@ -58,6 +58,8 @@ class StatusEvent(BaseModel):
     modality: str | None = None
     # Non-PHI provenance/audit for the dashboard.
     source_ae: str | None = None
+    # Name of the edge CLI instance that reported this study (set in the config page).
+    cli_name: str | None = None
     profile: str | None = None
     compliance_codes: list[str] | None = None
     # Burnt-in pixel-redaction audit (non-PHI: a count + whether the pass ran).
@@ -84,11 +86,11 @@ async def report_status(
             """
             INSERT INTO studies (
                 org_id, study_instance_uid, alias_id, alias_study_uid, status,
-                files_received, sha256_anonymised, modality, source_ae_title,
+                files_received, sha256_anonymised, modality, source_ae_title, cli_name,
                 anon_profile, compliance_codes, pixel_pass_ran, pixel_regions_redacted,
                 created_at, updated_at
             )
-            VALUES ($1, $2, $3::uuid, $2, $4, $5, $6, $7, $8, $9, $10, $11, $12, now(), now())
+            VALUES ($1, $2, $3::uuid, $2, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now(), now())
             ON CONFLICT (org_id, study_instance_uid) DO UPDATE SET
                 status            = EXCLUDED.status,
                 files_received    = EXCLUDED.files_received,
@@ -96,6 +98,7 @@ async def report_status(
                 sha256_anonymised = COALESCE(EXCLUDED.sha256_anonymised, studies.sha256_anonymised),
                 modality          = COALESCE(EXCLUDED.modality, studies.modality),
                 source_ae_title   = COALESCE(EXCLUDED.source_ae_title, studies.source_ae_title),
+                cli_name          = COALESCE(EXCLUDED.cli_name, studies.cli_name),
                 anon_profile      = COALESCE(EXCLUDED.anon_profile, studies.anon_profile),
                 compliance_codes  = COALESCE(EXCLUDED.compliance_codes, studies.compliance_codes),
                 pixel_pass_ran    = COALESCE(EXCLUDED.pixel_pass_ran, studies.pixel_pass_ran),
@@ -103,7 +106,7 @@ async def report_status(
                 updated_at        = now()
             """,
             org_id, body.alias_study_uid, body.alias_id, body.status,
-            body.files_received, body.sha256_anonymised, body.modality, body.source_ae,
+            body.files_received, body.sha256_anonymised, body.modality, body.source_ae, body.cli_name,
             body.profile, body.compliance_codes, body.pixel_pass_ran, body.pixel_regions_redacted,
         )
 

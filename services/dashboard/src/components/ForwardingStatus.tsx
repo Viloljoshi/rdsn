@@ -33,7 +33,7 @@ function StatusIcon({ status }: { status: string }) {
   if (status === 'ai_completed') return <CheckCircle2 className="h-4 w-4 text-emerald-600" data-testid="forwarding-icon-success" />;
   if (status === 'forwarding_failed' || status === 'blocked') return <XCircle className="h-4 w-4 text-rose-500" data-testid="forwarding-icon-error" />;
   if (['forwarding', 'reidentifying', 'pending_review'].includes(status)) return (
-    <Loader2 className="h-4 w-4 animate-spin text-teal-600" data-testid="forwarding-icon-spinner" />
+    <Loader2 className="h-4 w-4 animate-spin text-violet-600" data-testid="forwarding-icon-spinner" />
   );
   return <Clock className="h-4 w-4 text-slate-400" data-testid="forwarding-icon-waiting" />;
 }

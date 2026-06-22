@@ -141,7 +141,13 @@ class GatewayClient:
 
     # ── edge proxy: report status + upload anonymised (PHI-free) ──────────────
     def report_status(self, event: dict) -> dict:
-        """Push a study status + non-PHI metadata event to the platform dashboard."""
+        """Push a study status + non-PHI metadata event to the platform dashboard.
+
+        Stamps this CLI's configured name onto every event (unless the caller
+        already set one) so the dashboard can show which edge a study came from.
+        """
+        if self.cfg.cli_name and not event.get("cli_name"):
+            event = {**event, "cli_name": self.cfg.cli_name}
         return self._ok(self._request("POST", "/edge/studies/status", json=event)).json()
 
     def upload_anonymised(self, alias_id: str, zip_bytes: bytes) -> dict:

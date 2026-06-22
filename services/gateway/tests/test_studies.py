@@ -72,6 +72,7 @@ def _study_row(
         # Non-PHI provenance/audit columns surfaced on the dashboard.
         "modality": "MR",
         "source_ae_title": "HOROS",
+        "cli_name": "ER Scanner Edge",
         "anon_profile": "Strict",
         "compliance_codes": ["113100"],
         "pixel_pass_ran": True,
