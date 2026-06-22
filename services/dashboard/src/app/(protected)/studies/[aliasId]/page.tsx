@@ -8,9 +8,9 @@ import { fetcher, apiFetch } from '@/lib/api-client';
 import { StatusBadge } from '@/components/StatusBadge';
 import { PipelineProgress, AI_ROUTING_STATUSES } from '@/components/PipelineProgress';
 import {
-  ArrowLeft, Download, Loader2, Clock, Hash, Calendar,
+  ArrowLeft, Download, Loader2, Clock, Calendar,
   ShieldCheck, ShieldX, FlaskConical,
-  Shield, FileCheck, AlertTriangle, Info, Activity,
+  FileCheck, AlertTriangle, Info, Activity,
   Server, Layers, Terminal, ScanLine,
 } from 'lucide-react';
 import Link from 'next/link';
@@ -358,64 +358,6 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
               />
             </div>
           </div>
-
-          {/* ── File Integrity Section ── */}
-          {(study.sha256_anonymised || study.sha256_restored) && (
-            <div className="enterprise-card p-6">
-              <div className="flex items-center gap-3 mb-5">
-                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-50 ring-1 ring-inset ring-emerald-600/15">
-                  <Shield className="h-4 w-4 text-emerald-600" />
-                </div>
-                <div>
-                  <h2 className="text-[14px] font-semibold text-slate-900">File Integrity Verification</h2>
-                  <p className="text-[11px] text-slate-500">SHA-256 cryptographic hashes for chain-of-custody</p>
-                </div>
-              </div>
-
-              <div className="space-y-4">
-                {study.sha256_anonymised && (
-                  <div className="rounded-lg bg-slate-50 border border-slate-200 px-4 py-3">
-                    <div className="flex items-center justify-between mb-1.5">
-                      <div className="flex items-center gap-2">
-                        <Hash className="h-3 w-3 text-emerald-600" />
-                        <span className="field-label mb-0">Anonymised File Hash (SHA-256)</span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <FileCheck className="h-3 w-3 text-emerald-600" />
-                        <span className="text-[10px] font-semibold text-emerald-600 uppercase tracking-wide">Verified</span>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <p className="font-mono text-[11px] text-slate-500 break-all leading-relaxed flex-1">
-                        {study.sha256_anonymised}
-                      </p>
-                      <CopyButton value={study.sha256_anonymised!} title="Copy hash" iconClassName="h-3 w-3" />
-                    </div>
-                  </div>
-                )}
-                {study.sha256_restored && (
-                  <div className="rounded-lg bg-slate-50 border border-slate-200 px-4 py-3">
-                    <div className="flex items-center justify-between mb-1.5">
-                      <div className="flex items-center gap-2">
-                        <Hash className="h-3 w-3 text-violet-600" />
-                        <span className="field-label mb-0">Restored File Hash (SHA-256)</span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <FileCheck className="h-3 w-3 text-violet-600" />
-                        <span className="text-[10px] font-semibold text-violet-600 uppercase tracking-wide">Verified</span>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <p className="font-mono text-[11px] text-slate-500 break-all leading-relaxed flex-1">
-                        {study.sha256_restored}
-                      </p>
-                      <CopyButton value={study.sha256_restored!} title="Copy hash" iconClassName="h-3 w-3" />
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
 
           {/* ── Pipeline Progress ── */}
           <div className="enterprise-card p-6">

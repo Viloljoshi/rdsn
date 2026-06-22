@@ -93,7 +93,10 @@ async def report_status(
             VALUES ($1, $2, $3::uuid, $2, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now(), now())
             ON CONFLICT (org_id, study_instance_uid) DO UPDATE SET
                 status            = EXCLUDED.status,
-                files_received    = EXCLUDED.files_received,
+                -- Preserve the highest reported count: later status events (e.g.
+                -- ai_completed) omit files_received, so it defaults to 0 and a
+                -- straight overwrite would clobber the real count back to 0.
+                files_received    = GREATEST(EXCLUDED.files_received, studies.files_received),
                 alias_id          = EXCLUDED.alias_id,
                 sha256_anonymised = COALESCE(EXCLUDED.sha256_anonymised, studies.sha256_anonymised),
                 modality          = COALESCE(EXCLUDED.modality, studies.modality),
