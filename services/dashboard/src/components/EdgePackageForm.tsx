@@ -73,12 +73,12 @@ const MANUAL_DEST = '__manual__';
 // ─────────────────────────────────────────────────────────────────────────────
 // ⚠️ TEMPORARY TEST DEFAULTS — REMOVE BEFORE PRODUCTION RELEASE ⚠️
 //
-// These prefill the form with the team's shared Tailscale/Orthanc test pipeline
+// These prefill the form with the team's shared Tailscale AI test pipeline
 // (see llm-dicom-vendor/GUIDE-orthanc-and-ai-vendor.md) so testers don't retype
 // the same values for every edge build. They are NOT sensible production
 // defaults — a real hospital sets its own PACS/AI endpoints.
 //
-//   • PACS   → shared Orthanc test PACS (re-identified results return here)
+//   • PACS   → (no default — the Orthanc test PACS was removed; set per hospital)
 //   • AI     → LLM AI vendor over Tailscale (anonymised studies forwarded here).
 //              ai.host is the vendor host's `tailscale ip -4` and changes if the
 //              vendor moves machines — update it here when that happens.
@@ -90,11 +90,9 @@ const MANUAL_DEST = '__manual__';
 // receive arbitrary user/destination values type-check cleanly.
 const TEST_DEFAULTS: {
   siteName: string;
-  pacs: { ae: string; host: string; port: string };
   ai: { transport: string; ae: string; host: string; port: string };
 } = {
   siteName: 'general-hospital',
-  pacs: { ae: 'ORTHANC', host: '43.204.219.199', port: '4242' },
   ai:   { transport: 'cstore', ae: 'LLM_VENDOR', host: '100.102.159.70', port: '11120' },
 };
 
@@ -167,10 +165,10 @@ export function EdgePackageForm() {
   );
 
   // ── Anonymisation fields ──────────────────────────────────────────────────
-  // NOTE: PACS seeded from TEST_DEFAULTS (temporary — see block at top).
-  const [pacsAe, setPacsAe]         = useState(TEST_DEFAULTS.pacs.ae);
-  const [pacsHost, setPacsHost]     = useState(TEST_DEFAULTS.pacs.host);
-  const [pacsPort, setPacsPort]     = useState(TEST_DEFAULTS.pacs.port);
+  // PACS fields start empty/neutral — a real hospital sets its own endpoint.
+  const [pacsAe, setPacsAe]         = useState('');
+  const [pacsHost, setPacsHost]     = useState('');
+  const [pacsPort, setPacsPort]     = useState('11112');
   const [edgeAe, setEdgeAe]         = useState('RS_EDGE');
   const [edgePort, setEdgePort]     = useState('11119');
   // Study input source: receive from a PACS (C-STORE) or watch a local folder.
@@ -515,9 +513,9 @@ export function EdgePackageForm() {
                     <div>
                       <label className={labelCls + ' inline-flex items-center gap-1.5'}>
                         AE title
-                        <InfoTip text="The DICOM Application Entity title of the hospital PACS that results return to (e.g. ORTHANC)." />
+                        <InfoTip text="The DICOM Application Entity title of the hospital PACS that results return to (e.g. PACS_AE)." />
                       </label>
-                      <input value={pacsAe}   onChange={(e) => setPacsAe(e.target.value)}   placeholder="e.g. ORTHANC"
+                      <input value={pacsAe}   onChange={(e) => setPacsAe(e.target.value)}   placeholder="e.g. PACS_AE"
                         className={inputCls} />
                     </div>
                     <div>
@@ -525,15 +523,15 @@ export function EdgePackageForm() {
                         Host / IP
                         <InfoTip text="Hostname or IP address of the hospital PACS server." />
                       </label>
-                      <input value={pacsHost} onChange={(e) => setPacsHost(e.target.value)} placeholder="e.g. 43.204.219.199"
+                      <input value={pacsHost} onChange={(e) => setPacsHost(e.target.value)} placeholder="e.g. 10.0.0.5"
                         className={inputCls} />
                     </div>
                     <div>
                       <label className={labelCls + ' inline-flex items-center gap-1.5'}>
                         Port
-                        <InfoTip text="DICOM port the PACS listens on (Orthanc default: 4242)." />
+                        <InfoTip text="DICOM port the PACS listens on (e.g. 104)." />
                       </label>
-                      <input value={pacsPort} onChange={(e) => setPacsPort(e.target.value)} placeholder="e.g. 4242"
+                      <input value={pacsPort} onChange={(e) => setPacsPort(e.target.value)} placeholder="e.g. 104"
                         className={inputCls} />
                     </div>
                   </div>
