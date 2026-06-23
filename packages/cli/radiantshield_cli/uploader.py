@@ -59,10 +59,16 @@ def upload_study(client: GatewayClient, result: StudyResult, *, status: str = "a
         })
         return
 
-    with tempfile.NamedTemporaryFile(suffix=".zip", delete=True) as tmp:
-        zip_path = Path(tmp.name)
+    # delete=False so the file can be re-opened by upload_anonymised on Windows
+    # (Windows locks NamedTemporaryFile while it's open). Manual unlink after upload.
+    tmp = tempfile.NamedTemporaryFile(suffix=".zip", delete=False)
+    zip_path = Path(tmp.name)
+    tmp.close()
+    try:
         build_zip(result, zip_path)
         client.upload_anonymised(result.alias_id, zip_path)
+    finally:
+        zip_path.unlink(missing_ok=True)
     client.report_status({
         "alias_id": result.alias_id,
         "alias_study_uid": result.alias_study_uid,
