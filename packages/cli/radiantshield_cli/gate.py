@@ -58,8 +58,14 @@ class VerificationResult:
     confidence: float = 1.0
 
 
+# One-time guard so the gate's first study announces the OCR model cold-start
+# rather than appearing to hang.
+_PIXEL_LOAD_NOTED = False
+
+
 def _verify_dataset(ds) -> VerificationResult:
-    """Classify one dataset using the shared detector.
+    """Classify one dataset on BOTH axes — tag-level PHI (shared detector) and
+    burnt-in PIXEL PHI (OCR) — and return the worse of the two.
 
     Falls back to a PS3.15-flag-only check if the anonymiser package is somehow
     unavailable (keeps the gate functional, just shallower).
@@ -67,11 +73,63 @@ def _verify_dataset(ds) -> VerificationResult:
     try:
         from radiantshield_anonymiser import classify_dataset
     except Exception:
-        return _fallback_verify(ds)
+        tag_result = _fallback_verify(ds)
+    else:
+        v = classify_dataset(ds)
+        tag_result = VerificationResult(
+            state=v.state,
+            indicators=list(v.phi_indicators) + list(v.suspicious_indicators),
+            confidence=v.confidence,
+        )
 
-    v = classify_dataset(ds)
-    indicators = list(v.phi_indicators) + list(v.suspicious_indicators)
-    return VerificationResult(state=v.state, indicators=indicators, confidence=v.confidence)
+    # Tag detection is blind to PHI burned into the image PIXELS (ultrasound
+    # banners, scanned forms). Check those too — the gate has no ledger for
+    # studies from other anonymisers, so this is Presidio PII detection
+    # (names/dates/IDs) on the rendered pixels.
+    pixel_result = _check_pixels(ds)
+    if pixel_result is None:
+        return tag_result
+    return _worst_result([tag_result, pixel_result])
+
+
+def _check_pixels(ds) -> "VerificationResult | None":
+    """Detect burnt-in pixel PHI in one dataset. Returns a VerificationResult to
+    fold into the tag verdict, or None when there's nothing to add (non-image, or
+    pixels verified clean). Never raises — a pixel hiccup must not crash the gate.
+    """
+    global _PIXEL_LOAD_NOTED
+    try:
+        import io
+
+        from radiantshield_anonymiser import assess_pixel_phi
+    except Exception:
+        return None
+
+    if not _PIXEL_LOAD_NOTED:
+        _PIXEL_LOAD_NOTED = True
+        log.info("First study: loading burnt-in PHI detection models (OCR + PII) — "
+                 "one-time, this can take ~1-2 min...")
+
+    try:
+        buf = io.BytesIO()
+        ds.save_as(buf, enforce_file_format=True)
+        pa = assess_pixel_phi(buf.getvalue())  # no ledger → Presidio PII only
+    except Exception as exc:  # noqa: BLE001 — never crash the gate over a pixel hiccup
+        log.debug("gate pixel check error: %s", exc, exc_info=True)
+        return VerificationResult(state="suspicious", confidence=0.6,
+                                  indicators=["burnt-in pixel scan failed — could not verify pixels"])
+
+    if pa.phi_regions > 0:
+        return VerificationResult(state="phi_present", confidence=0.95,
+                                  indicators=[f"burnt-in pixel PHI: {pa.phi_regions} region(s)"])
+    if pa.skipped_reason:
+        # No pixels at all (e.g. an SR) → nothing to check; don't downgrade.
+        if "no pixeldata" in pa.skipped_reason.lower():
+            return None
+        # Couldn't decode / OCR unavailable on an image → can't assure pixels.
+        return VerificationResult(state="suspicious", confidence=0.6,
+                                  indicators=[f"burnt-in pixel scan incomplete: {pa.skipped_reason}"])
+    return None  # checked, 0 regions → pixels verified clean
 
 
 def _fallback_verify(ds) -> VerificationResult:
