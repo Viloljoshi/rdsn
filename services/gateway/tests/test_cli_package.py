@@ -231,3 +231,184 @@ async def test_install_script_invalid_os(app):
         resp = await client.get("/cli/install/a1b2c3d4e5f60718?os=plan9")
 
     assert resp.status_code == 400
+
+
+# ── Assurance Gate verdicts (POST /cli/gate/result, GET /cli/gate/results) ──────
+
+from contextlib import asynccontextmanager  # noqa: E402
+from unittest.mock import AsyncMock  # noqa: E402
+
+GATE_RESULT_ID = "770e8400-e29b-41d4-a716-446655440000"
+_GATE_NOW = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
+
+
+def _make_pool(conn):
+    """Wrap a mock conn in an async-context-manager pool."""
+    pool = MagicMock()
+
+    @asynccontextmanager
+    async def _acquire():
+        yield conn
+
+    pool.acquire = _acquire
+    return pool
+
+
+def _override_pool(app, conn):
+    from app import db
+    pool = _make_pool(conn)
+    app.dependency_overrides[db.get_pool] = lambda: pool
+    return conn
+
+
+def _gate_row(status="fail", state="phi_present"):
+    return {
+        "id": GATE_RESULT_ID,
+        "site": "general-hospital",
+        "cli_name": "ER Scanner Edge",
+        "study_uid_alias": "20240101.1.20",
+        "status": status,
+        "state": state,
+        "indicators": ["PatientName still present", "burnt-in text region(s) flagged"],
+        "confidence": 0.93,
+        "instance_count": 12,
+        "created_at": _GATE_NOW,
+    }
+
+
+@pytest.mark.asyncio
+async def test_gate_result_persists_verdict(app):
+    """POST /cli/gate/result writes the verdict to gate_results and confirms receipt."""
+    conn = AsyncMock()
+    _override_pool(app, conn)
+    token = _make_token(role="admin")
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post(
+            "/cli/gate/result",
+            json={
+                "study_uid_alias": "20240101.1.20",
+                "status": "fail",
+                "state": "phi_present",
+                "indicators": ["PatientName still present"],
+                "confidence": 0.93,
+                "instance_count": 12,
+                "site": "general-hospital",
+            },
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"received": True, "status": "fail"}
+    conn.execute.assert_awaited_once()
+    sql = conn.execute.await_args.args[0]
+    assert "INSERT INTO gate_results" in sql
+
+
+@pytest.mark.asyncio
+async def test_gate_result_rejects_bad_status(app):
+    conn = AsyncMock()
+    _override_pool(app, conn)
+    token = _make_token(role="admin")
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post(
+            "/cli/gate/result",
+            json={"study_uid_alias": "x", "status": "maybe"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert resp.status_code == 422
+    conn.execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_gate_result_accepts_edge_token(app):
+    """The edge gate posts with its edge-role token (like /edge/studies/status),
+    not an admin token — it must be accepted and persisted."""
+    conn = AsyncMock()
+    _override_pool(app, conn)
+    token = _make_token(role="edge")
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post(
+            "/cli/gate/result",
+            json={"study_uid_alias": "x", "status": "pass"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert resp.status_code == 200, resp.text
+    conn.execute.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_gate_result_requires_auth(app):
+    conn = AsyncMock()
+    _override_pool(app, conn)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post(
+            "/cli/gate/result",
+            json={"study_uid_alias": "x", "status": "pass"},
+        )
+    assert resp.status_code == 401
+    conn.execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_list_gate_results_scoped_to_org(app):
+    conn = AsyncMock()
+    conn.fetch.return_value = [_gate_row()]
+    _override_pool(app, conn)
+    token = _make_token(role="admin")
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.get("/cli/gate/results",
+                                headers={"Authorization": f"Bearer {token}"})
+
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert len(data["results"]) == 1
+    assert data["results"][0]["status"] == "fail"
+    # org scoping: org_id is the first bind param.
+    assert conn.fetch.await_args.args[1] == ORG_ID
+
+
+@pytest.mark.asyncio
+async def test_list_gate_results_requires_auth(app):
+    conn = AsyncMock()
+    _override_pool(app, conn)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.get("/cli/gate/results")
+    assert resp.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_get_gate_result_detail(app):
+    conn = AsyncMock()
+    conn.fetchrow.return_value = _gate_row()
+    _override_pool(app, conn)
+    token = _make_token(role="admin")
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.get(f"/cli/gate/results/{GATE_RESULT_ID}",
+                                headers={"Authorization": f"Bearer {token}"})
+
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["id"] == GATE_RESULT_ID
+    assert data["state"] == "phi_present"
+    assert "burnt-in text region(s) flagged" in data["indicators"]
+
+
+@pytest.mark.asyncio
+async def test_get_gate_result_cross_org_returns_404(app):
+    conn = AsyncMock()
+    conn.fetchrow.return_value = None  # org mismatch → no row
+    _override_pool(app, conn)
+    token = _make_token(role="admin")
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.get(f"/cli/gate/results/{GATE_RESULT_ID}",
+                                headers={"Authorization": f"Bearer {token}"})
+
+    assert resp.status_code == 404
