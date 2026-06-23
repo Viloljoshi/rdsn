@@ -68,6 +68,11 @@ class Config:
     # anonymise any DICOM/ZIP dropped into it. Set by the package builder.
     input_source: str = "pacs"        # "pacs" | "local"
     watch_folder: str | None = None   # folder to watch when input_source == "local"
+    # Optional local destination: when set, a copy of each anonymised study is
+    # written here (under <output_folder>/<alias_id>/) in addition to being
+    # uploaded to the platform. Useful for local-mode sites that want the
+    # PHI-free files on disk.
+    output_folder: str | None = None
 
     # AI vendor destination (Phase 2 — forward anonymised studies for analysis).
     # ai_transport: "none" (don't forward) | "cstore" | "stow".
@@ -179,6 +184,7 @@ _ENV_MAP_STR = {
     "cli_name": "RS_CLI_NAME",
     "input_source": "RS_INPUT_SOURCE",
     "watch_folder": "RS_WATCH_FOLDER",
+    "output_folder": "RS_OUTPUT_FOLDER",
     "ai_transport": "RS_AI_TRANSPORT",
     "ai_dest_ae": "RS_AI_DEST_AE",
     "ai_dest_host": "RS_AI_DEST_HOST",

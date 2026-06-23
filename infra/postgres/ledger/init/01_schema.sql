@@ -23,6 +23,7 @@ CREATE TABLE studies (
   source_host          TEXT,
   source_port          INTEGER,
   cli_name             TEXT,        -- name of the edge CLI instance that reported this study
+  input_source         TEXT,        -- how the study was ingested: 'pacs' | 'local'
 
   sha256_original      TEXT,
   sha256_anonymised    TEXT,

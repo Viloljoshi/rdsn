@@ -73,6 +73,7 @@ def _study_row(
         "modality": "MR",
         "source_ae_title": "HOROS",
         "cli_name": "ER Scanner Edge",
+        "input_source": "pacs",
         "anon_profile": "Strict",
         "compliance_codes": ["113100"],
         "pixel_pass_ran": True,

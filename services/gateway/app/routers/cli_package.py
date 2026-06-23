@@ -111,6 +111,8 @@ class PackageRequest(BaseModel):
     # (watch a folder). When "local", watch_folder is required.
     input_source: str = "pacs"
     watch_folder: str | None = None
+    # Optional: local folder where anonymised studies are also saved (local mode).
+    output_folder: str | None = None
     profiles: dict[str, ProfileSpec] = Field(default_factory=dict)
     default_profile: str | None = None
     ai: AiDestination | None = None
@@ -196,6 +198,8 @@ def _config_toml(req: PackageRequest, org_id: str) -> str:
         if req.input_source == "local":
             if req.watch_folder:
                 cfg["watch_folder"] = req.watch_folder
+            if req.output_folder:
+                cfg["output_folder"] = req.output_folder
         else:
             cfg["edge_ae"]              = req.edge_ae
             cfg["edge_listen_port"]     = req.edge_listen_port
