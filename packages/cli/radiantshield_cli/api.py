@@ -16,6 +16,7 @@ Endpoint prefixes were confirmed against the running gateway
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Iterator
 
 import httpx
@@ -32,12 +33,15 @@ class ApiError(RuntimeError):
 
 
 class GatewayClient:
-    def __init__(self, cfg: Config, *, timeout: float = 60.0) -> None:
+    def __init__(self, cfg: Config) -> None:
         self.cfg = cfg
         self._token = auth.load_cached_token(cfg)
         self._client = httpx.Client(
             base_url=cfg.gateway_url.rstrip("/"),
-            timeout=timeout,
+            # connect + pool are bounded so a dead gateway fails fast.
+            # read and write are unbounded: bulk studies can be many GB and
+            # take minutes to upload/download over a real hospital network.
+            timeout=httpx.Timeout(connect=10.0, read=None, write=None, pool=5.0),
         )
 
     # ── lifecycle ─────────────────────────────────────────────────────────────
@@ -153,10 +157,16 @@ class GatewayClient:
             event = {**event, "input_source": self.cfg.input_source}
         return self._ok(self._request("POST", "/edge/studies/status", json=event)).json()
 
-    def upload_anonymised(self, alias_id: str, zip_bytes: bytes) -> dict:
-        """Upload the anonymised (PHI-free) study ZIP for dashboard viewing/download."""
-        files = {"file": (f"{alias_id}.zip", zip_bytes, "application/zip")}
-        return self._ok(self._request("POST", f"/edge/studies/{alias_id}/anonymised", files=files)).json()
+    def upload_anonymised(self, alias_id: str, zip_path: Path) -> dict:
+        """Stream the anonymised (PHI-free) study ZIP to the platform.
+
+        Accepts a file path so the ZIP is streamed in chunks — never loaded
+        into RAM — which allows arbitrarily large studies (15 GB+) without
+        hitting memory limits or write timeouts.
+        """
+        with open(zip_path, "rb") as fh:
+            files = {"file": (f"{alias_id}.zip", fh, "application/zip")}
+            return self._ok(self._request("POST", f"/edge/studies/{alias_id}/anonymised", files=files)).json()
 
     # ── provisioning: destinations / rules / profiles ─────────────────────────
     def list_destinations(self) -> list[dict]:
