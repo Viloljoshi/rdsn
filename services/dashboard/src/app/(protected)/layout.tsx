@@ -31,7 +31,7 @@ const NAV_ITEMS: { section: string; items: NavItem[] }[] = [
   {
     section: 'Administration',
     items: [
-      { href: '/settings', label: 'Configuration', icon: Settings, description: 'Build & download the edge CLI · system settings' },
+      { href: '/settings', label: 'CLI Configuration', icon: Settings, description: 'Build & download the edge CLI · system settings' },
     ],
   },
 ];
@@ -95,7 +95,7 @@ function NavLink({
 
 const BREADCRUMB_MAP: Record<string, string> = {
   '/studies': 'Study Management',
-  '/settings': 'Configuration',
+  '/settings': 'CLI Configuration',
   '/access': 'Access Control',
 };
 
