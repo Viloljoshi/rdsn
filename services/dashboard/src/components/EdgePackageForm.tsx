@@ -45,7 +45,7 @@ function InfoTip({ text }: { text: string }) {
 
 const AI_TRANSPORTS = [
   { value: 'none', label: "None — don't forward" },
-  { value: 'cstore', label: 'DICOM C-STORE' },
+  { value: 'cstore', label: 'DICOM' },
   { value: 'stow', label: 'DICOMweb STOW-RS' },
 ];
 
@@ -336,7 +336,7 @@ export function EdgePackageForm() {
           <Package className="h-4 w-4 text-violet-600" />
         </div>
         <div>
-          <h2 className="text-[15px] font-semibold text-slate-900">Edge CLI Setup</h2>
+          <h2 className="text-[15px] font-semibold text-slate-900">CLI Setup</h2>
           <p className="text-[12px] text-slate-500">
             Configure a hospital edge and generate a one-liner install command. Paste it into a
             terminal — it downloads the CLI, writes config, and verifies connectivity automatically.
@@ -451,7 +451,7 @@ export function EdgePackageForm() {
                     <label className={`flex items-start gap-2 rounded-lg bg-white px-3 py-2 ring-1 ring-inset cursor-pointer transition-colors ${inputSource === 'pacs' ? 'ring-violet-400' : 'ring-slate-200 hover:ring-slate-300'}`}>
                       <input type="radio" name="input_source" checked={inputSource === 'pacs'} onChange={() => setInputSource('pacs')} className="mt-0.5" />
                       <span>
-                        <span className="block text-[13px] font-medium text-slate-800">PACS (C-STORE)</span>
+                        <span className="block text-[13px] font-medium text-slate-800">PACS</span>
                         <span className="block text-[11px] text-slate-500">Receive studies pushed from a hospital PACS.</span>
                       </span>
                     </label>
@@ -623,7 +623,7 @@ export function EdgePackageForm() {
                     <div className="grid grid-cols-2 gap-3">
                       <div>
                         <label className={labelCls + ' inline-flex items-center gap-1.5'}>
-                          Forward transport
+                          Transport protocol
                           <InfoTip text="How anonymised studies reach the AI vendor: DICOM C-STORE (AE/host/port) or DICOMweb STOW-RS (HTTPS URL). 'None' disables forwarding." />
                         </label>
                         <select

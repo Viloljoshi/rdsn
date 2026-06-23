@@ -282,7 +282,7 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
                   <Terminal className="h-4 w-4 text-slate-500" />
                 </div>
                 <div>
-                  <p className="field-label">Edge CLI</p>
+                  <p className="field-label">CLI</p>
                   <p className="field-value">{study.cli_name || '—'}</p>
                 </div>
               </div>

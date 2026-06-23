@@ -268,7 +268,8 @@ export default function StudiesPage() {
                     <th style={{ width: '40px' }}>#</th>
                     <th>Study Alias ID</th>
                     <th>Pipeline Status</th>
-                    <th className="whitespace-nowrap">PACS / Edge CLI</th>
+                    <th className="whitespace-nowrap">PACS</th>
+                    <th className="whitespace-nowrap">CLI</th>
                     <th>Received</th>
                     <th>Last Updated</th>
                     <th style={{ width: '96px' }} className="whitespace-nowrap">Age</th>
@@ -286,11 +287,8 @@ export default function StudiesPage() {
                         </Link>
                       </td>
                       <td><StatusBadge status={study.status} showSpinner /></td>
-                      <td className="text-[12px] whitespace-nowrap">
-                        <span className="text-slate-700">{study.source_ae || '—'}</span>
-                        <span className="text-slate-400"> · </span>
-                        <span className="text-slate-500">{study.cli_name || '—'}</span>
-                      </td>
+                      <td className="text-[12px] text-slate-700 whitespace-nowrap">{study.source_ae || '—'}</td>
+                      <td className="text-[12px] text-slate-500 whitespace-nowrap">{study.cli_name || '—'}</td>
                       <td className="text-[12px] text-slate-500 font-mono">{formatDateTime(study.created_at)}</td>
                       <td className="text-[12px] text-slate-500 font-mono">{formatDateTime(study.updated_at)}</td>
                       <td className="text-[11px] text-slate-600 whitespace-nowrap">{relativeTime(study.created_at)}</td>
