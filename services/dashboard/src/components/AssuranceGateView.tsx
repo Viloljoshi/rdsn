@@ -199,8 +199,8 @@ export default function AssuranceGateView({ results, loaded, isLoading, error }:
           </div>
           <p className="text-sm font-semibold text-slate-700">No Studies Checked Yet</p>
           <p className="text-[12px] text-slate-500 mt-1.5 max-w-sm">
-            Point an anonymiser at a registered <span className="font-medium text-slate-600">*_Assurance</span> modality.
-            The gate re-verifies each study (tags + burnt-in pixels) and its verdict appears here.
+            No verdicts yet. Once the Assurance Gate is running at the edge and studies are sent through it,
+            results will appear here automatically.
           </p>
         </div>
       ) : (
