@@ -1,14 +1,78 @@
-"""Assurance Gate: burnt-in pixel PHI detection folded into the tag verdict."""
+"""Tests for the Assurance Gate.
+
+Two areas:
+  1. C-STORE SCP event handlers — driven directly (no real network bind),
+     mirroring test_dicom_recv.py. The _handle_store path regressed once on
+     `from pynetdicom.sop_class import Status` (no such name), which made every
+     incoming C-STORE crash while C-ECHO still worked. These assert the handler
+     returns the plain int status codes pynetdicom expects.
+  2. Burnt-in pixel PHI detection folded into the tag verdict (needs the pixel
+     extra; those tests skip when rapidocr/presidio/cv2 aren't installed).
+"""
+
+import types
 
 import pytest
+from pydicom.dataset import Dataset
 
 from radiantshield_cli import gate
+from radiantshield_cli.gate import (
+    AssuranceGate,
+    STATUS_OUT_OF_RESOURCES,
+    STATUS_SUCCESS,
+)
 
 try:
     from radiantshield_anonymiser import pixel_redaction_available
     _PIXELS = pixel_redaction_available()
 except Exception:  # noqa: BLE001
     _PIXELS = False
+
+
+def _cfg():
+    # __init__ only stashes cfg; the store/buffer path never touches it.
+    return types.SimpleNamespace(org_id="test-org")
+
+
+def _gate():
+    return AssuranceGate(_cfg(), gate_ae="RS_GATE", gate_port=11121)
+
+
+def _ds(study_uid="1.2.3.4"):
+    ds = Dataset()
+    ds.StudyInstanceUID = study_uid
+    return ds
+
+
+def _store_event(ds):
+    return types.SimpleNamespace(dataset=ds, file_meta=None)
+
+
+def test_store_returns_success_status_int():
+    """Regression: must return the plain int 0x0000, not reference a
+    non-existent pynetdicom `Status` enum."""
+    gate = _gate()
+    assert gate._handle_store(_store_event(_ds())) == STATUS_SUCCESS
+    assert STATUS_SUCCESS == 0x0000
+
+
+def test_store_buffers_datasets_per_study():
+    gate = _gate()
+    gate._handle_store(_store_event(_ds("1.2.3")))
+    gate._handle_store(_store_event(_ds("1.2.3")))
+    gate._handle_store(_store_event(_ds("9.9.9")))
+    assert len(gate._buffers["1.2.3"]) == 2
+    assert len(gate._buffers["9.9.9"]) == 1
+
+
+def test_store_error_returns_out_of_resources():
+    """A malformed event (no .dataset) is caught — handler returns 0xA700,
+    never raises into pynetdicom."""
+    g = _gate()
+    assert g._handle_store(types.SimpleNamespace()) == STATUS_OUT_OF_RESOURCES
+
+
+# ── Burnt-in pixel PHI detection (PR #39, folded into the tag verdict) ──────────
 
 
 def _dicom_with_text(lines, *, ps315_clean=False):

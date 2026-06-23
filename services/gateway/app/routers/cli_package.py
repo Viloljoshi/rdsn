@@ -43,13 +43,15 @@ import tomllib
 from datetime import timedelta
 from pathlib import Path
 
+import asyncpg
 import tomli_w
-from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse, PlainTextResponse, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
+from .. import db
 from ..config import GatewaySettings
-from ..dependencies import _get_settings, require_admin
+from ..dependencies import _get_settings, get_current_user, require_admin
 from ..redis_client import get_client as get_redis
 
 router = APIRouter(prefix="/cli")
@@ -547,23 +549,28 @@ def install_script(
     return PlainTextResponse(content=script, media_type=media_type)
 
 
-@router.post("/gate/result", dependencies=[Depends(require_admin)])
-def gate_result(
+@router.post("/gate/result")
+async def gate_result(
     result: dict,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(get_current_user),
+    pool: asyncpg.Pool = Depends(db.get_pool),
 ) -> dict:
     """Receive a pass/fail verdict from the Assurance Gate running at the edge.
 
     The edge's ``rshield gate start`` process calls this endpoint after checking
-    each received study.  On failure an alert is surfaced in the dashboard.
+    each received study (tag-level + burnt-in pixel-level).  The verdict is
+    persisted to ``gate_results`` so the dashboard can surface a distinct
+    Assurance Gate view; on failure an alert is surfaced there.
 
-    Body shape::
+    Body shape (all PHI-safe — the edge redacts real values before sending)::
 
         {
-            "study_uid_alias": "<alias or partial UID — no real PHI>",
+            "study_uid_alias": "<trailing slice of the UID — no real PHI>",
             "status": "pass" | "fail",
-            "indicators": ["PatientName still present", ...],  // only on fail
+            "state": "confirmed_clean" | "suspicious" | "phi_present",
+            "indicators": ["PatientName still present", ...],
             "confidence": 0.97,
+            "instance_count": 12,
             "site": "general-hospital"
         }
     """
@@ -571,22 +578,173 @@ def gate_result(
     if status not in ("pass", "fail"):
         raise HTTPException(status_code=422, detail="status must be 'pass' or 'fail'")
 
-    # TODO: persist to audit log and fan out to dashboard via SSE/webhook when
-    # those channels are wired up.  For now we return the verdict so the edge
-    # can confirm receipt and the gateway logs it via structlog.
+    org_id = user["org_id"]
+    study_uid_alias = str(result.get("study_uid_alias") or "unknown")[:128]
+    state = result.get("state")
+    if state not in ("confirmed_clean", "suspicious", "phi_present", None):
+        state = None
+    indicators = result.get("indicators") or []
+    if not isinstance(indicators, list):
+        indicators = []
+    # Cap to keep payloads bounded; values are already redacted by the edge.
+    indicators = [str(i)[:300] for i in indicators[:20]]
+    confidence = result.get("confidence")
+    confidence = float(confidence) if isinstance(confidence, (int, float)) else None
+    instance_count = result.get("instance_count")
+    instance_count = int(instance_count) if isinstance(instance_count, int) else None
+    site = result.get("site")
+    site = str(site)[:128] if site is not None else None
+    cli_name = result.get("cli_name")
+    cli_name = str(cli_name)[:128] if cli_name is not None else None
+
+    async with pool.acquire() as conn:
+        await conn.execute(
+            """
+            INSERT INTO gate_results
+                (org_id, site, cli_name, study_uid_alias, status, state,
+                 indicators, confidence, instance_count)
+            VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9)
+            """,
+            org_id,
+            site,
+            cli_name,
+            study_uid_alias,
+            status,
+            state,
+            json.dumps(indicators),
+            confidence,
+            instance_count,
+        )
+
     import structlog
     log = structlog.get_logger()
     log.info(
         "assurance_gate_result",
-        org_id=user.get("org_id"),
-        site=result.get("site"),
-        study=result.get("study_uid_alias"),
+        org_id=org_id,
+        site=site,
+        study=study_uid_alias,
         status=status,
-        indicators=result.get("indicators", []),
-        confidence=result.get("confidence"),
+        state=state,
+        indicators=indicators,
+        confidence=confidence,
+        instance_count=instance_count,
     )
 
     return {"received": True, "status": status}
+
+
+@router.get("/gate/results")
+async def list_gate_results(
+    page: int = Query(1, ge=1),
+    limit: int = Query(20, ge=1, le=100),
+    status: str | None = Query(None, description="Filter by verdict: pass | fail"),
+    user: dict = Depends(get_current_user),
+    pool: asyncpg.Pool = Depends(db.get_pool),
+) -> dict:
+    """Paginated list of Assurance Gate verdicts for the caller's org (newest first).
+
+    PHI-safe: only the edge-supplied study_uid_alias, verdict, state, redacted
+    indicator strings and non-PHI counts are returned.
+    """
+    if status is not None and status not in ("pass", "fail"):
+        raise HTTPException(status_code=422, detail="status must be 'pass' or 'fail'")
+
+    org_id = user["org_id"]
+    offset = (page - 1) * limit
+
+    async with pool.acquire() as conn:
+        if status is not None:
+            rows = await conn.fetch(
+                """
+                SELECT id::text, site, cli_name, study_uid_alias, status, state,
+                       indicators, confidence, instance_count, created_at
+                FROM gate_results
+                WHERE org_id = $1 AND status = $4
+                ORDER BY created_at DESC
+                LIMIT $2 OFFSET $3
+                """,
+                org_id,
+                limit,
+                offset,
+                status,
+            )
+        else:
+            rows = await conn.fetch(
+                """
+                SELECT id::text, site, cli_name, study_uid_alias, status, state,
+                       indicators, confidence, instance_count, created_at
+                FROM gate_results
+                WHERE org_id = $1
+                ORDER BY created_at DESC
+                LIMIT $2 OFFSET $3
+                """,
+                org_id,
+                limit,
+                offset,
+            )
+
+    results = [_gate_row_to_dict(r) for r in rows]
+    return {"results": results, "page": page, "limit": limit}
+
+
+@router.get("/gate/results/{result_id}")
+async def get_gate_result(
+    result_id: str,
+    user: dict = Depends(get_current_user),
+    pool: asyncpg.Pool = Depends(db.get_pool),
+):
+    """Detail for a single Assurance Gate verdict.
+
+    Returns 404 (not 403) when the id belongs to a different org — prevents
+    existence disclosure to callers with valid JWTs from other orgs.
+    """
+    org_id = user["org_id"]
+
+    async with pool.acquire() as conn:
+        try:
+            row = await conn.fetchrow(
+                """
+                SELECT id::text, site, cli_name, study_uid_alias, status, state,
+                       indicators, confidence, instance_count, created_at
+                FROM gate_results
+                WHERE org_id = $1 AND id = $2::uuid
+                """,
+                org_id,
+                result_id,
+            )
+        except (ValueError, asyncpg.DataError):
+            row = None
+
+    if row is None:
+        return JSONResponse(
+            status_code=404,
+            content={"error": {"code": "gate_result_not_found",
+                               "message": "Gate result not found"}},
+        )
+
+    return _gate_row_to_dict(row)
+
+
+def _gate_row_to_dict(r) -> dict:
+    """Project a gate_results row to a PHI-safe JSON dict."""
+    indicators = r["indicators"]
+    if isinstance(indicators, str):
+        try:
+            indicators = json.loads(indicators)
+        except (ValueError, TypeError):
+            indicators = []
+    return {
+        "id": r["id"],
+        "site": r["site"],
+        "cli_name": r["cli_name"],
+        "study_uid_alias": r["study_uid_alias"],
+        "status": r["status"],
+        "state": r["state"],
+        "indicators": indicators or [],
+        "confidence": r["confidence"],
+        "instance_count": r["instance_count"],
+        "created_at": r["created_at"].isoformat() if r["created_at"] else None,
+    }
 
 
 @router.get("/download/{os}")

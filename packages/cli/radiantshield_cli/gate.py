@@ -43,6 +43,16 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+# DICOM C-STORE status codes. pynetdicom expects the handler to return a plain
+# int — there is no `Status` enum in pynetdicom.sop_class. Mirrors the platform
+# SCP convention in services/dicom_scp/dicom_scp/handler.py.
+STATUS_SUCCESS = 0x0000
+STATUS_OUT_OF_RESOURCES = 0xA700
+
+# Visual separator between per-study verdicts in the gate log, so consecutive
+# studies are easy to tell apart at a glance.
+_LOG_SEP = "─" * 56
+
 
 # ── Detection (delegates to the shared, audited anonymiser package) ───────────
 #
@@ -176,17 +186,16 @@ class AssuranceGate:
 
     def _handle_store(self, event) -> int:
         """EVT_C_STORE — buffer the incoming dataset."""
-        from pynetdicom.sop_class import Status
         try:
             ds = event.dataset
             ds.file_meta = event.file_meta
             study_uid = str(getattr(ds, "StudyInstanceUID", "unknown"))
             with self._lock:
                 self._buffers[study_uid].append(ds)
-            return Status.SUCCESS
+            return STATUS_SUCCESS
         except Exception as exc:
             log.warning("gate store error: %s", exc)
-            return 0xA700  # Out of Resources
+            return STATUS_OUT_OF_RESOURCES
 
     def _handle_release(self, event) -> None:
         """EVT_RELEASED — association closed: verify buffered datasets."""
@@ -216,15 +225,20 @@ class AssuranceGate:
 
         if passed:
             log.info(
-                "[green]● GATE PASS[/] study=…%s  confidence=%.0f%%  instances=%d",
-                short_uid, result.confidence * 100, len(datasets),
+                "\n[dim]%s[/]\n[green]●[/] [bold green]GATE PASS[/]   study …%s"
+                "\n      confidence [bold]%.0f%%[/]   ·   %d instance(s)\n",
+                _LOG_SEP, short_uid, result.confidence * 100, len(datasets),
                 extra={"markup": True},
             )
             self.stats["pass"] += 1
         else:
+            # Escape any stray '[' so rich markup doesn't swallow indicator text.
+            safe = [i.replace("[", "\\[") for i in result.indicators[:5]]
+            detail = "".join(f"\n      • {s}" for s in safe) or "\n      • (no details)"
             log.warning(
-                "[bold red]● GATE FAIL[/] study=…%s  state=%s  indicators=%s",
-                short_uid, result.state, result.indicators[:3],
+                "\n[dim]%s[/]\n[bold red]●[/] [bold red]GATE FAIL[/]   study …%s   [red]state=%s[/]"
+                "\n   findings:%s\n",
+                _LOG_SEP, short_uid, result.state, detail,
                 extra={"markup": True},
             )
             self.stats["fail"] += 1
@@ -242,6 +256,7 @@ class AssuranceGate:
             "confidence": result.confidence,
             "instance_count": instance_count,
             "site": getattr(cfg, "org_id", "unknown"),
+            "cli_name": getattr(cfg, "cli_name", None),
         }
         try:
             token_path = cfg.token_path

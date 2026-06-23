@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useAuth } from '@/contexts/auth-context';
 import { fetcher } from '@/lib/api-client';
 import { StatusBadge, statusLabel } from '@/components/StatusBadge';
+import { StudiesViewToggle } from '@/components/StudiesViewToggle';
 import {
   Loader2, FileText, Activity, CheckCircle2,
   AlertTriangle, Search, RefreshCw, X, Download,
@@ -143,7 +144,7 @@ export default function StudiesPage() {
   return (
     <div>
       {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-6 lg:mb-7">
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-5">
         <div>
           <h1 className="page-title">Study Management</h1>
           <p className="page-subtitle max-w-xl">
@@ -164,6 +165,11 @@ export default function StudiesPage() {
           </button>
         </div>
       </div>
+
+      {/* Source toggle — pipeline (anonymised) vs Assurance Gate (re-verified) */}
+      <StudiesViewToggle active="pipeline" />
+
+      <>
 
       {/* KPI Cards — compact, uniform */}
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 mb-6 lg:mb-7">
@@ -309,6 +315,7 @@ export default function StudiesPage() {
           )}
         </>
       )}
+      </>
     </div>
   );
 }
