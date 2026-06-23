@@ -143,11 +143,14 @@ class GatewayClient:
     def report_status(self, event: dict) -> dict:
         """Push a study status + non-PHI metadata event to the platform dashboard.
 
-        Stamps this CLI's configured name onto every event (unless the caller
-        already set one) so the dashboard can show which edge a study came from.
+        Stamps this CLI's configured name + input source onto every event (unless
+        the caller already set them) so the dashboard can show which edge a study
+        came from and tailor the pipeline (e.g. no "Returned to PACS" in local mode).
         """
         if self.cfg.cli_name and not event.get("cli_name"):
             event = {**event, "cli_name": self.cfg.cli_name}
+        if getattr(self.cfg, "input_source", None) and not event.get("input_source"):
+            event = {**event, "input_source": self.cfg.input_source}
         return self._ok(self._request("POST", "/edge/studies/status", json=event)).json()
 
     def upload_anonymised(self, alias_id: str, zip_bytes: bytes) -> dict:

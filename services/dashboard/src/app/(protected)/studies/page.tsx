@@ -10,7 +10,7 @@ import {
   AlertTriangle, Search, RefreshCw, X, Download,
 } from 'lucide-react';
 import Link from 'next/link';
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 
 interface StudySummary {
   alias_id: string;
@@ -25,6 +25,24 @@ interface StudiesResponse {
   studies: StudySummary[];
   page: number;
   limit: number;
+}
+
+// How many studies to show per page in the table.
+const PAGE_SIZE = 20;
+
+// The gateway caps each /studies request at 100. To show ALL studies (and a real
+// total count) the dashboard pages through the gateway in batches and concatenates
+// them, then paginates client-side — so search/filter still work across everything.
+async function fetchAllStudies(): Promise<StudiesResponse> {
+  const batch = 100;
+  const all: StudySummary[] = [];
+  for (let p = 1; p <= 200; p++) {  // hard cap: 20,000 studies
+    const res = (await fetcher(`/studies?page=${p}&limit=${batch}`)) as StudiesResponse;
+    const rows = res?.studies ?? [];
+    all.push(...rows);
+    if (rows.length < batch) break;
+  }
+  return { studies: all, page: 1, limit: all.length };
 }
 
 const TERMINAL_STATUSES = new Set(['restored']);
@@ -99,7 +117,7 @@ export default function StudiesPage() {
   const [statusFilter, setStatusFilter] = useState<string>('all'); // 'all' or an exact pipeline status
 
   const { data, error, isLoading, mutate } = useSWR<StudiesResponse>(
-    '/studies', fetcher,
+    '/studies?all', fetchAllStudies,
     {
       refreshInterval: 5000,
       revalidateOnFocus: true,
@@ -124,6 +142,14 @@ export default function StudiesPage() {
       return s.alias_id.toLowerCase().includes(q) || statusLabel(s.status).toLowerCase().includes(q) || s.status.toLowerCase().includes(q);
     });
   }, [studies, searchQuery, statusFilter]);
+
+  // Client-side pagination over the filtered set.
+  const [page, setPage] = useState(1);
+  // Snap back to page 1 whenever the filter/search narrows the result set.
+  useEffect(() => { setPage(1); }, [searchQuery, statusFilter]);
+  const totalPages = Math.max(1, Math.ceil(filteredStudies.length / PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const pagedStudies = filteredStudies.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
   const allTerminal = !!studies.length && studies.every((s) => TERMINAL_STATUSES.has(s.status));
 
@@ -276,9 +302,9 @@ export default function StudiesPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredStudies.map((study, idx) => (
+                  {pagedStudies.map((study, idx) => (
                     <tr key={study.alias_id} className="cursor-pointer" onClick={() => router.push(`/studies/${study.alias_id}`)}>
-                      <td className="text-[11px] text-slate-600 font-mono tabular-nums">{idx + 1}</td>
+                      <td className="text-[11px] text-slate-600 font-mono tabular-nums">{(currentPage - 1) * PAGE_SIZE + idx + 1}</td>
                       <td>
                         <Link href={`/studies/${study.alias_id}`} title={study.alias_id}
                           className="font-mono text-[12px] text-violet-700 hover:text-violet-800 transition-colors"
@@ -297,7 +323,35 @@ export default function StudiesPage() {
                 </tbody>
               </table>
             </div>
-          ) : (
+          ) : null}
+
+          {/* Pagination — only when the filtered set exceeds one page */}
+          {filteredStudies.length > PAGE_SIZE && (
+            <div className="flex items-center justify-between gap-3 mt-4 text-[12px] text-slate-600">
+              <span className="tabular-nums">
+                Showing {(currentPage - 1) * PAGE_SIZE + 1}–{Math.min(currentPage * PAGE_SIZE, filteredStudies.length)} of {filteredStudies.length}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  disabled={currentPage <= 1}
+                  className="btn-secondary disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  Previous
+                </button>
+                <span className="tabular-nums px-1">Page {currentPage} of {totalPages}</span>
+                <button
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  disabled={currentPage >= totalPages}
+                  className="btn-secondary disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          )}
+
+          {filteredStudies.length === 0 && (
             <div className="text-center py-12 enterprise-card">
               <Search className="h-6 w-6 text-slate-400 mx-auto mb-2" />
               <p className="text-sm text-slate-600">No studies match the current {searchQuery ? 'search' : 'filter'}</p>

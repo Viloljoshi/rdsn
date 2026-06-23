@@ -23,7 +23,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import ledger as ledger_mod
+from . import forwarder, ledger as ledger_mod
 from . import pipeline, uploader
 from .api import GatewayClient
 from .config import Config
@@ -143,3 +143,63 @@ def _scan_once(cfg, folder, processed, led, profile, client, settle) -> None:
             result.file_count, result.alias_id,
             "" if result.clean else "  [BLOCKED: residual PHI]",
         )
+
+        # Save a local copy of the PHI-free study if a destination folder is set.
+        if result.clean:
+            _save_local(cfg, result)
+
+        # Mirror the PACS agent: a clean study moves on past "anonymised" —
+        # forward it to the AI vendor (unless held for review or no AI configured),
+        # so the dashboard pipeline progresses instead of sitting at "anonymised".
+        if result.clean:
+            _forward_to_ai(cfg, client, result)
+
+
+def _save_local(cfg, result) -> None:
+    """Write the anonymised study to ``cfg.output_folder/<alias_id>/`` if configured.
+
+    Best-effort: a write failure is logged but never stops ingestion (the study has
+    already been anonymised + uploaded). Only PHI-free files are ever written here.
+    """
+    if not cfg.output_folder:
+        return
+    out_dir = Path(cfg.output_folder).expanduser() / result.alias_id
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for name, data in result.files:
+            # Flatten any path in the member name to guard against traversal.
+            (out_dir / Path(name).name).write_bytes(data)
+        logger.info("saved %d anonymised file(s) → %s", len(result.files), out_dir)
+    except OSError as exc:
+        logger.error("could not save anonymised files to %s: %s", out_dir, exc)
+
+
+def _report(client, result, status: str) -> None:
+    """Best-effort status push (failures must not break the watch loop)."""
+    try:
+        client.report_status({
+            "alias_id": result.alias_id,
+            "alias_study_uid": result.alias_study_uid,
+            "status": status,
+            "files_received": result.file_count,
+            "modality": result.modality,
+        })
+    except Exception:  # noqa: BLE001
+        logger.debug("status report %r failed for %s", status, result.alias_id[:8], exc_info=True)
+
+
+def _forward_to_ai(cfg, client, result) -> None:
+    """Forward an anonymised study to the configured AI vendor, mirroring the agent."""
+    if cfg.review_required:
+        _report(client, result, "pending_review")
+        logger.info("%s held for review — not forwarded", result.alias_id[:8])
+        return
+    if cfg.ai_transport == "none":
+        return  # no AI destination configured → "anonymised" is the terminal state
+    _report(client, result, "forwarding")
+    if forwarder.forward_to_ai(cfg, result.files):
+        _report(client, result, "forwarded")
+        logger.info("forwarded %s → AI (%s)", result.alias_id[:8], cfg.ai_transport)
+    else:
+        _report(client, result, "forwarding_failed")
+        logger.error("forward to AI failed for %s", result.alias_id[:8])

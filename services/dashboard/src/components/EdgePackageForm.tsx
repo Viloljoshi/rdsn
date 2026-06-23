@@ -176,6 +176,8 @@ export function EdgePackageForm() {
   // Study input source: receive from a PACS (C-STORE) or watch a local folder.
   const [inputSource, setInputSource] = useState<'pacs' | 'local'>('pacs');
   const [watchFolder, setWatchFolder] = useState('');
+  // Optional local folder where anonymised output is also written (local mode).
+  const [outputFolder, setOutputFolder] = useState('');
   const [selectedProfile, setSelectedProfile] = useState<string>('');
 
   useEffect(() => {
@@ -267,6 +269,7 @@ export function EdgePackageForm() {
         Object.assign(body, {
           input_source:     inputSource,
           watch_folder:     inputSource === 'local' ? (watchFolder.trim() || undefined) : undefined,
+          output_folder:    inputSource === 'local' ? (outputFolder.trim() || undefined) : undefined,
           edge_ae:          edgeAe,
           edge_listen_port: Number(edgePort),
           pacs: inputSource === 'pacs' && pacsAe && pacsHost
@@ -298,7 +301,13 @@ export function EdgePackageForm() {
         headers: { 'Content-Type': 'application/json' },
         body:    JSON.stringify(body),
       });
-      if (!res.ok) throw new Error(`Failed to generate commands (${res.status})`);
+      if (!res.ok) {
+        // Surface the gateway's reason (FastAPI `detail`, or our `error.message`)
+        // instead of a bare status code.
+        const body = await res.json().catch(() => null);
+        const detail = body?.detail ?? body?.error?.message;
+        throw new Error(detail ? `${detail}` : `Failed to generate commands (${res.status})`);
+      }
 
       const data = await res.json();
       setCommands({ mac_arm64: data.mac_arm64, mac_intel: data.mac_intel, linux: data.linux, windows: data.windows });
@@ -326,7 +335,9 @@ export function EdgePackageForm() {
     siteName.trim() &&
     gatewayUrl.trim() &&
     (modeAnon || modeGate) &&
-    (!modeAnon || selectedProfile),
+    (!modeAnon || selectedProfile) &&
+    // Local input source requires a watch folder path.
+    (!modeAnon || inputSource !== 'local' || watchFolder.trim()),
   );
 
   return (
@@ -465,18 +476,31 @@ export function EdgePackageForm() {
                   </div>
                 </div>
 
-                {/* Local watch folder (only when input source is local) */}
+                {/* Local watch + destination folders (only when input source is local) */}
                 {inputSource === 'local' && (
-                  <div>
-                    <label className={labelCls + ' inline-flex items-center gap-1.5'}>
-                      Watch folder path
-                      <InfoTip text="Absolute path on the edge machine. The CLI runs continuously and anonymises any DICOM or .zip dropped into this folder. Created automatically if it doesn't exist." />
-                    </label>
-                    <input
-                      value={watchFolder} onChange={(e) => setWatchFolder(e.target.value)}
-                      placeholder="e.g. /data/radiantshield/incoming"
-                      className={inputCls}
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className={labelCls + ' inline-flex items-center gap-1.5'}>
+                        Watch folder path
+                        <InfoTip text="Absolute path on the edge machine. The CLI runs continuously and anonymises any DICOM or .zip dropped into this folder. Created automatically if it doesn't exist." />
+                      </label>
+                      <input
+                        value={watchFolder} onChange={(e) => setWatchFolder(e.target.value)}
+                        placeholder="e.g. /data/radiantshield/incoming"
+                        className={inputCls}
+                      />
+                    </div>
+                    <div>
+                      <label className={labelCls + ' inline-flex items-center gap-1.5'}>
+                        Destination folder <span className="text-slate-400 normal-case font-normal">(optional)</span>
+                        <InfoTip text="Absolute path on the edge machine where a copy of each anonymised (PHI-free) study is saved, under <folder>/<alias_id>/. Leave blank to only upload to the platform. Created automatically if it doesn't exist." />
+                      </label>
+                      <input
+                        value={outputFolder} onChange={(e) => setOutputFolder(e.target.value)}
+                        placeholder="e.g. /data/radiantshield/anonymised"
+                        className={inputCls}
+                      />
+                    </div>
                   </div>
                 )}
 

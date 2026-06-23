@@ -153,8 +153,10 @@ async def get_study(
         row = await conn.fetchrow(
             """
             SELECT alias_id::text, status, files_received, sha256_anonymised, sha256_restored,
-                   created_at, updated_at, modality, source_ae_title, cli_name, anon_profile,
-                   compliance_codes, pixel_pass_ran, pixel_regions_redacted
+
+
+                   created_at, updated_at, modality, source_ae_title, cli_name, input_source,
+                   anon_profile, compliance_codes, pixel_pass_ran, pixel_regions_redacted
             FROM studies
             WHERE org_id = $1 AND alias_id = $2::uuid
             """,
@@ -180,6 +182,7 @@ async def get_study(
         "modality": row["modality"],
         "source_ae": row["source_ae_title"],
         "cli_name": row["cli_name"],
+        "input_source": row["input_source"],
         "anon_profile": row["anon_profile"],
         "compliance_codes": list(row["compliance_codes"]) if row["compliance_codes"] else [],
         # Burnt-in pixel-redaction audit (non-PHI counts).

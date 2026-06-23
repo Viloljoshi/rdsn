@@ -50,21 +50,25 @@ describe('PipelineProgress', () => {
     expect(screen.queryByTestId('delayed-label')).toBeNull();
   });
 
-  it('renders 6 step elements', () => {
+  it('renders the 6 unified-flow step elements', () => {
     render(<PipelineProgress status="received" />);
-    const steps = ['received', 'anonymising', 'anonymised', 'delivered', 'restoring', 'restored'];
+    const steps = ['received', 'anonymised', 'forwarded_ai', 'ai_results', 'reidentified', 'returned'];
     steps.forEach((key) => {
       expect(screen.getByTestId(`step-${key}`)).toBeInTheDocument();
     });
   });
 
-  // Standard pipeline regression — labels must not change for non-AI studies
-  it('still shows "Anonymising" label for standard anonymising status', () => {
-    render(<PipelineProgress status="anonymising" />);
-    expect(screen.getByText('Anonymising')).toBeInTheDocument();
+  // Every study — including legacy/standard statuses — renders the single AI journey,
+  // never a separate Restoring/Restored variant.
+  it('shows the unified AI journey labels for a standard "delivered" status', () => {
+    render(<PipelineProgress status="delivered" />);
+    expect(screen.getByText('Forwarded to AI')).toBeInTheDocument();
+    expect(screen.getByText('Returned to PACS')).toBeInTheDocument();
+    expect(screen.queryByText('Restoring')).toBeNull();
+    expect(screen.queryByText('Restored')).toBeNull();
   });
 
-  it('still shows "Anonymised" label for standard anonymised status', () => {
+  it('still shows "Anonymised" label for anonymised status', () => {
     render(<PipelineProgress status="anonymised" />);
     expect(screen.getByText('Anonymised')).toBeInTheDocument();
   });

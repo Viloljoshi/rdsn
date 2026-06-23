@@ -30,6 +30,7 @@ interface StudyDetail {
   modality?: string | null;
   source_ae?: string | null;
   cli_name?: string | null;
+  input_source?: string | null;
   anon_profile?: string | null;
   compliance_codes?: string[] | null;
   // Burnt-in pixel-redaction audit (non-PHI counts).
@@ -374,7 +375,7 @@ export default function StudyDetailPage({ params }: { params: Promise<{ aliasId:
                 </p>
               </div>
             </div>
-            <PipelineProgress status={study.status} updatedAt={study.updated_at} />
+            <PipelineProgress status={study.status} updatedAt={study.updated_at} inputSource={study.input_source} />
           </div>
 
           {/* ── AI Routing section (shown only for routed studies) ── */}
