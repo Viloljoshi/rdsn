@@ -8,21 +8,24 @@ PHI — that stayed in the edge ledger.
 
 from __future__ import annotations
 
-import io
+import tempfile
 import zipfile
+from pathlib import Path
 
 from .api import GatewayClient
 from .pipeline import StudyResult
 
 
-def build_zip(result: StudyResult) -> bytes:
-    """Pack the anonymised instances into a single ZIP (stored, no compression
-    benefit for DICOM; keeps the upload one request)."""
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as zf:
+def build_zip(result: StudyResult, dest: Path) -> None:
+    """Write the anonymised instances into a ZIP file at dest.
+
+    Written directly to disk (no in-memory buffer) so arbitrarily large
+    studies don't exhaust RAM on the edge machine.
+    ZIP_STORED: no compression — DICOM is already compressed/uncompressible.
+    """
+    with zipfile.ZipFile(dest, "w", zipfile.ZIP_STORED) as zf:
         for name, data in result.files:
             zf.writestr(name, data)
-    return buf.getvalue()
 
 
 def upload_study(client: GatewayClient, result: StudyResult, *, status: str = "anonymised") -> None:
@@ -56,7 +59,16 @@ def upload_study(client: GatewayClient, result: StudyResult, *, status: str = "a
         })
         return
 
-    client.upload_anonymised(result.alias_id, build_zip(result))
+    # delete=False so the file can be re-opened by upload_anonymised on Windows
+    # (Windows locks NamedTemporaryFile while it's open). Manual unlink after upload.
+    tmp = tempfile.NamedTemporaryFile(suffix=".zip", delete=False)
+    zip_path = Path(tmp.name)
+    tmp.close()
+    try:
+        build_zip(result, zip_path)
+        client.upload_anonymised(result.alias_id, zip_path)
+    finally:
+        zip_path.unlink(missing_ok=True)
     client.report_status({
         "alias_id": result.alias_id,
         "alias_study_uid": result.alias_study_uid,
