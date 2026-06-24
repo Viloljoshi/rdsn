@@ -2,6 +2,7 @@
 
 import base64
 import io
+from pathlib import Path
 
 import pydicom
 from pydicom.dataset import FileDataset, FileMetaDataset
@@ -12,7 +13,7 @@ from radiantshield_cli.config import load_config
 from radiantshield_cli.profiles import Profile, load_profiles
 
 
-def _dcm(study_uid, *, name="Smith^John", sex="M"):
+def _dcm_bytes(study_uid, *, name="Smith^John", sex="M") -> bytes:
     meta = FileMetaDataset()
     meta.MediaStorageSOPClassUID = CTImageStorage
     meta.MediaStorageSOPInstanceUID = generate_uid()
@@ -30,6 +31,13 @@ def _dcm(study_uid, *, name="Smith^John", sex="M"):
     buf = io.BytesIO()
     ds.save_as(buf, enforce_file_format=True)
     return buf.getvalue()
+
+
+def _dcm(tmp_path: Path, study_uid, *, name="Smith^John", sex="M") -> Path:
+    """Write a synthetic DICOM to a temp file and return its path."""
+    p = tmp_path / f"{generate_uid()}.dcm"
+    p.write_bytes(_dcm_bytes(study_uid, name=name, sex=sex))
+    return p
 
 
 def _ledger(monkeypatch):
@@ -64,22 +72,23 @@ def test_load_profiles_from_toml(tmp_path):
 
 # ── pipeline ──────────────────────────────────────────────────────────────────
 
-def test_anonymise_study_strips_phi_and_ledgers(rs_home, monkeypatch):
+def test_anonymise_study_strips_phi_and_ledgers(rs_home, tmp_path, monkeypatch):
     led = _ledger(monkeypatch)
     suid = generate_uid()
-    files = [_dcm(suid), _dcm(suid)]  # 2 instances, same study
-    res = pipeline.anonymise_study(files, profile=Profile("strict", "strict"), ledger=led, org_id="demo-org")
+    paths = [_dcm(tmp_path, suid), _dcm(tmp_path, suid)]  # 2 instances, same study
+    res = pipeline.anonymise_study(paths, profile=Profile("strict", "strict"), ledger=led, org_id="demo-org")
 
     assert res.file_count == 2
     assert res.clean and res.phi_violations == []
     assert res.modality == "CT"
     assert res.sha256_anonymised  # manifest hash set
+    assert res.anon_dir is not None and res.anon_dir.exists()
 
     # anonymised output is PHI-free: PatientName/AccessionNumber are PS3.15 Z
     # (blank) tags — present but emptied, carrying no PHI (res.clean above is the
     # authoritative gate that validate_phi_removed found nothing).
-    for _name, anon in res.files:
-        ds = pydicom.dcmread(io.BytesIO(anon))
+    for _name, anon_path in res.files:
+        ds = pydicom.dcmread(str(anon_path))
         assert str(ds.PatientName) == "" and str(ds.AccessionNumber) == ""
 
     # PHI persisted locally under the alias and recoverable
@@ -89,26 +98,29 @@ def test_anonymise_study_strips_phi_and_ledgers(rs_home, monkeypatch):
     assert phi["StudyInstanceUID"] == suid  # original captured for re-id
 
 
-def test_anonymise_study_profile_keeps_sex(rs_home, monkeypatch):
+def test_anonymise_study_profile_keeps_sex(rs_home, tmp_path, monkeypatch):
     led = _ledger(monkeypatch)
     res = pipeline.anonymise_study(
-        [_dcm(generate_uid(), sex="F")],
+        [_dcm(tmp_path, generate_uid(), sex="F")],
         profile=Profile("ai", "ai_friendly", {"00100040": "keep"}),
         ledger=led, org_id="demo-org",
     )
-    ds = pydicom.dcmread(io.BytesIO(res.files[0][1]))
+    _name, anon_path = res.files[0]
+    ds = pydicom.dcmread(str(anon_path))
     assert str(ds.PatientSex) == "F"  # kept by profile
 
 
-def test_each_file_gets_fresh_sop_but_shared_study_alias(rs_home, monkeypatch):
+def test_each_file_gets_fresh_sop_but_shared_study_alias(rs_home, tmp_path, monkeypatch):
     led = _ledger(monkeypatch)
     suid = generate_uid()
-    res = pipeline.anonymise_study([_dcm(suid), _dcm(suid)],
-                                   profile=Profile("strict", "strict"), ledger=led, org_id="demo-org")
+    res = pipeline.anonymise_study(
+        [_dcm(tmp_path, suid), _dcm(tmp_path, suid)],
+        profile=Profile("strict", "strict"), ledger=led, org_id="demo-org",
+    )
     study_uids = set()
     sop_uids = set()
-    for _n, anon in res.files:
-        ds = pydicom.dcmread(io.BytesIO(anon))
+    for _n, anon_path in res.files:
+        ds = pydicom.dcmread(str(anon_path))
         study_uids.add(str(ds.StudyInstanceUID))
         sop_uids.add(str(ds.SOPInstanceUID))
     assert len(study_uids) == 1   # one shared alias study UID

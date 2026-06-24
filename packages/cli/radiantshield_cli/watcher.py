@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import json
 import logging
+import shutil
+import tempfile
 import time
 import zipfile
 from pathlib import Path
@@ -27,7 +29,7 @@ from . import forwarder, ledger as ledger_mod
 from . import pipeline, uploader
 from .api import GatewayClient
 from .config import Config
-from .importer import _load_bytes, discover
+from .importer import discover
 from .profiles import load_profiles
 
 logger = logging.getLogger(__name__)
@@ -118,23 +120,41 @@ def _scan_once(cfg, folder, processed, led, profile, client, settle) -> None:
         if not _study_is_settled(refs, settle, now):
             continue  # still being written — try again next scan
 
-        raw_files: list[bytes] = []
+        raw_paths: list[Path] = []
+        tmp_extracted: list[Path] = []
         for ref in refs:
-            try:
-                raw_files.append(_load_bytes(ref))
-            except (OSError, zipfile.BadZipFile) as exc:
-                logger.warning("cannot read %s: %s", ref, exc)
-        if not raw_files:
+            if "zip" in ref:
+                try:
+                    with zipfile.ZipFile(ref["zip"]) as zf:
+                        data = zf.read(ref["member"])
+                    t = tempfile.NamedTemporaryFile(suffix=".dcm", delete=False)
+                    tmp_path = Path(t.name)
+                    t.close()
+                    tmp_path.write_bytes(data)
+                    raw_paths.append(tmp_path)
+                    tmp_extracted.append(tmp_path)
+                except (OSError, zipfile.BadZipFile) as exc:
+                    logger.warning("cannot read zip member %s: %s", ref, exc)
+            else:
+                p = Path(ref["path"])
+                if p.exists():
+                    raw_paths.append(p)
+                else:
+                    logger.warning("cannot read %s: file not found", ref)
+        if not raw_paths:
             continue
 
         try:
             result = pipeline.anonymise_study(
-                raw_files, profile=profile, ledger=led, org_id=cfg.org_id, source_ae=None,
+                raw_paths, profile=profile, ledger=led, org_id=cfg.org_id, source_ae=None,
             )
             uploader.upload_study(client, result)
         except Exception as exc:  # noqa: BLE001 — log and retry on a later scan
             logger.error("failed to process study %s: %s", study_uid, exc)
             continue
+        finally:
+            for p in tmp_extracted:
+                p.unlink(missing_ok=True)
 
         processed.add(study_uid)
         _save_processed(cfg, processed)
@@ -166,9 +186,9 @@ def _save_local(cfg, result) -> None:
     out_dir = Path(cfg.output_folder).expanduser() / result.alias_id
     try:
         out_dir.mkdir(parents=True, exist_ok=True)
-        for name, data in result.files:
+        for name, src_path in result.files:
             # Flatten any path in the member name to guard against traversal.
-            (out_dir / Path(name).name).write_bytes(data)
+            shutil.copy2(src_path, out_dir / Path(name).name)
         logger.info("saved %d anonymised file(s) → %s", len(result.files), out_dir)
     except OSError as exc:
         logger.error("could not save anonymised files to %s: %s", out_dir, exc)

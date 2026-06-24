@@ -8,9 +8,9 @@ the platform's ``forward_engine`` did, moved to the edge.
 
 from __future__ import annotations
 
-import io
 import logging
 import uuid
+from pathlib import Path
 
 import httpx
 import pydicom
@@ -21,13 +21,13 @@ from .config import Config
 logger = logging.getLogger(__name__)
 
 
-def _send_dicomweb(files: list[tuple[str, bytes]], endpoint_url: str) -> bool:
+def _send_dicomweb(files: list[tuple[str, Path]], endpoint_url: str) -> bool:
     """STOW-RS: one multipart/related POST of all instances to {url}/studies."""
     boundary = uuid.uuid4().hex
     parts = bytearray()
-    for _name, data in files:
+    for _name, path in files:
         parts += f"\r\n--{boundary}\r\nContent-Type: application/dicom\r\n\r\n".encode()
-        parts += data
+        parts += path.read_bytes()
     parts += f"\r\n--{boundary}--\r\n".encode()
     headers = {
         "Content-Type": f'multipart/related; type="application/dicom"; boundary={boundary}',
@@ -41,7 +41,7 @@ def _send_dicomweb(files: list[tuple[str, bytes]], endpoint_url: str) -> bool:
     return True
 
 
-def forward_to_ai(cfg: Config, files: list[tuple[str, bytes]]) -> bool:
+def forward_to_ai(cfg: Config, files: list[tuple[str, Path]]) -> bool:
     """Forward anonymised instances to the AI destination per ``cfg.ai_transport``.
 
     Returns True on success, False on failure; ``"none"`` is a no-op (True).
@@ -59,7 +59,7 @@ def forward_to_ai(cfg: Config, files: list[tuple[str, bytes]]) -> bool:
         if not (cfg.ai_dest_ae and cfg.ai_dest_host and cfg.ai_dest_port):
             logger.error("ai_transport=cstore but ai_dest_ae/host/port not configured")
             return False
-        datasets = [pydicom.dcmread(io.BytesIO(b)) for _n, b in files]
+        datasets = [pydicom.dcmread(str(path)) for _n, path in files]
         res = dicom_send.send_datasets(
             datasets, host=cfg.ai_dest_host, port=cfg.ai_dest_port,
             called_ae=cfg.ai_dest_ae, calling_ae=cfg.edge_ae,

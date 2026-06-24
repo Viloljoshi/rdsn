@@ -8,6 +8,7 @@ PHI — that stayed in the edge ledger.
 
 from __future__ import annotations
 
+import shutil
 import tempfile
 import zipfile
 from pathlib import Path
@@ -19,13 +20,13 @@ from .pipeline import StudyResult
 def build_zip(result: StudyResult, dest: Path) -> None:
     """Write the anonymised instances into a ZIP file at dest.
 
-    Written directly to disk (no in-memory buffer) so arbitrarily large
-    studies don't exhaust RAM on the edge machine.
-    ZIP_STORED: no compression — DICOM is already compressed/uncompressible.
+    Reads from the on-disk paths in result.files — never holds all anonymised
+    bytes in RAM simultaneously. ZIP_STORED: no compression — DICOM is already
+    compressed/uncompressible, and compression would add CPU with no size benefit.
     """
     with zipfile.ZipFile(dest, "w", zipfile.ZIP_STORED) as zf:
-        for name, data in result.files:
-            zf.writestr(name, data)
+        for name, path in result.files:
+            zf.write(path, arcname=name)
 
 
 def upload_study(client: GatewayClient, result: StudyResult, *, status: str = "anonymised") -> None:
@@ -69,6 +70,9 @@ def upload_study(client: GatewayClient, result: StudyResult, *, status: str = "a
         client.upload_anonymised(result.alias_id, zip_path)
     finally:
         zip_path.unlink(missing_ok=True)
+        # Clean up the on-disk anonymised files now that the ZIP is uploaded.
+        if result.anon_dir is not None:
+            shutil.rmtree(result.anon_dir, ignore_errors=True)
     client.report_status({
         "alias_id": result.alias_id,
         "alias_study_uid": result.alias_study_uid,

@@ -30,7 +30,7 @@ from . import ledger as ledger_mod
 from .api import GatewayClient
 from .config import Config
 from .constants import RESULT_SOP_CLASSES
-from .dicom_recv import StoreSCP
+from .dicom_recv import StoreSCP, _cleanup_dir
 from .profiles import load_profiles
 
 logger = logging.getLogger(__name__)
@@ -49,13 +49,6 @@ class _MarkupAdapter(logging.LoggerAdapter):
 
 
 log = _MarkupAdapter(logger, {})
-
-
-def _ds_to_bytes(ds: pydicom.Dataset) -> bytes:
-    """Serialise a received dataset back to Part-10 bytes for anonymisation."""
-    buf = io.BytesIO()
-    ds.save_as(buf, enforce_file_format=True)
-    return buf.getvalue()
 
 
 class Agent:
@@ -112,7 +105,7 @@ class Agent:
         except Exception:  # noqa: BLE001
             logger.debug("status report %r failed for %s", status, alias_id[:8], exc_info=True)
 
-    def _result_aliases(self, datasets: list[pydicom.Dataset]) -> dict[str, str]:
+    def _result_aliases(self, raw_paths: list[Path]) -> dict[str, str]:
         """Map each result study's anonymised UID → public alias_id (deduped).
 
         Results carry ``alias_study_uid`` as their StudyInstanceUID; the dashboard
@@ -121,7 +114,11 @@ class Agent:
         out: dict[str, str] = {}
         if self._ledger is None:
             return out
-        for ds in datasets:
+        for path in raw_paths:
+            try:
+                ds = pydicom.dcmread(str(path), stop_before_pixels=True)
+            except Exception:  # noqa: BLE001
+                continue
             study_uid = str(getattr(ds, "StudyInstanceUID", "") or "")
             if not study_uid or study_uid in out:
                 continue
@@ -131,26 +128,30 @@ class Agent:
                 continue
         return out
 
-    def _process_study(self, datasets: list[pydicom.Dataset], source_ae: str | None) -> None:
+    def _process_study(self, raw_paths: list[Path], scp_tmp_dir: Path, source_ae: str | None) -> None:
         # Route: an AI result (SR/SEG/GSPS) → re-identify + return; otherwise an
         # image study from the PACS → anonymise + upload + forward to AI.
-        if datasets and self._is_result(datasets[0]):
-            self._process_result(datasets, source_ae)
+        # Peek at the first file's SOP class to detect AI results.
+        first_ds = None
+        if raw_paths:
+            try:
+                first_ds = pydicom.dcmread(str(raw_paths[0]), stop_before_pixels=True)
+            except Exception:  # noqa: BLE001
+                pass
+
+        if first_ds is not None and self._is_result(first_ds):
+            try:
+                self._process_result(raw_paths, source_ae)
+            finally:
+                _cleanup_dir(scp_tmp_dir)
             return
 
-        raw_files: list[bytes] = []
-        for ds in datasets:
-            try:
-                raw_files.append(_ds_to_bytes(ds))
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("Could not serialise received instance: %s", exc)
-        if not raw_files:
-            return
         log.info("[cyan]▸[/] received [bold]%d[/] file(s) from [magenta]%s[/]",
-                 len(raw_files), source_ae or "?")
+                 len(raw_paths), source_ae or "?")
+        result = None
         try:
             result = pipeline.anonymise_study(
-                raw_files, profile=self._profile, ledger=self._ledger,
+                raw_paths, profile=self._profile, ledger=self._ledger,
                 org_id=self.cfg.org_id, source_ae=source_ae,
             )
             uploader.upload_study(self._client, result)
@@ -158,6 +159,11 @@ class Agent:
             self.stats["failed"] += 1
             log.exception("[red]✗[/] anonymise/upload failed for study from [magenta]%s[/]",
                           source_ae or "?")
+            return
+        finally:
+            _cleanup_dir(scp_tmp_dir)
+
+        if result is None:
             return
 
         if not result.clean:
@@ -190,18 +196,18 @@ class Agent:
                 log.error("[red]✗[/] forward to AI failed for [yellow]%s[/]", result.alias_id[:8])
 
     # ── result return (AI → re-identify locally → hospital PACS) ──────────────
-    def _process_result(self, datasets: list[pydicom.Dataset], source_ae: str | None) -> None:
-        raw = []
-        for ds in datasets:
+    def _process_result(self, raw_paths: list[Path], source_ae: str | None) -> None:
+        raw: list[bytes] = []
+        for path in raw_paths:
             try:
-                raw.append(_ds_to_bytes(ds))
+                raw.append(path.read_bytes())
             except Exception as exc:  # noqa: BLE001
-                logger.warning("Could not serialise AI result instance: %s", exc)
+                logger.warning("Could not read AI result instance %s: %s", path.name, exc)
         log.info("[cyan]◂[/] AI result received from [magenta]%s[/]", source_ae or "?")
 
         # Surface the inbound AI-result stages on the dashboard. Keyed per study by
         # alias_id (resolved from the result's anonymised StudyInstanceUID).
-        aliases = self._result_aliases(datasets)
+        aliases = self._result_aliases(raw_paths)
         for study_uid, alias_id in aliases.items():
             self._report_status(alias_id=alias_id, alias_study_uid=study_uid, status="results_received")
         for study_uid, alias_id in aliases.items():
@@ -232,13 +238,20 @@ class Agent:
                 ctype = self.headers.get("Content-Type", "")
                 try:
                     parts = stow.parse_multipart_related(body, ctype)
-                    datasets = [pydicom.dcmread(io.BytesIO(p)) for p in parts]
                 except Exception as exc:  # noqa: BLE001
                     self.send_response(400)
                     self.end_headers()
                     self.wfile.write(f"STOW parse error: {exc}".encode())
                     return
-                agent._process_study(datasets, source_ae="STOW-RS")
+                # Spill STOW parts to a temp dir so _process_study receives
+                # paths — same interface as the C-STORE path.
+                stow_tmp = Path(tempfile.mkdtemp(prefix="rs_stow_"))
+                raw_paths: list[Path] = []
+                for i, part_bytes in enumerate(parts):
+                    dest = stow_tmp / f"{i:06d}.dcm"
+                    dest.write_bytes(part_bytes)
+                    raw_paths.append(dest)
+                agent._process_study(raw_paths, stow_tmp, "STOW-RS")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/dicom+json")
                 self.end_headers()

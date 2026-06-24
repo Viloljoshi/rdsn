@@ -24,6 +24,12 @@ import httpx
 from . import auth
 from .config import Config
 
+# Studies larger than this threshold use the multipart upload path.
+# Each part is sent as a separate HTTP request, so no single body exceeds
+# nginx's default client_max_body_size regardless of total study size.
+_MULTIPART_THRESHOLD = 256 * 1024 * 1024   # 256 MB
+_MULTIPART_PART_SIZE = 256 * 1024 * 1024   # 256 MB per part
+
 
 class ApiError(RuntimeError):
     def __init__(self, status: int, message: str) -> None:
@@ -158,15 +164,76 @@ class GatewayClient:
         return self._ok(self._request("POST", "/edge/studies/status", json=event)).json()
 
     def upload_anonymised(self, alias_id: str, zip_path: Path) -> dict:
-        """Stream the anonymised (PHI-free) study ZIP to the platform.
+        """Upload the anonymised ZIP — single-part for small studies, multipart for large.
 
-        Accepts a file path so the ZIP is streamed in chunks — never loaded
-        into RAM — which allows arbitrarily large studies (15 GB+) without
-        hitting memory limits or write timeouts.
+        Studies <= 256 MB go through the existing single-POST path (one HTTP request,
+        no extra round trips). Studies > 256 MB use the multipart path: initiate →
+        upload parts sequentially → complete. Each part is at most 256 MB so no single
+        request body exceeds nginx's default limits regardless of total study size.
+
+        The ZIP is always streamed from disk — never loaded into RAM.
         """
+        zip_size = zip_path.stat().st_size
+        if zip_size <= _MULTIPART_THRESHOLD:
+            return self._upload_anonymised_single(alias_id, zip_path)
+        return self._upload_anonymised_multipart(alias_id, zip_path, zip_size)
+
+    def _upload_anonymised_single(self, alias_id: str, zip_path: Path) -> dict:
         with open(zip_path, "rb") as fh:
             files = {"file": (f"{alias_id}.zip", fh, "application/zip")}
             return self._ok(self._request("POST", f"/edge/studies/{alias_id}/anonymised", files=files)).json()
+
+    def _upload_anonymised_multipart(self, alias_id: str, zip_path: Path, zip_size: int) -> dict:
+        import logging
+        log = logging.getLogger(__name__)
+
+        # 1 — initiate
+        resp = self._ok(self._request("POST", f"/edge/studies/{alias_id}/upload/initiate"))
+        upload_id = resp.json()["upload_id"]
+        log.info("Multipart upload initiated for %s (%.1f MB, upload_id=%s)",
+                 alias_id[:8], zip_size / 1024 / 1024, upload_id[:8])
+
+        parts: list[dict] = []
+        part_number = 1
+        with open(zip_path, "rb") as fh:
+            while True:
+                chunk = fh.read(_MULTIPART_PART_SIZE)
+                if not chunk:
+                    break
+                # Retry each part up to 3 times before failing the whole study.
+                for attempt in range(1, 4):
+                    try:
+                        resp = self._ok(self._request(
+                            "POST",
+                            f"/edge/studies/{alias_id}/upload/part",
+                            params={"part_number": part_number, "upload_id": upload_id},
+                            content=chunk,
+                            headers={"Content-Type": "application/octet-stream"},
+                        ))
+                        break
+                    except ApiError:
+                        if attempt == 3:
+                            raise
+                        log.warning("Part %d upload failed (attempt %d/3), retrying…",
+                                    part_number, attempt)
+                etag = resp.json()["etag"]
+                parts.append({"part_number": part_number, "etag": etag})
+                log.info("Uploaded part %d / ~%d  (%.1f MB)",
+                         part_number,
+                         -(-zip_size // _MULTIPART_PART_SIZE),
+                         len(chunk) / 1024 / 1024)
+                part_number += 1
+
+        # 3 — complete
+        resp = self._ok(self._request(
+            "POST",
+            f"/edge/studies/{alias_id}/upload/complete",
+            params={"upload_id": upload_id},
+        ))
+        result = resp.json()
+        log.info("Multipart upload complete for %s — %d file(s) stored",
+                 alias_id[:8], result.get("files_stored", 0))
+        return result
 
     # ── provisioning: destinations / rules / profiles ─────────────────────────
     def list_destinations(self) -> list[dict]:
