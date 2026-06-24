@@ -191,39 +191,61 @@ def run_import(
     client = GatewayClient(cfg)
 
     def worker(item) -> pipeline.StudyResult | None:
-        raw_files: list[bytes] = []
+        raw_paths: list[Path] = []
+        # Temp files created for zip members — cleaned up after processing.
+        tmp_extracted: list[Path] = []
         for ref in item.meta.get("refs", []):
-            try:
-                raw_files.append(_load_bytes(ref))
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("Cannot read %s: %s", ref, exc)
-        if not raw_files:
+            if "zip" in ref:
+                # Extract zip member to a temp file so pipeline receives a Path.
+                try:
+                    with zipfile.ZipFile(ref["zip"]) as zf:
+                        data = zf.read(ref["member"])
+                    import tempfile as _tmp
+                    t = _tmp.NamedTemporaryFile(suffix=".dcm", delete=False)
+                    tmp_path = Path(t.name)
+                    t.close()
+                    tmp_path.write_bytes(data)
+                    raw_paths.append(tmp_path)
+                    tmp_extracted.append(tmp_path)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Cannot extract zip member %s: %s", ref, exc)
+            else:
+                p = Path(ref["path"])
+                if p.exists():
+                    raw_paths.append(p)
+                else:
+                    logger.warning("Cannot read %s: file not found", ref)
+        if not raw_paths:
             manifest.set_state(item.key, "failed", error="no readable files", bump_attempt=True)
             return None
 
-        last_err: str | None = None
-        for attempt in range(1, retry_max + 1):
-            try:
-                # Anonymise locally → PHI to the local ledger → upload PHI-free study.
-                result = pipeline.anonymise_study(
-                    raw_files, profile=profile, ledger=led, org_id=cfg.org_id,
-                )
-                uploader.upload_study(client, result)
-                if result.clean:
-                    manifest.set_state(item.key, "confirmed", bump_attempt=True,
-                                       meta={"alias_id": result.alias_id, "files": result.file_count})
-                    return result
-                # Residual PHI: uploader reported 'blocked' and sent NO files.
-                manifest.set_state(item.key, "failed", bump_attempt=True,
-                                   error=f"residual PHI: {result.phi_violations}",
-                                   meta={"alias_id": result.alias_id})
-                return None
-            except Exception as exc:  # noqa: BLE001
-                last_err = str(exc)
-                manifest.set_state(item.key, "failed", error=last_err, bump_attempt=True)
-                if attempt < retry_max:
-                    time.sleep(DEFAULT_RETRY_BACKOFF_SECONDS * attempt)
-        return None
+        try:
+            last_err: str | None = None
+            for attempt in range(1, retry_max + 1):
+                try:
+                    # Anonymise locally → PHI to the local ledger → upload PHI-free study.
+                    result = pipeline.anonymise_study(
+                        raw_paths, profile=profile, ledger=led, org_id=cfg.org_id,
+                    )
+                    uploader.upload_study(client, result)
+                    if result.clean:
+                        manifest.set_state(item.key, "confirmed", bump_attempt=True,
+                                           meta={"alias_id": result.alias_id, "files": result.file_count})
+                        return result
+                    # Residual PHI: uploader reported 'blocked' and sent NO files.
+                    manifest.set_state(item.key, "failed", bump_attempt=True,
+                                       error=f"residual PHI: {result.phi_violations}",
+                                       meta={"alias_id": result.alias_id})
+                    return None
+                except Exception as exc:  # noqa: BLE001
+                    last_err = str(exc)
+                    manifest.set_state(item.key, "failed", error=last_err, bump_attempt=True)
+                    if attempt < retry_max:
+                        time.sleep(DEFAULT_RETRY_BACKOFF_SECONDS * attempt)
+            return None
+        finally:
+            for p in tmp_extracted:
+                p.unlink(missing_ok=True)
 
     def on_done(item, result, err) -> None:
         if progress:

@@ -20,8 +20,11 @@ import hashlib
 import io
 import logging
 import random
+import shutil
+import tempfile
 import uuid
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import pydicom
 from pydicom.uid import generate_uid
@@ -44,8 +47,11 @@ class StudyResult:
     org_id: str
     # The anonymised study UID — the platform's non-PHI row key for this study.
     alias_study_uid: str = ""
-    # (filename, anonymised bytes) — filename is "<anon_sop_uid>.dcm"
-    files: list[tuple[str, bytes]] = field(default_factory=list)
+    # (filename, path-to-anonymised-dcm-on-disk) — never bytes in RAM.
+    # The temp directory that owns these paths is in `anon_dir`; the uploader
+    # must clean it up after the ZIP is built and uploaded.
+    files: list[tuple[str, Path]] = field(default_factory=list)
+    anon_dir: Path | None = None   # temp dir holding the anonymised .dcm files
     sha256_anonymised: str = ""
     phi_violations: list[str] = field(default_factory=list)
     file_count: int = 0
@@ -124,7 +130,7 @@ def _maybe_redact_pixels(anon_bytes: bytes, phi: dict) -> tuple[bytes, bool, int
 
 
 def anonymise_study(
-    raw_files: list[bytes],
+    raw_paths: list[Path],
     *,
     profile: Profile,
     ledger: Ledger,
@@ -133,9 +139,13 @@ def anonymise_study(
 ) -> StudyResult:
     """Anonymise one study locally and persist its PHI to the edge ledger.
 
-    Returns a :class:`StudyResult` whose ``files`` are PHI-free and safe to upload
-    to the platform. The original PHI is stored only in ``ledger`` under
-    ``alias_id``.
+    Accepts paths to raw DICOM files on disk (written there by the C-STORE SCP
+    or the bulk importer). Anonymised output is written to a fresh temp directory
+    one file at a time so peak RAM is ~1 file rather than the whole study.
+
+    Returns a :class:`StudyResult` whose ``files`` are paths to PHI-free DICOMs
+    on disk. The caller (uploader) must clean up ``result.anon_dir`` after the
+    ZIP is built and uploaded.
     """
     alias_id = str(uuid.uuid4())
     alias_study_uid = generate_uid()
@@ -143,41 +153,48 @@ def anonymise_study(
 
     phi_first: dict | None = None
     pairs: list[tuple[str, str]] = []
-    out_files: list[tuple[str, bytes]] = []
+    out_files: list[tuple[str, Path]] = []
     violations: set[str] = set()
     modality: str | None = None
     pixel_regions = 0
     pixel_ran = False
 
-    for raw in raw_files:
-        anon_bytes, phi = anonymise(
-            raw,
-            alias_patient_id=alias_id,
-            alias_study_uid=alias_study_uid,
-            profile_config=profile.tag_actions,
-            base_profile=profile.base_profile,
-            date_offset_days=date_offset_days,
-        )
-        if phi_first is None:
-            phi_first = phi
+    anon_dir = Path(tempfile.mkdtemp(prefix="rs_anon_"))
+    try:
+        for raw_path in raw_paths:
+            raw = raw_path.read_bytes()
+            anon_bytes, phi = anonymise(
+                raw,
+                alias_patient_id=alias_id,
+                alias_study_uid=alias_study_uid,
+                profile_config=profile.tag_actions,
+                base_profile=profile.base_profile,
+                date_offset_days=date_offset_days,
+            )
+            if phi_first is None:
+                phi_first = phi
 
-        # Burnt-in pixel PHI redaction (destructive, non-recoverable). ON by
-        # default — runs whenever the optional OCR deps are importable (a Python
-        # env with the 'pixel' extra); a clean no-op otherwise (e.g. the frozen
-        # binary, where OCR can't run). Uses this file's known identifiers for
-        # matching. Fail-safe: any problem ⇒ study still ships metadata-anonymised.
-        anon_bytes, ran, n = _maybe_redact_pixels(anon_bytes, phi)
-        pixel_ran = pixel_ran or ran
-        pixel_regions += n
+            # Burnt-in pixel PHI redaction — fail-safe, never drops the study.
+            anon_bytes, ran, n = _maybe_redact_pixels(anon_bytes, phi)
+            pixel_ran = pixel_ran or ran
+            pixel_regions += n
 
-        for v in validate_phi_removed(anon_bytes):
-            violations.add(v)
-        ds = pydicom.dcmread(io.BytesIO(anon_bytes), stop_before_pixels=True)
-        sop = str(ds.SOPInstanceUID)
-        if modality is None:
-            modality = str(getattr(ds, "Modality", "") or "") or None
-        pairs.append((sop, hashlib.sha256(anon_bytes).hexdigest()))
-        out_files.append((f"{sop}.dcm", anon_bytes))
+            for v in validate_phi_removed(anon_bytes):
+                violations.add(v)
+            ds = pydicom.dcmread(io.BytesIO(anon_bytes), stop_before_pixels=True)
+            sop = str(ds.SOPInstanceUID)
+            if modality is None:
+                modality = str(getattr(ds, "Modality", "") or "") or None
+            pairs.append((sop, hashlib.sha256(anon_bytes).hexdigest()))
+
+            # Write anonymised bytes to disk immediately — don't accumulate in RAM.
+            dest = anon_dir / f"{sop}.dcm"
+            dest.write_bytes(anon_bytes)
+            out_files.append((f"{sop}.dcm", dest))
+            del anon_bytes  # explicit release; the GC will collect, but this signals intent
+    except Exception:
+        shutil.rmtree(anon_dir, ignore_errors=True)
+        raise
 
     # Persist PHI locally (idempotent). PHI from the first file — all share a
     # patient. alias_study_uid is indexed so returning AI results re-identify.
@@ -188,6 +205,7 @@ def anonymise_study(
         org_id=org_id,
         alias_study_uid=alias_study_uid,
         files=out_files,
+        anon_dir=anon_dir,
         sha256_anonymised=compute_manifest_hash(pairs),
         phi_violations=sorted(violations),
         file_count=len(out_files),
