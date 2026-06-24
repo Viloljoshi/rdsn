@@ -156,13 +156,12 @@ export function EdgePackageForm() {
   const [siteName, setSiteName]     = useState(TEST_DEFAULTS.siteName);
   // Human-friendly name for this CLI build, shown against each study it reports.
   const [cliName, setCliName]       = useState('');
-  // Default to the platform's configured public gateway URL — the same one the
-  // rest of the dashboard uses for every API call (baked in at build time from
-  // NEXT_PUBLIC_API_URL). On deploy, set NEXT_PUBLIC_API_URL in .env and this is
-  // correct automatically; still editable for non-standard setups.
-  const [gatewayUrl, setGatewayUrl] = useState(
-    process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000',
-  );
+  // The gateway the edge phones home to is always this platform's own public
+  // address — the same one the rest of the dashboard uses for every API call,
+  // baked in at build time from NEXT_PUBLIC_API_URL (set per-environment in the
+  // deploy env; falls back to localhost for local dev). It's not an operator
+  // choice, so it's a fixed value rather than a form field.
+  const gatewayUrl = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000';
 
   // ── Anonymisation fields ──────────────────────────────────────────────────
   // PACS fields start empty/neutral — a real hospital sets its own endpoint.
@@ -331,7 +330,6 @@ export function EdgePackageForm() {
 
   const canBuild = Boolean(
     siteName.trim() &&
-    gatewayUrl.trim() &&
     (modeAnon || modeGate) &&
     (!modeAnon || selectedProfile) &&
     // Local input source requires a watch folder path.
@@ -426,21 +424,6 @@ export function EdgePackageForm() {
                 />
               </div>
 
-              <div>
-                <label className={labelCls + ' inline-flex items-center gap-1.5'}>
-                  Platform gateway URL
-                  <InfoTip text="The public address of the RadiantShield platform the edge phones home to. Defaults to this dashboard's configured gateway; change only for a non-standard endpoint." />
-                </label>
-                <input
-                  value={gatewayUrl} onChange={(e) => setGatewayUrl(e.target.value)}
-                  placeholder="https://radiantshield.example.com:8000"
-                  className={inputCls}
-                />
-                <p className="mt-1 text-[11px] text-slate-500">
-                  The edge will phone home to this URL. Defaults to the platform&apos;s configured
-                  address; override only for a non-standard gateway endpoint.
-                </p>
-              </div>
             </div>
 
             {/* Anonymisation section */}
