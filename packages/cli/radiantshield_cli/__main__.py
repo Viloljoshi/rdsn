@@ -35,7 +35,8 @@ from .constants import (
     DEFAULT_STOW_PORT,
 )
 
-console = Console()
+import sys as _sys
+console = Console(force_terminal=_sys.stdout.isatty())
 app = typer.Typer(
     name="rshield",
     help=(
@@ -765,8 +766,9 @@ def _run_agent(
     from .display import AgentDisplay, AssociationTracker
 
     # In verbose mode skip the Live display — plain log output is more useful
-    # for debugging. In normal mode wire the full Live display.
-    use_live = not verbose and console.is_terminal
+    # for debugging. In normal mode always use the live display; PyInstaller
+    # frozen binaries don't reliably report is_terminal so we don't gate on it.
+    use_live = not verbose
 
     tracker = AssociationTracker() if use_live else None
 
