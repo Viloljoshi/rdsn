@@ -2,6 +2,7 @@
 
 import base64
 import io
+from pathlib import Path
 
 from pydicom.dataset import FileDataset, FileMetaDataset
 from pydicom.uid import ExplicitVRLittleEndian, generate_uid
@@ -50,12 +51,14 @@ def test_ledger_lookup_by_study_uid_missing(rs_home, monkeypatch):
 
 # ── forwarder ─────────────────────────────────────────────────────────────────
 
-def test_forward_none_is_noop(rs_home):
+def test_forward_none_is_noop(rs_home, tmp_path):
     cfg = load_config()  # ai_transport defaults to "none"
-    assert forwarder.forward_to_ai(cfg, [("a.dcm", b"x")]) is True
+    p = tmp_path / "a.dcm"
+    p.write_bytes(b"x")
+    assert forwarder.forward_to_ai(cfg, [("a.dcm", p)]) is True
 
 
-def test_forward_cstore(rs_home, monkeypatch):
+def test_forward_cstore(rs_home, tmp_path, monkeypatch):
     cfg = load_config()
     cfg.ai_transport = "cstore"
     cfg.ai_dest_ae, cfg.ai_dest_host, cfg.ai_dest_port = "AI_VENDOR", "ai.local", 11115
@@ -67,15 +70,18 @@ def test_forward_cstore(rs_home, monkeypatch):
         return dicom_send.SendResult(ok=True, files_sent=len(datasets), files_total=len(datasets))
 
     monkeypatch.setattr(forwarder.dicom_send, "send_datasets", fake_send)
-    files = [("a.dcm", _result_bytes(generate_uid()))]
-    assert forwarder.forward_to_ai(cfg, files) is True
+    p = tmp_path / "a.dcm"
+    p.write_bytes(_result_bytes(generate_uid()))
+    assert forwarder.forward_to_ai(cfg, [("a.dcm", p)]) is True
     assert sent["ae"] == "AI_VENDOR" and sent["n"] == 1
 
 
-def test_forward_cstore_missing_config_fails(rs_home):
+def test_forward_cstore_missing_config_fails(rs_home, tmp_path):
     cfg = load_config()
     cfg.ai_transport = "cstore"  # no ae/host/port
-    assert forwarder.forward_to_ai(cfg, [("a.dcm", _result_bytes(generate_uid()))]) is False
+    p = tmp_path / "a.dcm"
+    p.write_bytes(_result_bytes(generate_uid()))
+    assert forwarder.forward_to_ai(cfg, [("a.dcm", p)]) is False
 
 
 # ── returner (re-identify + return to PACS) ───────────────────────────────────
