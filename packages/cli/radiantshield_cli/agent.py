@@ -31,24 +31,11 @@ from .api import GatewayClient
 from .config import Config
 from .constants import RESULT_SOP_CLASSES
 from .dicom_recv import StoreSCP, _cleanup_dir
+from .display import AgentDisplay, AssociationTracker, StudyStage
 from .profiles import load_profiles
 
 logger = logging.getLogger(__name__)
-
-
-class _MarkupAdapter(logging.LoggerAdapter):
-    """Flags each record so RichHandler renders its Rich colour markup.
-
-    Only the agent's own (controlled, bracket-safe) event lines use this — so the
-    coloured ✓/→/✗ markers render without risking markup errors on third-party logs.
-    """
-
-    def process(self, msg, kwargs):
-        kwargs.setdefault("extra", {}).setdefault("markup", True)
-        return msg, kwargs
-
-
-log = _MarkupAdapter(logger, {})
+log = logger  # plain logger — display handles formatting now
 
 
 class Agent:
@@ -61,6 +48,7 @@ class Agent:
         stow_port: int | None = None,
         relay_results: bool = False,
         poll_interval: float = 15.0,
+        tracker: AssociationTracker | None = None,
     ) -> None:
         self.cfg = cfg
         self.listen_port = listen_port
@@ -80,6 +68,8 @@ class Agent:
         self._client: GatewayClient | None = None
         self.stats = {"anonymised": 0, "blocked": 0, "failed": 0,
                       "relayed_out": 0, "relayed_out_failed": 0}
+        # Live display tracker — None means plain logging mode (--verbose or no tty)
+        self._tracker: AssociationTracker | None = tracker
 
     @staticmethod
     def _is_result(ds: pydicom.Dataset) -> bool:
@@ -128,10 +118,17 @@ class Agent:
                 continue
         return out
 
-    def _process_study(self, raw_paths: list[Path], scp_tmp_dir: Path, source_ae: str | None) -> None:
+    def _process_study(
+        self,
+        raw_paths: list[Path],
+        scp_tmp_dir: Path,
+        source_ae: str | None,
+        *,
+        assoc_id: int | None = None,
+        study_uid_short: str | None = None,
+    ) -> None:
         # Route: an AI result (SR/SEG/GSPS) → re-identify + return; otherwise an
         # image study from the PACS → anonymise + upload + forward to AI.
-        # Peek at the first file's SOP class to detect AI results.
         first_ds = None
         if raw_paths:
             try:
@@ -146,19 +143,29 @@ class Agent:
                 _cleanup_dir(scp_tmp_dir)
             return
 
-        log.info("[cyan]▸[/] received [bold]%d[/] file(s) from [magenta]%s[/]",
-                 len(raw_paths), source_ae or "?")
+        def _tracker_stage(stage: StudyStage, **kw) -> None:
+            if self._tracker and assoc_id and study_uid_short:
+                self._tracker.set_study_stage(assoc_id, study_uid_short, stage, **kw)
+
+        def _progress_cb(done: int, total: int) -> None:
+            if self._tracker and assoc_id and study_uid_short:
+                self._tracker.update_anon_progress(assoc_id, study_uid_short, done)
+
+        _tracker_stage(StudyStage.ANONYMISING)
         result = None
         try:
             result = pipeline.anonymise_study(
                 raw_paths, profile=self._profile, ledger=self._ledger,
                 org_id=self.cfg.org_id, source_ae=source_ae,
+                progress_callback=_progress_cb,
             )
+            _tracker_stage(StudyStage.UPLOADING)
             uploader.upload_study(self._client, result)
         except Exception:  # noqa: BLE001
             self.stats["failed"] += 1
-            log.exception("[red]✗[/] anonymise/upload failed for study from [magenta]%s[/]",
-                          source_ae or "?")
+            _tracker_stage(StudyStage.FAILED)
+            logger.error("anonymise/upload failed for study from %s", source_ae or "?",
+                         exc_info=True)
             return
         finally:
             _cleanup_dir(scp_tmp_dir)
@@ -168,32 +175,33 @@ class Agent:
 
         if not result.clean:
             self.stats["blocked"] += 1
-            log.warning("[red]✗ BLOCKED[/] study from [magenta]%s[/] — residual PHI %s [dim](not uploaded)[/]",
-                        source_ae or "?", ", ".join(result.phi_violations))
+            _tracker_stage(StudyStage.BLOCKED, alias_id=result.alias_id)
+            logger.warning("BLOCKED study from %s — residual PHI: %s",
+                           source_ae or "?", ", ".join(result.phi_violations))
             return
 
         self.stats["anonymised"] += 1
-        log.info("[green]✓[/] anonymised [bold]%d[/] file(s) [green]→ uploaded[/] [dim]PHI-free[/]"
-                 "  ·  alias [yellow]%s[/]", result.file_count, result.alias_id[:8])
 
         # Forward the anonymised study to the AI vendor (Phase 2), unless held.
-        report = lambda status: self._report_status(  # noqa: E731 — local status shim
+        report = lambda status: self._report_status(  # noqa: E731
             alias_id=result.alias_id, alias_study_uid=result.alias_study_uid,
             status=status, files=result.file_count, modality=result.modality,
         )
         if self.cfg.review_required:
             report("pending_review")
-            log.info("[yellow]⏸[/] [yellow]%s[/] held for review [dim]— not forwarded to AI[/]",
-                     result.alias_id[:8])
+            _tracker_stage(StudyStage.DONE, alias_id=result.alias_id, pending_review=True)
         elif self.cfg.ai_transport != "none":
+            _tracker_stage(StudyStage.FORWARDING, alias_id=result.alias_id)
             report("forwarding")
             if forwarder.forward_to_ai(self.cfg, result.files):
                 report("forwarded")
-                log.info("[green]✓[/] forwarded [yellow]%s[/] [green]→ AI[/] [dim](%s)[/]",
-                         result.alias_id[:8], self.cfg.ai_transport)
+                _tracker_stage(StudyStage.DONE, alias_id=result.alias_id, forwarded=True)
             else:
                 report("forwarding_failed")
-                log.error("[red]✗[/] forward to AI failed for [yellow]%s[/]", result.alias_id[:8])
+                _tracker_stage(StudyStage.DONE, alias_id=result.alias_id)
+                logger.error("forward to AI failed for %s", result.alias_id[:8])
+        else:
+            _tracker_stage(StudyStage.DONE, alias_id=result.alias_id)
 
     # ── result return (AI → re-identify locally → hospital PACS) ──────────────
     def _process_result(self, raw_paths: list[Path], source_ae: str | None) -> None:
@@ -299,6 +307,67 @@ class Agent:
                     self.stats["relayed_out_failed"] += 1
                     logger.error("Result relay to PACS failed for %s: %s", alias, res.error)
 
+    # ── association handler (groups paths by study, wires tracker) ───────────
+    def _on_association_released(
+        self, raw_paths: list[Path], scp_tmp_dir: Path, source_ae: str | None
+    ) -> None:
+        """Called once per DICOM association when EVT_RELEASED fires.
+
+        Groups the spilled files by StudyInstanceUID, registers all studies
+        with the tracker (so the display shows them from the start), then
+        processes each study in order.
+        """
+        # Group files by StudyInstanceUID (header-only read — fast).
+        study_groups: dict[str, list[Path]] = {}
+        for path in raw_paths:
+            try:
+                ds = pydicom.dcmread(str(path), stop_before_pixels=True)
+                uid = str(getattr(ds, "StudyInstanceUID", "") or "") or f"file:{path.name}"
+                mod = str(getattr(ds, "Modality", "") or "") or None
+            except Exception:  # noqa: BLE001
+                uid = f"file:{path.name}"
+                mod = None
+            if uid not in study_groups:
+                study_groups[uid] = []
+                study_groups.setdefault(f"_mod_{uid}", [mod])  # store modality
+            study_groups[uid].append(path)
+
+        total_files = len(raw_paths)
+        src = source_ae or "?"
+
+        # Register with tracker before any processing starts.
+        assoc_id: int | None = None
+        if self._tracker:
+            assoc_id = self._tracker.begin_association(src, total_files)
+            for uid, paths in study_groups.items():
+                if uid.startswith("_mod_"):
+                    continue
+                mod = (study_groups.get(f"_mod_{uid}") or [None])[0]
+                uid_short = uid[-12:] if len(uid) > 12 else uid
+                self._tracker.add_study(assoc_id, uid, mod, len(paths))
+        else:
+            logger.info("received %d file(s) from %s", total_files, src)
+
+        # Process each study — tmp_dir cleanup happens inside _process_study
+        # for the last study; for multi-study associations we pass a no-op dir
+        # and clean up once at the end.
+        study_items = [(uid, paths) for uid, paths in study_groups.items()
+                       if not uid.startswith("_mod_")]
+        n = len(study_items)
+        for i, (uid, paths) in enumerate(study_items):
+            uid_short = uid[-12:] if len(uid) > 12 else uid
+            last = i == n - 1
+            self._process_study(
+                paths,
+                scp_tmp_dir if last else Path(tempfile.mkdtemp(prefix="rs_noop_")),
+                source_ae,
+                assoc_id=assoc_id,
+                study_uid_short=uid_short,
+            )
+
+        if self._tracker and assoc_id:
+            self._tracker.end_association(assoc_id)
+
     # ── lifecycle ─────────────────────────────────────────────────────────────
     def start(self) -> None:
         # Open edge resources: local PHI ledger, configured profile, gateway client.
@@ -307,7 +376,8 @@ class Agent:
         self._client = GatewayClient(self.cfg)
 
         self._scp = StoreSCP(
-            port=self.listen_port, ae_title=self.edge_ae, on_release=self._process_study
+            port=self.listen_port, ae_title=self.edge_ae,
+            on_release=self._on_association_released,
         )
         self._scp.start()
 

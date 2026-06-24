@@ -739,12 +739,11 @@ def _run_agent(
     cfg = load_config()
     _configure_agent_logging(verbose)
 
-    # Local-upload mode: no PACS C-STORE listener — watch a folder instead. Same
-    # `agent start` command so the installer's instructions stay uniform.
+    # Local-upload mode: no PACS C-STORE listener — watch a folder instead.
     if getattr(cfg, "input_source", "pacs") == "local":
         from . import watcher
-
         from rich.panel import Panel
+
         info = Table.grid(padding=(0, 2))
         info.add_column(style="dim", justify="right")
         info.add_column()
@@ -762,65 +761,76 @@ def _run_agent(
             _err(str(exc))
         return
 
+    from . import agent as agent_mod
+    from .display import AgentDisplay, AssociationTracker
+
+    # In verbose mode skip the Live display — plain log output is more useful
+    # for debugging. In normal mode wire the full Live display.
+    use_live = not verbose and console.is_terminal
+
+    tracker = AssociationTracker() if use_live else None
+
     with console.status("[dim]Starting edge agent…[/]", spinner="dots", refresh_per_second=20):
-        from . import agent as agent_mod
-
         a = agent_mod.Agent(
-            cfg, listen_port=listen_port, edge_ae=ae, stow_port=stow_port, relay_results=relay_results
+            cfg, listen_port=listen_port, edge_ae=ae,
+            stow_port=stow_port, relay_results=relay_results,
+            tracker=tracker,
         )
-
-    from rich.panel import Panel
-
-    # NOTE: burnt-in pixel redaction is verified at BUILD time by the CI
-    # `selftest-pixels` gate (which OCRs + runs Presidio on a known image), so the
-    # agent no longer runs a ~1-min self-test on every start. Redaction still runs
-    # per study; the OCR engine initialises lazily on the first study.
-    info = Table.grid(padding=(0, 2))
-    info.add_column(style="dim", justify="right")
-    info.add_column()
-    info.add_row("listening", f"[bold]0.0.0.0:{listen_port}[/]  ·  AE [bold cyan]{ae}[/]")
-    if stow_port:
-        info.add_row("STOW-RS", f"[bold]0.0.0.0:{stow_port}[/]")
-    info.add_row(
-        "return → PACS",
-        f"[magenta]{cfg.pacs_ae}[/]@{cfg.pacs_host}:{cfg.pacs_port}" if cfg.pacs_host else "[dim]not configured[/]",
-    )
-    info.add_row(
-        "forward → AI",
-        f"[magenta]{cfg.ai_dest_ae}[/]@{cfg.ai_dest_host}:{cfg.ai_dest_port} [dim]({cfg.ai_transport})[/]"
-        if cfg.ai_transport != "none" else "[dim]disabled[/]",
-    )
-    info.add_row(
-        "ledger",
-        "[yellow]passphrase-protected[/]" if cfg.ledger_passphrase_required else "encrypted (local key)",
-    )
-    if relay_results:
-        info.add_row("result-relay", "[green]ON[/]")
-    info.add_row("stop", "[dim]Ctrl-C[/]")
-    console.print(Panel(
-        info,
-        title="[bold green]●[/] [bold]RadiantShield edge agent[/]",
-        border_style="green",
-        expand=True,
-        padding=(1, 2),
-    ))
 
     from .keystore import PassphraseError
 
-    try:
-        a.run_forever()
-    except PassphraseError as exc:
-        _err(str(exc))  # wrong/missing ledger passphrase — clean message, no traceback
-    finally:
-        # Only show the run summary if the agent actually started listening
-        # (a wrong passphrase fails before the SCP binds).
-        if a._scp is not None:
-            s = a.stats
-            console.print(
-                f"\n[dim]stopped[/]  ·  anonymised [green]{s['anonymised']}[/] · "
-                f"blocked [yellow]{s['blocked']}[/] · failed [red]{s['failed']}[/]  ·  "
-                f"results out [green]{s['relayed_out']}[/]/[red]{s['relayed_out_failed']}[/]"
-            )
+    if use_live:
+        display = AgentDisplay(
+            console, tracker,
+            listen_port=listen_port, ae=ae,
+        )
+        try:
+            with display:
+                a.run_forever()
+        except PassphraseError as exc:
+            _err(str(exc))
+        finally:
+            if a._scp is not None:
+                display.print_final_summary(a.stats)
+    else:
+        # Verbose / non-tty fallback — print the startup panel then run.
+        from rich.panel import Panel
+
+        info = Table.grid(padding=(0, 2))
+        info.add_column(style="dim", justify="right")
+        info.add_column()
+        info.add_row("listening", f"[bold]0.0.0.0:{listen_port}[/]  ·  AE [bold cyan]{ae}[/]")
+        if stow_port:
+            info.add_row("STOW-RS", f"[bold]0.0.0.0:{stow_port}[/]")
+        info.add_row(
+            "return → PACS",
+            f"[magenta]{cfg.pacs_ae}[/]@{cfg.pacs_host}:{cfg.pacs_port}"
+            if cfg.pacs_host else "[dim]not configured[/]",
+        )
+        info.add_row(
+            "forward → AI",
+            f"[magenta]{cfg.ai_dest_ae}[/]@{cfg.ai_dest_host}:{cfg.ai_dest_port} "
+            f"[dim]({cfg.ai_transport})[/]"
+            if cfg.ai_transport != "none" else "[dim]disabled[/]",
+        )
+        info.add_row("stop", "[dim]Ctrl-C[/]")
+        console.print(Panel(
+            info,
+            title="[bold green]●[/] [bold]RadiantShield edge agent[/]",
+            border_style="green", expand=True, padding=(1, 2),
+        ))
+        try:
+            a.run_forever()
+        except PassphraseError as exc:
+            _err(str(exc))
+        finally:
+            if a._scp is not None:
+                s = a.stats
+                console.print(
+                    f"\n[dim]stopped[/]  ·  anonymised [green]{s['anonymised']}[/] · "
+                    f"blocked [yellow]{s['blocked']}[/] · failed [red]{s['failed']}[/]  ·  "
+                    f"results out [green]{s['relayed_out']}[/]/[red]{s['relayed_out_failed']}[/]"
+                )
 
 
 @agent_app.callback(invoke_without_command=True)
