@@ -28,8 +28,12 @@ from .manifest import compute_manifest_hash
 # inside its functions), so exposing these here does NOT pull PaddleOCR/Presidio
 # into the gateway, anon_engine, or the slim CLI binary at import time.
 from .pixel_redact import PixelAssessment, RedactionResult, is_available as pixel_redaction_available
+from .pixel_redact import is_installed as pixel_redaction_installed
 from .pixel_redact import assess_pixel_phi, redact_burned_in_phi
 from .pixel_redact import selftest as pixel_redaction_selftest
+from .pixel_redact import warmup as pixel_redaction_warmup
+from .pixel_redact import is_warm as pixel_redaction_is_warm
+from .pixel_redact import warmup_in_progress as pixel_redaction_warmup_in_progress
 from .reidentify import reidentify_dicom
 from .tags import (
     _PHI_TAGS,
@@ -59,7 +63,11 @@ __all__ = [
     "redact_burned_in_phi",
     "assess_pixel_phi",
     "pixel_redaction_available",
+    "pixel_redaction_installed",
     "pixel_redaction_selftest",
+    "pixel_redaction_warmup",
+    "pixel_redaction_is_warm",
+    "pixel_redaction_warmup_in_progress",
     "RedactionResult",
     "PixelAssessment",
     "_PHI_TAGS",

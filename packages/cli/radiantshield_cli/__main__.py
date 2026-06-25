@@ -35,7 +35,8 @@ from .constants import (
     DEFAULT_STOW_PORT,
 )
 
-console = Console()
+import sys as _sys
+console = Console(force_terminal=_sys.stdout.isatty())
 app = typer.Typer(
     name="rshield",
     help=(
@@ -728,6 +729,37 @@ def _run_export(mode, *, status, since, out, concurrency, rate, resume) -> None:
 
 
 # ── agent ─────────────────────────────────────────────────────────────────────
+def _print_startup_notice() -> None:
+    """One-time, pre-PIN heads-up that the agent takes ~1 min to be ready.
+
+    Printed before the ledger PIN prompt so the operator knows the upcoming
+    pause (on-device OCR/PII model load) is expected — not a hang. Only shown
+    when the burnt-in pixel stack is actually present (the slim build skips it)."""
+    try:
+        # Cheap presence check — must NOT trigger the heavy native import here
+        # (that would block before the PIN prompt). is_installed uses find_spec.
+        from radiantshield_anonymiser import pixel_redaction_installed
+        if not pixel_redaction_installed():
+            return
+    except Exception:  # noqa: BLE001
+        return
+    from rich.panel import Panel
+
+    body = Table.grid(padding=(0, 1))
+    body.add_column()
+    body.add_row("[bold]First the edge loads its on-device redaction models[/] "
+                 "[dim](OCR + PII)[/].")
+    body.add_row("[yellow]This takes up to ~1 minute[/] and happens once per start — "
+                 "studies received")
+    body.add_row("in the meantime are [bold]queued[/], not dropped, and process as soon "
+                 "as it's ready.")
+    console.print(Panel(
+        body,
+        title="[bold cyan]●[/] [bold]Starting the RadiantShield edge agent[/]",
+        border_style="cyan", expand=True, padding=(1, 2),
+    ))
+
+
 def _run_agent(
     listen_port: int = DEFAULT_EDGE_LISTEN_PORT,
     ae: str = DEFAULT_EDGE_AE,
@@ -739,12 +771,11 @@ def _run_agent(
     cfg = load_config()
     _configure_agent_logging(verbose)
 
-    # Local-upload mode: no PACS C-STORE listener — watch a folder instead. Same
-    # `agent start` command so the installer's instructions stay uniform.
+    # Local-upload mode: no PACS C-STORE listener — watch a folder instead.
     if getattr(cfg, "input_source", "pacs") == "local":
         from . import watcher
-
         from rich.panel import Panel
+
         info = Table.grid(padding=(0, 2))
         info.add_column(style="dim", justify="right")
         info.add_column()
@@ -762,65 +793,127 @@ def _run_agent(
             _err(str(exc))
         return
 
+    from . import agent as agent_mod
+    from .display import AgentDisplay, AssociationTracker
+
+    # In verbose mode skip the Live display — plain log output is more useful
+    # for debugging. In normal mode always use the live display; PyInstaller
+    # frozen binaries don't reliably report is_terminal so we don't gate on it.
+    use_live = not verbose
+
+    tracker = AssociationTracker() if use_live else None
+
+    # Heads-up BEFORE the PIN prompt so the ~1-min model load that follows reads
+    # as expected, not a hang. Shown in both live and verbose modes.
+    _print_startup_notice()
+
     with console.status("[dim]Starting edge agent…[/]", spinner="dots", refresh_per_second=20):
-        from . import agent as agent_mod
-
         a = agent_mod.Agent(
-            cfg, listen_port=listen_port, edge_ae=ae, stow_port=stow_port, relay_results=relay_results
+            cfg, listen_port=listen_port, edge_ae=ae,
+            stow_port=stow_port, relay_results=relay_results,
+            tracker=tracker,
         )
-
-    from rich.panel import Panel
-
-    # NOTE: burnt-in pixel redaction is verified at BUILD time by the CI
-    # `selftest-pixels` gate (which OCRs + runs Presidio on a known image), so the
-    # agent no longer runs a ~1-min self-test on every start. Redaction still runs
-    # per study; the OCR engine initialises lazily on the first study.
-    info = Table.grid(padding=(0, 2))
-    info.add_column(style="dim", justify="right")
-    info.add_column()
-    info.add_row("listening", f"[bold]0.0.0.0:{listen_port}[/]  ·  AE [bold cyan]{ae}[/]")
-    if stow_port:
-        info.add_row("STOW-RS", f"[bold]0.0.0.0:{stow_port}[/]")
-    info.add_row(
-        "return → PACS",
-        f"[magenta]{cfg.pacs_ae}[/]@{cfg.pacs_host}:{cfg.pacs_port}" if cfg.pacs_host else "[dim]not configured[/]",
-    )
-    info.add_row(
-        "forward → AI",
-        f"[magenta]{cfg.ai_dest_ae}[/]@{cfg.ai_dest_host}:{cfg.ai_dest_port} [dim]({cfg.ai_transport})[/]"
-        if cfg.ai_transport != "none" else "[dim]disabled[/]",
-    )
-    info.add_row(
-        "ledger",
-        "[yellow]passphrase-protected[/]" if cfg.ledger_passphrase_required else "encrypted (local key)",
-    )
-    if relay_results:
-        info.add_row("result-relay", "[green]ON[/]")
-    info.add_row("stop", "[dim]Ctrl-C[/]")
-    console.print(Panel(
-        info,
-        title="[bold green]●[/] [bold]RadiantShield edge agent[/]",
-        border_style="green",
-        expand=True,
-        padding=(1, 2),
-    ))
 
     from .keystore import PassphraseError
 
-    try:
-        a.run_forever()
-    except PassphraseError as exc:
-        _err(str(exc))  # wrong/missing ledger passphrase — clean message, no traceback
-    finally:
-        # Only show the run summary if the agent actually started listening
-        # (a wrong passphrase fails before the SCP binds).
-        if a._scp is not None:
-            s = a.stats
-            console.print(
-                f"\n[dim]stopped[/]  ·  anonymised [green]{s['anonymised']}[/] · "
-                f"blocked [yellow]{s['blocked']}[/] · failed [red]{s['failed']}[/]  ·  "
-                f"results out [green]{s['relayed_out']}[/]/[red]{s['relayed_out_failed']}[/]"
-            )
+    if use_live:
+        display = AgentDisplay(
+            console, tracker,
+            listen_port=listen_port, ae=ae,
+        )
+        # start() opens the ledger (PIN prompt) and binds the SCP port.
+        # The Live display must NOT be active during PIN entry — it would
+        # fight with the interactive prompt and render duplicate panels.
+        # Start first, then enter the Live context for the main loop only.
+        #
+        # NOTE: warmup is deliberately NOT started before this. The model IMPORT
+        # is native (onnxruntime/spaCy) and holds the GIL with no yield points, so
+        # starting it pre-PIN would block the main thread and the PIN prompt would
+        # not appear for ~40s (a blank screen). We show the PIN prompt instantly,
+        # then warm up after — with a clear "starting up" banner — so the wait is
+        # communicated, not a freeze.
+        try:
+            a.start()
+        except PassphraseError as exc:
+            _err(str(exc))
+            return
+        # Uptime starts NOW — PIN entered, SCP bound and ready.
+        tracker.mark_started()
+        try:
+            with display:
+                # Warmup runs AFTER the PIN prompt, inside the live context, so the
+                # display is up immediately and the header shows the "starting up"
+                # banner (with elapsed timer) while the GIL-heavy load runs. Studies
+                # received during warmup queue and process the moment it finishes.
+                a.start_pixel_warmup_background()
+                try:
+                    # wait() releases the GIL and is interruptible by SIGINT
+                    a._stop.wait()
+                except KeyboardInterrupt:
+                    pass
+            # display is torn down first (terminal restored) before SCP shutdown
+        finally:
+            a.stop()
+            if a._scp is not None:
+                display.print_final_summary(a.stats)
+    else:
+        # Verbose / non-tty fallback — print the startup panel then run.
+        from rich.panel import Panel
+
+        info = Table.grid(padding=(0, 2))
+        info.add_column(style="dim", justify="right")
+        info.add_column()
+        info.add_row("listening", f"[bold]0.0.0.0:{listen_port}[/]  ·  AE [bold cyan]{ae}[/]")
+        if stow_port:
+            info.add_row("STOW-RS", f"[bold]0.0.0.0:{stow_port}[/]")
+        info.add_row(
+            "return → PACS",
+            f"[magenta]{cfg.pacs_ae}[/]@{cfg.pacs_host}:{cfg.pacs_port}"
+            if cfg.pacs_host else "[dim]not configured[/]",
+        )
+        info.add_row(
+            "forward → AI",
+            f"[magenta]{cfg.ai_dest_ae}[/]@{cfg.ai_dest_host}:{cfg.ai_dest_port} "
+            f"[dim]({cfg.ai_transport})[/]"
+            if cfg.ai_transport != "none" else "[dim]disabled[/]",
+        )
+        info.add_row("stop", "[dim]Ctrl-C[/]")
+        console.print(Panel(
+            info,
+            title="[bold green]●[/] [bold]RadiantShield edge agent[/]",
+            border_style="green", expand=True, padding=(1, 2),
+        ))
+        try:
+            # PIN prompt + bind SCP. Warmup was already kicked off pre-PIN (in
+            # parallel with PIN entry), so by now it may already be done.
+            a.start()
+            # Wait for the (possibly already-finished) warmup under a clear spinner
+            # so verbose mode isn't a worse first-run experience than live mode
+            # (cold-loading silently on study 1).
+            if not a._pixel_models_ready():
+                with console.status(
+                    "[yellow]Loading on-device redaction models (one-time, ~1 min)…[/] "
+                    "[dim]studies received now are queued until ready[/]",
+                    spinner="dots", refresh_per_second=20,
+                ):
+                    a.warmup_pixel_models_blocking()
+            console.print("[green]✓[/] [bold]Edge agent ready[/] — processing studies")
+            try:
+                while not a._stop.is_set():
+                    a._stop.wait(0.5)
+            except KeyboardInterrupt:
+                pass
+        except PassphraseError as exc:
+            _err(str(exc))
+        finally:
+            a.stop()
+            if a._scp is not None:
+                s = a.stats
+                console.print(
+                    f"\n[dim]stopped[/]  ·  anonymised [green]{s['anonymised']}[/] · "
+                    f"blocked [yellow]{s['blocked']}[/] · failed [red]{s['failed']}[/]  ·  "
+                    f"results out [green]{s['relayed_out']}[/]/[red]{s['relayed_out_failed']}[/]"
+                )
 
 
 @agent_app.callback(invoke_without_command=True)

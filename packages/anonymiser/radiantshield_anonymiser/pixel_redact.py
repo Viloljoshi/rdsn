@@ -92,7 +92,14 @@ class SelfTestResult:
 # ── Availability probe ────────────────────────────────────────────────────────
 
 def is_available() -> bool:
-    """True if the optional pixel-redaction dependencies are importable."""
+    """True if the optional pixel-redaction dependencies are importable.
+
+    WARNING: this actually IMPORTS the heavy native stack (cv2, onnxruntime,
+    presidio/spaCy) — slow (tens of seconds in the frozen binary). Call it only
+    when you're about to use the models. For a cheap "is the stack present?"
+    pre-flight that does NOT trigger the import (e.g. deciding whether to show a
+    startup notice), use :func:`is_installed` instead.
+    """
     try:
         import cv2  # noqa: F401
         import numpy  # noqa: F401
@@ -101,6 +108,22 @@ def is_available() -> bool:
         return True
     except Exception:  # noqa: BLE001 — any import failure ⇒ unavailable
         return False
+
+
+def is_installed() -> bool:
+    """Cheap check that the pixel stack is PRESENT without importing it.
+
+    Uses importlib.util.find_spec so it's near-instant (no native load) — unlike
+    :func:`is_available`, which imports the whole stack. Use this for pre-PIN /
+    startup decisions where blocking on the heavy import would freeze the UI."""
+    import importlib.util
+    for mod in ("cv2", "numpy", "rapidocr_onnxruntime", "presidio_analyzer"):
+        try:
+            if importlib.util.find_spec(mod) is None:
+                return False
+        except Exception:  # noqa: BLE001 — find_spec can raise on broken pkgs
+            return False
+    return True
 
 
 def _pixel_import_report() -> str:
@@ -126,6 +149,9 @@ def _pixel_import_report() -> str:
 
 _ocr = None
 _analyzer = None
+# True once warmup() has begun loading the models — lets the pipeline skip its
+# own "first study: loading…" notice when the agent already owns that messaging.
+_warmup_started = False
 # Guards so the singletons construct exactly once even if two study threads race
 # on first use (double-checked locking below).
 _ocr_lock = threading.Lock()
@@ -149,6 +175,41 @@ def _get_ocr():
                 from rapidocr_onnxruntime import RapidOCR
                 _ocr = RapidOCR()
     return _ocr
+
+
+def is_warm() -> bool:
+    """True if the OCR + PII models are already built (warmup ran or a study loaded
+    them). Lets callers skip the 'first study will be slow' notice when it's false."""
+    return _ocr is not None and _analyzer is not None
+
+
+def warmup_in_progress() -> bool:
+    """True once warmup() has begun (whether or not it has finished). The pipeline
+    uses this to suppress its own 'first study: loading…' notice — the agent's
+    warmup already owns that messaging."""
+    return _warmup_started
+
+
+def warmup() -> bool:
+    """Eagerly build the OCR + Presidio singletons so the first study doesn't pay
+    the ~1-2 min cold-start mid-run (which would freeze a live display, since the
+    native model load holds the GIL).
+
+    Call this ONCE at agent startup, off the UI thread. Returns True if the models
+    loaded, False if the pixel stack is unavailable or init failed (the caller can
+    keep going — studies just stay metadata-only). Never raises.
+    """
+    global _warmup_started
+    _warmup_started = True
+    if not is_available():
+        return False
+    try:
+        _get_ocr()
+        _get_analyzer()
+        return _ocr is not None and _analyzer is not None
+    except Exception:  # noqa: BLE001 — warmup is best-effort; first study will retry/skip
+        logger.debug("pixel warmup failed", exc_info=True)
+        return False
 
 
 def _get_analyzer():

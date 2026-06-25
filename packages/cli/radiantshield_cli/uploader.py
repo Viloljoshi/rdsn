@@ -70,9 +70,9 @@ def upload_study(client: GatewayClient, result: StudyResult, *, status: str = "a
         client.upload_anonymised(result.alias_id, zip_path)
     finally:
         zip_path.unlink(missing_ok=True)
-        # Clean up the on-disk anonymised files now that the ZIP is uploaded.
-        if result.anon_dir is not None:
-            shutil.rmtree(result.anon_dir, ignore_errors=True)
+        # anon_dir cleanup is intentionally NOT done here — the forwarder still
+        # needs to read result.files after upload returns. Caller is responsible
+        # for calling cleanup_anon_dir(result) once forwarding is complete.
     client.report_status({
         "alias_id": result.alias_id,
         "alias_study_uid": result.alias_study_uid,
@@ -82,3 +82,14 @@ def upload_study(client: GatewayClient, result: StudyResult, *, status: str = "a
         "modality": result.modality,
         **meta,
     })
+
+
+def cleanup_anon_dir(result: StudyResult) -> None:
+    """Delete the on-disk anonymised files for a study.
+
+    Called by the agent AFTER forwarding is complete (or skipped), so the
+    forwarder can still read result.files between upload and forward.
+    """
+    if result.anon_dir is not None:
+        shutil.rmtree(result.anon_dir, ignore_errors=True)
+        result.anon_dir = None

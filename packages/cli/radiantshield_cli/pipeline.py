@@ -25,6 +25,7 @@ import tempfile
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable
 
 import pydicom
 from pydicom.uid import generate_uid
@@ -107,11 +108,21 @@ def _maybe_redact_pixels(anon_bytes: bytes, phi: dict) -> tuple[bytes, bool, int
                            "full anonymisation.")
         return anon_bytes, False, 0
     if not _PIXEL_LOAD_NOTED:
-        # The first study triggers the one-time OCR + Presidio model load (~1-2 min).
-        # Announce it so the gap between "received" and "anonymised" is explained.
         _PIXEL_LOAD_NOTED = True
-        logger.info("First study: loading burnt-in redaction models (OCR + PII) — "
-                    "one-time, this can take ~1-2 min...")
+        # Only print the "first study is slow" notice on a genuine COLD start —
+        # i.e. the agent never warmed up (e.g. verbose mode / no live display).
+        # If warmup already ran or is running, the agent owns that messaging, so
+        # this would be a duplicate/misleading "~1-2 min" line.
+        try:
+            from radiantshield_anonymiser import (
+                pixel_redaction_is_warm, pixel_redaction_warmup_in_progress,
+            )
+            suppress = pixel_redaction_is_warm() or pixel_redaction_warmup_in_progress()
+        except Exception:  # noqa: BLE001
+            suppress = False
+        if not suppress:
+            logger.info("First study: loading burnt-in redaction models (OCR + PII) — "
+                        "one-time, this can take ~1-2 min...")
     try:
         res = redact_burned_in_phi(anon_bytes, phi)
     except Exception:  # noqa: BLE001 — fail-safe: keep metadata-only output
@@ -124,7 +135,8 @@ def _maybe_redact_pixels(anon_bytes: bytes, phi: dict) -> tuple[bytes, bool, int
         logger.info("Pixel redaction skipped: %s", res.skipped_reason)
         return anon_bytes, False, 0
     if res.redacted and res.new_bytes is not None:
-        logger.info("Pixel redaction: blacked out %d burnt-in region(s)", res.regions_redacted)
+        # Per-file pixel log suppressed — the display shows a study-level summary.
+        logger.debug("Pixel redaction: blacked out %d burnt-in region(s)", res.regions_redacted)
         return res.new_bytes, True, res.regions_redacted
     return anon_bytes, True, 0
 
@@ -136,6 +148,7 @@ def anonymise_study(
     ledger: Ledger,
     org_id: str,
     source_ae: str | None = None,
+    progress_callback: Callable[[int, int], None] | None = None,
 ) -> StudyResult:
     """Anonymise one study locally and persist its PHI to the edge ledger.
 
@@ -192,6 +205,12 @@ def anonymise_study(
             dest.write_bytes(anon_bytes)
             out_files.append((f"{sop}.dcm", dest))
             del anon_bytes  # explicit release; the GC will collect, but this signals intent
+
+            if progress_callback is not None:
+                try:
+                    progress_callback(len(out_files), len(raw_paths))
+                except Exception:  # noqa: BLE001 — progress is best-effort
+                    pass
     except Exception:
         shutil.rmtree(anon_dir, ignore_errors=True)
         raise
