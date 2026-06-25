@@ -144,35 +144,39 @@ def _scan_once(cfg, folder, processed, led, profile, client, settle) -> None:
         if not raw_paths:
             continue
 
+        result = None
         try:
             result = pipeline.anonymise_study(
                 raw_paths, profile=profile, ledger=led, org_id=cfg.org_id, source_ae=None,
             )
             uploader.upload_study(client, result)
+
+            processed.add(study_uid)
+            _save_processed(cfg, processed)
+            logger.info(
+                "anonymised %d file(s) → %s%s",
+                result.file_count, result.alias_id,
+                "" if result.clean else "  [BLOCKED: residual PHI]",
+            )
+
+            # Save a local copy of the PHI-free study if a destination folder is set,
+            # then forward it to the AI vendor — both read result.files, so they must
+            # run BEFORE cleanup_anon_dir below.
+            if result.clean:
+                _save_local(cfg, result)
+                # Mirror the PACS agent: a clean study moves past "anonymised" —
+                # forward to the AI vendor so the dashboard pipeline progresses.
+                _forward_to_ai(cfg, client, result)
         except Exception as exc:  # noqa: BLE001 — log and retry on a later scan
             logger.error("failed to process study %s: %s", study_uid, exc)
             continue
         finally:
             for p in tmp_extracted:
                 p.unlink(missing_ok=True)
-
-        processed.add(study_uid)
-        _save_processed(cfg, processed)
-        logger.info(
-            "anonymised %d file(s) → %s%s",
-            result.file_count, result.alias_id,
-            "" if result.clean else "  [BLOCKED: residual PHI]",
-        )
-
-        # Save a local copy of the PHI-free study if a destination folder is set.
-        if result.clean:
-            _save_local(cfg, result)
-
-        # Mirror the PACS agent: a clean study moves on past "anonymised" —
-        # forward it to the AI vendor (unless held for review or no AI configured),
-        # so the dashboard pipeline progresses instead of sitting at "anonymised".
-        if result.clean:
-            _forward_to_ai(cfg, client, result)
+            # Always reclaim the on-disk anonymised temp dir once all consumers
+            # (upload, local save, AI forward) are done — on success OR failure.
+            if result is not None:
+                uploader.cleanup_anon_dir(result)
 
 
 def _save_local(cfg, result) -> None:

@@ -24,18 +24,33 @@ from .ledger import Ledger, LedgerNotFound
 logger = logging.getLogger(__name__)
 
 
-def reidentify_and_return(cfg: Config, ledger: Ledger, result_files: list[bytes]) -> tuple[int, int]:
+def reidentify_and_return(
+    cfg: Config,
+    ledger: Ledger,
+    result_files: list[bytes],
+    *,
+    per_study: dict[str, bool] | None = None,
+) -> tuple[int, int]:
     """Re-identify result instances and C-STORE them to the hospital PACS.
 
     Returns ``(delivered, failed)`` instance counts. Each result is matched to a
     patient via its StudyInstanceUID (the anonymised ``alias_study_uid``).
+
+    If ``per_study`` is provided, it is populated as ``{study_uid: delivered_ok}``
+    so the caller can report per-study outcomes (e.g. the live-display stepper)
+    rather than collapsing a mixed batch to a single pass/fail. A study is True
+    only if every one of its instances re-identified AND the C-STORE succeeded.
     """
     if not (cfg.pacs_host and cfg.pacs_port and cfg.pacs_ae):
         logger.error("Cannot return results — hospital PACS not configured")
         return 0, len(result_files)
 
     reid: list[pydicom.Dataset] = []
+    reid_uids: list[str] = []                # study_uid per entry in `reid`
     failed = 0
+    seen_uids: set[str] = set()              # every study_uid encountered
+    bad_uids: set[str] = set()               # study_uids with any failed instance
+    _warned_uids: set[str] = set()           # deduplicate per-study warnings
     for raw in result_files:
         try:
             ds = pydicom.dcmread(io.BytesIO(raw), stop_before_pixels=True)
@@ -44,19 +59,34 @@ def reidentify_and_return(cfg: Config, ledger: Ledger, result_files: list[bytes]
             logger.warning("Result not parseable / no StudyInstanceUID: %s", exc)
             failed += 1
             continue
+        seen_uids.add(study_uid)
         try:
             phi = ledger.lookup_by_study_uid(cfg.org_id, study_uid)
         except LedgerNotFound:
-            logger.error("No ledger entry for result study %s — cannot re-identify", study_uid)
+            if study_uid not in _warned_uids:
+                _warned_uids.add(study_uid)
+                logger.warning("No ledger entry for result study …%s — cannot re-identify "
+                               "(was it anonymised on this box?)", study_uid[-16:])
             failed += 1
+            bad_uids.add(study_uid)
             continue
         try:
             reid.append(pydicom.dcmread(io.BytesIO(reidentify_dicom(raw, phi))))
+            reid_uids.append(study_uid)
         except Exception as exc:  # noqa: BLE001
             logger.warning("Re-identification failed for %s: %s", study_uid, exc)
             failed += 1
+            bad_uids.add(study_uid)
+
+    def _record_per_study(send_ok: bool) -> None:
+        if per_study is None:
+            return
+        for uid in seen_uids:
+            # delivered only if the study had no failed instance AND the send went out
+            per_study[uid] = send_ok and uid not in bad_uids
 
     if not reid:
+        _record_per_study(False)
         return 0, failed
 
     res = dicom_send.send_datasets(
@@ -65,6 +95,8 @@ def reidentify_and_return(cfg: Config, ledger: Ledger, result_files: list[bytes]
     )
     if res.ok:
         logger.info("Returned %d re-identified result(s) to hospital PACS", res.files_sent)
+        _record_per_study(True)
         return res.files_sent, failed
     logger.error("Return-to-PACS C-STORE failed: %s", res.error)
+    _record_per_study(False)
     return 0, failed + len(reid)

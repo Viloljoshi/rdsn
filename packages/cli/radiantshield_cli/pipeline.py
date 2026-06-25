@@ -108,11 +108,21 @@ def _maybe_redact_pixels(anon_bytes: bytes, phi: dict) -> tuple[bytes, bool, int
                            "full anonymisation.")
         return anon_bytes, False, 0
     if not _PIXEL_LOAD_NOTED:
-        # The first study triggers the one-time OCR + Presidio model load (~1-2 min).
-        # Announce it so the gap between "received" and "anonymised" is explained.
         _PIXEL_LOAD_NOTED = True
-        logger.info("First study: loading burnt-in redaction models (OCR + PII) — "
-                    "one-time, this can take ~1-2 min...")
+        # Only print the "first study is slow" notice on a genuine COLD start —
+        # i.e. the agent never warmed up (e.g. verbose mode / no live display).
+        # If warmup already ran or is running, the agent owns that messaging, so
+        # this would be a duplicate/misleading "~1-2 min" line.
+        try:
+            from radiantshield_anonymiser import (
+                pixel_redaction_is_warm, pixel_redaction_warmup_in_progress,
+            )
+            suppress = pixel_redaction_is_warm() or pixel_redaction_warmup_in_progress()
+        except Exception:  # noqa: BLE001
+            suppress = False
+        if not suppress:
+            logger.info("First study: loading burnt-in redaction models (OCR + PII) — "
+                        "one-time, this can take ~1-2 min...")
     try:
         res = redact_burned_in_phi(anon_bytes, phi)
     except Exception:  # noqa: BLE001 — fail-safe: keep metadata-only output

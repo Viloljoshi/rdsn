@@ -729,6 +729,37 @@ def _run_export(mode, *, status, since, out, concurrency, rate, resume) -> None:
 
 
 # ── agent ─────────────────────────────────────────────────────────────────────
+def _print_startup_notice() -> None:
+    """One-time, pre-PIN heads-up that the agent takes ~1 min to be ready.
+
+    Printed before the ledger PIN prompt so the operator knows the upcoming
+    pause (on-device OCR/PII model load) is expected — not a hang. Only shown
+    when the burnt-in pixel stack is actually present (the slim build skips it)."""
+    try:
+        # Cheap presence check — must NOT trigger the heavy native import here
+        # (that would block before the PIN prompt). is_installed uses find_spec.
+        from radiantshield_anonymiser import pixel_redaction_installed
+        if not pixel_redaction_installed():
+            return
+    except Exception:  # noqa: BLE001
+        return
+    from rich.panel import Panel
+
+    body = Table.grid(padding=(0, 1))
+    body.add_column()
+    body.add_row("[bold]First the edge loads its on-device redaction models[/] "
+                 "[dim](OCR + PII)[/].")
+    body.add_row("[yellow]This takes up to ~1 minute[/] and happens once per start — "
+                 "studies received")
+    body.add_row("in the meantime are [bold]queued[/], not dropped, and process as soon "
+                 "as it's ready.")
+    console.print(Panel(
+        body,
+        title="[bold cyan]●[/] [bold]Starting the RadiantShield edge agent[/]",
+        border_style="cyan", expand=True, padding=(1, 2),
+    ))
+
+
 def _run_agent(
     listen_port: int = DEFAULT_EDGE_LISTEN_PORT,
     ae: str = DEFAULT_EDGE_AE,
@@ -772,6 +803,10 @@ def _run_agent(
 
     tracker = AssociationTracker() if use_live else None
 
+    # Heads-up BEFORE the PIN prompt so the ~1-min model load that follows reads
+    # as expected, not a hang. Shown in both live and verbose modes.
+    _print_startup_notice()
+
     with console.status("[dim]Starting edge agent…[/]", spinner="dots", refresh_per_second=20):
         a = agent_mod.Agent(
             cfg, listen_port=listen_port, edge_ae=ae,
@@ -786,12 +821,39 @@ def _run_agent(
             console, tracker,
             listen_port=listen_port, ae=ae,
         )
+        # start() opens the ledger (PIN prompt) and binds the SCP port.
+        # The Live display must NOT be active during PIN entry — it would
+        # fight with the interactive prompt and render duplicate panels.
+        # Start first, then enter the Live context for the main loop only.
+        #
+        # NOTE: warmup is deliberately NOT started before this. The model IMPORT
+        # is native (onnxruntime/spaCy) and holds the GIL with no yield points, so
+        # starting it pre-PIN would block the main thread and the PIN prompt would
+        # not appear for ~40s (a blank screen). We show the PIN prompt instantly,
+        # then warm up after — with a clear "starting up" banner — so the wait is
+        # communicated, not a freeze.
         try:
-            with display:
-                a.run_forever()
+            a.start()
         except PassphraseError as exc:
             _err(str(exc))
+            return
+        # Uptime starts NOW — PIN entered, SCP bound and ready.
+        tracker.mark_started()
+        try:
+            with display:
+                # Warmup runs AFTER the PIN prompt, inside the live context, so the
+                # display is up immediately and the header shows the "starting up"
+                # banner (with elapsed timer) while the GIL-heavy load runs. Studies
+                # received during warmup queue and process the moment it finishes.
+                a.start_pixel_warmup_background()
+                try:
+                    # wait() releases the GIL and is interruptible by SIGINT
+                    a._stop.wait()
+                except KeyboardInterrupt:
+                    pass
+            # display is torn down first (terminal restored) before SCP shutdown
         finally:
+            a.stop()
             if a._scp is not None:
                 display.print_final_summary(a.stats)
     else:
@@ -822,10 +884,29 @@ def _run_agent(
             border_style="green", expand=True, padding=(1, 2),
         ))
         try:
-            a.run_forever()
+            # PIN prompt + bind SCP. Warmup was already kicked off pre-PIN (in
+            # parallel with PIN entry), so by now it may already be done.
+            a.start()
+            # Wait for the (possibly already-finished) warmup under a clear spinner
+            # so verbose mode isn't a worse first-run experience than live mode
+            # (cold-loading silently on study 1).
+            if not a._pixel_models_ready():
+                with console.status(
+                    "[yellow]Loading on-device redaction models (one-time, ~1 min)…[/] "
+                    "[dim]studies received now are queued until ready[/]",
+                    spinner="dots", refresh_per_second=20,
+                ):
+                    a.warmup_pixel_models_blocking()
+            console.print("[green]✓[/] [bold]Edge agent ready[/] — processing studies")
+            try:
+                while not a._stop.is_set():
+                    a._stop.wait(0.5)
+            except KeyboardInterrupt:
+                pass
         except PassphraseError as exc:
             _err(str(exc))
         finally:
+            a.stop()
             if a._scp is not None:
                 s = a.stats
                 console.print(
